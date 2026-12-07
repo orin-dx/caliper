@@ -60,17 +60,14 @@ const MAX_MEMBERS: [usize; 2] = [500, 120];
 /// system in the project's own source (Chakra's `SystemStyleObject`: about 700 properties, each a value or an object
 /// of 130 conditions) expanded to 25 MB of JSON per prop and 42 GB of memory for one extract.
 ///
-/// What is enforced is this count (18,724 types), not a byte size. It is chosen so that no type under 256 KiB of JSON
-/// is ever cut: a type in the output is a JSON object with at least a `kind` (`{"kind":"any"}`, 14 bytes, is the
-/// smallest), so a type of more than this many types is more than 256 KiB. On real projects a type averages about 40
-/// bytes, so the cut falls near 0.75 MB of JSON: Chakra's largest prop type left whole is 732 KB. The largest prop
-/// type of Mantine's core is 196 KB; Chakra's style props were 25 MB. The cut is reported as a depth truncation, since
-/// a limit kind of its own would change the output schema.
-const MAX_SIZE: usize = 256 * 1024 / MIN_TYPE_BYTES;
-/// The fewest bytes one type takes in the JSON output: `{"kind":"any"}`.
-const MIN_TYPE_BYTES: usize = 14;
-// One type past the budget is more than 256 KiB.
-const _: () = assert!((MAX_SIZE + 1) * MIN_TYPE_BYTES > 256 * 1024);
+/// What is enforced is this count, not a byte size: on real projects a type averages about 40 bytes of JSON, so 500
+/// types are about 20 KB. Nobody reads a type larger than that in Storybook's Controls or in an agent's context, and
+/// above it the output was dominated by a few style-system types: with a bound of 18,724 types Mantine's output was
+/// 54.6 MiB (97% of it types over 64 KiB) and Chakra's Storybook answer for one component was 17.8 MiB. At 500, on
+/// Mantine, Chakra, React Spectrum, Ant Design and shadcn, no union of literals (what a Select control needs) is cut,
+/// and a cut type is shown by its name. The cut is reported as a depth truncation, since a limit kind of its own would
+/// change the output schema.
+const MAX_SIZE: usize = 500;
 /// How many of React's tag names (see [`is_tag`]) a union has to list to be React's `ElementType` (`JSX.IntrinsicElements`
 /// has over 170): the tag names are the one part of it that no declaration identifies.
 const MIN_INTRINSIC_TAGS: usize = 100;
@@ -2261,34 +2258,11 @@ mod tests {
         serde_json::from_value(symbol).unwrap()
     }
 
-    /// The size budget holds no type under 256 KiB of JSON: no type takes fewer bytes than [`MIN_TYPE_BYTES`], so a type
-    /// of more than [`MAX_SIZE`] types takes more than 256 KiB.
+    /// A type of exactly the budget, itself and every type inside it counted, fits; one type more is past it.
     #[test]
-    fn no_type_under_256_kib_of_json_passes_the_size_budget() {
-        let leaves = [
-            PropType::String,
-            PropType::Number,
-            PropType::Boolean,
-            PropType::Null,
-            PropType::Undefined,
-            PropType::Any,
-            PropType::Never,
-            PropType::Unknown,
-            PropType::Void,
-            PropType::BigInt,
-            PropType::ReactNode,
-            PropType::CssProperties,
-            PropType::ElementType,
-            PropType::SxProps,
-        ];
-        let smallest = leaves.iter().map(|leaf| serde_json::to_string(leaf).unwrap().len()).min();
-        assert_eq!(smallest, Some(MIN_TYPE_BYTES));
-
-        // About the smallest type past the budget, a union of that many `any`, is more than 256 KiB; one type fewer fits.
-        let wide = PropType::Union(vec![PropType::Any; MAX_SIZE]);
-        assert!(past_size_budget(&wide, MAX_SIZE));
-        assert!(serde_json::to_string(&wide).unwrap().len() > 256 * 1024);
+    fn a_type_of_the_size_budget_fits_and_one_type_more_is_past_it() {
         assert!(!past_size_budget(&PropType::Union(vec![PropType::Any; MAX_SIZE - 1]), MAX_SIZE));
+        assert!(past_size_budget(&PropType::Union(vec![PropType::Any; MAX_SIZE]), MAX_SIZE));
     }
 
     /// Every type inside a type counts toward its size, wherever it sits: fields and index keys, signatures, arguments,
@@ -2613,12 +2587,12 @@ mod tests {
     }
 
     /// An object whose fields hold more types than the size budget is cut by the conversion it belongs to, so whether
-    /// its properties are `readonly` is neither asked nor worked out from their answers: 169 properties of a union of
-    /// 110 literals are 18,760 types. On the base each of the 169 was classified as its answer was read.
+    /// its properties are `readonly` is neither asked nor worked out from their answers: 46 properties of a union of
+    /// 10 literals are 507 types. On the base each of the 46 was classified as its answer was read.
     #[test]
     fn the_fields_of_an_object_the_size_budget_cuts_are_not_asked_whether_they_are_readonly() {
-        let literals: Vec<String> = (0..110).map(|index| format!("'v{index}'")).collect();
-        let properties: Vec<String> = (0..169).map(|index| format!("p{index}: L;")).collect();
+        let literals: Vec<String> = (0..10).map(|index| format!("'v{index}'")).collect();
+        let properties: Vec<String> = (0..46).map(|index| format!("p{index}: L;")).collect();
         let source = format!(
             "type L = {};\nexport function C(props: {{ style: {{ {} }} }}) {{ return null; }}\n",
             literals.join(" | "),
@@ -2632,12 +2606,12 @@ mod tests {
         assert_eq!(calls.get("readonly classified"), None, "{calls:?}");
     }
 
-    /// One property fewer, 168 of them (18,649 types), and the object is kept and its fields are asked whether they are
+    /// One property fewer, 45 of them (496 types), and the object is kept and its fields are asked whether they are
     /// `readonly`: the budget the fields are held to is the one the conversion cuts by.
     #[test]
     fn the_fields_of_an_object_under_the_size_budget_are_asked_whether_they_are_readonly() {
-        let literals: Vec<String> = (0..110).map(|index| format!("'v{index}'")).collect();
-        let properties: Vec<String> = (0..168).map(|index| format!("readonly p{index}: L;")).collect();
+        let literals: Vec<String> = (0..10).map(|index| format!("'v{index}'")).collect();
+        let properties: Vec<String> = (0..45).map(|index| format!("readonly p{index}: L;")).collect();
         let source = format!(
             "type L = {};\nexport function C(props: {{ style: {{ {} }} }}) {{ return null; }}\n",
             literals.join(" | "),
@@ -2646,11 +2620,11 @@ mod tests {
         let (outcome, calls) = answered_with_calls(&source);
         let [component] = outcome.components.as_slice() else { panic!("{outcome:?}") };
         let style = &component.props.iter().find(|prop| prop.name == "style").unwrap().prop_type;
-        assert!(field(style, "p167").readonly, "{style:?}");
-        assert_eq!(calls.get("isReadonlySymbol"), Some(&168), "{calls:?}");
-        // Each of the 168 is classified once, and asked because its `readonly` modifier is not in its answer.
-        assert_eq!(calls.get("readonly classified"), Some(&168), "{calls:?}");
-        // Nothing is settled, so the 168 are the checker's answer as it comes: no settlement vector, and the references
+        assert!(field(style, "p44").readonly, "{style:?}");
+        assert_eq!(calls.get("isReadonlySymbol"), Some(&45), "{calls:?}");
+        // Each of the 45 is classified once, and asked because its `readonly` modifier is not in its answer.
+        assert_eq!(calls.get("readonly classified"), Some(&45), "{calls:?}");
+        // Nothing is settled, so the 45 are the checker's answer as it comes: no settlement vector, and the references
         // `fields` gathered are the ones asked, not a second list.
         assert_eq!(calls.get("readonly merge data"), None, "{calls:?}");
         assert_eq!(calls.get("readonly references built"), None, "{calls:?}");

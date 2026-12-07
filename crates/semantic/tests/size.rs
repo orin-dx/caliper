@@ -1,10 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! The size budget on a converted type. A style system in the project's own source is never cut by the field caps (what
 //! the project declares is listed in full), so its style objects expanded without bound: Chakra's `SystemStyleObject`
-//! took 25 MB of JSON per prop and 42 GB of memory for one extract. The project here is generated in the shape of one:
-//! 130 conditions, 100 style properties that each take a value or an object of the conditions, and twenty components
-//! that take a style object. A type of more than the budget is cut where it is converted; a type of exactly the budget
-//! is not.
+//! took 25 MB of JSON per prop and 42 GB of memory for one extract, and a bound of 18,724 types still left a Storybook
+//! answer of 17.8 MiB for one component. The project here is generated in the shape of one: 130 conditions, 100 style
+//! properties that each take a value or an object of the conditions, and twenty components that take a style object. A
+//! type of more than the budget is cut where it is converted; a type of exactly the budget is not.
 
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -15,11 +15,26 @@ use caliper_docgen_semantic::{SemanticRequest, resolve, targets_of};
 use camino::Utf8PathBuf;
 use serde_json::Value;
 
-/// `MAX_SIZE` in `src/convert.rs`: 256 KiB over the 14 bytes of the smallest type.
-const MAX_SIZE: usize = 256 * 1024 / 14;
+/// `MAX_SIZE` in `src/convert.rs`.
+const MAX_SIZE: usize = 500;
 
-/// Each field of the generated `Near` and `Over` is `string | number`: three types.
-const FIELD_TYPES: usize = 3;
+/// A field of `string | number`: three types.
+const WIDE_FIELD_TYPES: usize = 3;
+
+/// The source of an interface that holds exactly `types` types, itself and its fields' types counted.
+fn interface_of(name: &str, types: usize) -> String {
+    let wide = (types - 1) / WIDE_FIELD_TYPES;
+    let narrow = (types - 1) % WIDE_FIELD_TYPES;
+    let mut source = format!("interface {name} {{\n");
+    for field in 0..wide {
+        writeln!(source, "  w{field:05}: string | number;").unwrap();
+    }
+    for field in 0..narrow {
+        writeln!(source, "  n{field:05}: string;").unwrap();
+    }
+    source.push_str("}\n\n");
+    source
+}
 
 fn source() -> String {
     let mut source = String::from("interface Conditions {\n");
@@ -40,15 +55,9 @@ fn source() -> String {
         )
         .unwrap();
     }
-    // An object of one type and its fields' types: exactly the budget, and three types past it.
-    let fields = (MAX_SIZE - 1) / FIELD_TYPES;
-    for (name, count) in [("Near", fields), ("Over", fields + 1)] {
-        writeln!(source, "interface {name} {{").unwrap();
-        for field in 0..count {
-            writeln!(source, "  f{field:05}: string | number;").unwrap();
-        }
-        source.push_str("}\n\n");
-    }
+    // An interface of exactly the budget, and one type past it.
+    source.push_str(&interface_of("Near", MAX_SIZE));
+    source.push_str(&interface_of("Over", MAX_SIZE + 1));
     source.push_str("export function Budget(props: { near: Near; over: Over }) {\n  return null\n}\n");
     source
 }
@@ -121,7 +130,7 @@ fn a_project_style_object_past_the_size_budget_is_cut_by_name() {
     assert!(total < 20 * 10, "the style props hold {total} types");
 }
 
-/// A type of exactly the budget is listed in full; three types more, and it is cut.
+/// A type of exactly the budget is listed in full; one type more, and it is cut.
 #[test]
 fn a_type_of_the_size_budget_is_kept_and_one_past_it_is_cut() {
     let (_dir, outcome) = outcome();

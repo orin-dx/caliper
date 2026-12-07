@@ -63,14 +63,7 @@ type U2 = { kind: 'u2'; shared: Shared; payload2: Leaf };
 type U3 = { kind: 'u3'; shared: Shared; payload3: Leaf };
 type U4 = { kind: 'u4'; shared: Shared; payload4: Leaf };
 type U5 = { kind: 'u5'; shared: Shared; payload5: Leaf };
-type U6 = { kind: 'u6'; shared: Shared; payload6: Leaf };
-type U7 = { kind: 'u7'; shared: Shared; payload7: Leaf };
-type U8 = { kind: 'u8'; shared: Shared; payload8: Leaf };
-type U9 = { kind: 'u9'; shared: Shared; payload9: Leaf };
-type U10 = { kind: 'u10'; shared: Shared; payload10: Leaf };
-type U11 = { kind: 'u11'; shared: Shared; payload11: Leaf };
-type U12 = { kind: 'u12'; shared: Shared; payload12: Leaf };
-type Wide = U1 | U2 | U3 | U4 | U5 | U6 | U7 | U8 | U9 | U10 | U11 | U12;
+type Wide = U1 | U2 | U3 | U4 | U5;
 
-/** A wide union of aliases that all mention the one big object. */
+/** A union of aliases that all mention the one big object: five, the most that fit the size budget (486 types). */
 export function Unions(props: { wide: Wide; wides: Wide[]; held: { inner: Wide } }) { return null; }

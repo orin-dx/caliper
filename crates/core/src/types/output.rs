@@ -1641,7 +1641,7 @@ pub enum SignatureKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TruncationLimit {
     /// The type is nested deeper than the converter expands, or is made of more types, itself and every type inside it
-    /// counted, than the converter keeps (18,724: never a type under 256 KiB of JSON, near 0.75 MB on real projects).
+    /// counted, than the converter keeps (500: about 20 KB of JSON on real projects).
     Depth,
     /// The type has more members than the converter lists.
     Members {

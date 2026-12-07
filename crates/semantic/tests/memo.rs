@@ -85,7 +85,7 @@ fn prop_type(outcome: &SemanticOutcome, component: &str, prop: &str) -> Value {
 /// whole enclosing context it took 1,211.
 const ROUND_TRIPS: usize = 300;
 
-/// A type that many different types enclose is converted once, not once under each: sixteen interfaces and twelve
+/// A type that many different types enclose is converted once, not once under each: sixteen interfaces and five
 /// aliases of a union all hold the same big object, and so do `Box<T>` instantiated under one another.
 #[test]
 fn a_type_many_types_enclose_is_converted_once() {
@@ -108,7 +108,7 @@ fn a_type_many_types_enclose_is_converted_once() {
         // A union's members all hold it, one level further down.
         let member = shared("Unions", "wide", "/members/0/fields/1/propType");
         assert_eq!(member["kind"], "object", "{how}");
-        for index in 1..12 {
+        for index in 1..5 {
             assert_eq!(shared("Unions", "wide", &format!("/members/{index}/fields/1/propType")), member, "{how}");
         }
     });
