@@ -27,7 +27,9 @@ env:
   RUST_VERSION: "1.100.0"
   # `callisto release pending` reads the committed decision of each of the 10 newest release commits,
   # and fails with E166 on older ones whose decision no longer decodes. Count this release and newer.
-  RELEASE_PENDING_FROM: 2daef9276b234fcc04d8994d91210eeccd88d7e8
+  # 0.9.0 (2daef927) is behind the cutoff: it lacks only its GitHub Release, and finishing it would need
+  # the Windows binaries that are no longer built.
+  RELEASE_PENDING_FROM: 8b119550ad3c37d6a1c4766c5208514cd0b77b37
 
 jobs:
   release-candidate:
@@ -46,13 +48,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@8a57c7c00c137a6702925455bdef0db1e53d7ffd # callisto@0.22.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@9234c02c00f65c7b742da4f4dd8b9fdbfbb0215a # callisto@0.22.0
         with:
           version: callisto@0.22.0
-      # setup-callisto no longer installs the .prototools toolchain; `callisto` runs pnpm from it.
-      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
-        with:
-          auto-install: true
+          verification: require
       - id: candidate
         shell: bash
         env:
@@ -138,15 +137,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # Pinned here, not inherited from the action's default.
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@8a57c7c00c137a6702925455bdef0db1e53d7ffd # callisto@0.22.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@9234c02c00f65c7b742da4f4dd8b9fdbfbb0215a # callisto@0.22.0
         with:
           version: callisto@0.22.0
-      # setup-callisto no longer installs the .prototools toolchain; `callisto` runs pnpm from it.
-      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
-        with:
-          auto-install: true
+          verification: require
       - name: Compose, version, and open the release PR
-        uses: orin-dx/callisto/.github/actions/callisto-action@8a57c7c00c137a6702925455bdef0db1e53d7ffd # callisto@0.22.0
+        uses: orin-dx/callisto/.github/actions/callisto-action@9234c02c00f65c7b742da4f4dd8b9fdbfbb0215a # callisto@0.22.0
         with:
           setup_callisto: 'false'
           branch: main
@@ -192,13 +188,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@8a57c7c00c137a6702925455bdef0db1e53d7ffd # callisto@0.22.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@9234c02c00f65c7b742da4f4dd8b9fdbfbb0215a # callisto@0.22.0
         with:
           version: callisto@0.22.0
-      # setup-callisto no longer installs the .prototools toolchain; `callisto` runs pnpm from it.
-      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
-        with:
-          auto-install: true
+          verification: require
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-candidate.outputs.release_source_sha }}
@@ -275,13 +268,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@8a57c7c00c137a6702925455bdef0db1e53d7ffd # callisto@0.22.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@9234c02c00f65c7b742da4f4dd8b9fdbfbb0215a # callisto@0.22.0
         with:
           version: callisto@0.22.0
-      # setup-callisto no longer installs the .prototools toolchain; `callisto` runs pnpm from it.
-      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
-        with:
-          auto-install: true
+          verification: require
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-candidate.outputs.release_source_sha }}
@@ -457,9 +447,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@8a57c7c00c137a6702925455bdef0db1e53d7ffd # callisto@0.22.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@9234c02c00f65c7b742da4f4dd8b9fdbfbb0215a # callisto@0.22.0
         with:
           version: callisto@0.22.0
+          verification: require
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-candidate.outputs.release_source_sha }}
@@ -538,13 +529,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@8a57c7c00c137a6702925455bdef0db1e53d7ffd # callisto@0.22.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@9234c02c00f65c7b742da4f4dd8b9fdbfbb0215a # callisto@0.22.0
         with:
           version: callisto@0.22.0
-      # setup-callisto no longer installs the .prototools toolchain; `callisto` runs pnpm from it.
-      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
-        with:
-          auto-install: true
+          verification: require
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-intent
@@ -616,13 +604,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@8a57c7c00c137a6702925455bdef0db1e53d7ffd # callisto@0.22.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@9234c02c00f65c7b742da4f4dd8b9fdbfbb0215a # callisto@0.22.0
         with:
           version: callisto@0.22.0
-      # setup-callisto no longer installs the .prototools toolchain; `callisto` runs pnpm from it.
-      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
-        with:
-          auto-install: true
+          verification: require
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-candidate.outputs.release_source_sha }}
@@ -732,13 +717,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@8a57c7c00c137a6702925455bdef0db1e53d7ffd # callisto@0.22.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@9234c02c00f65c7b742da4f4dd8b9fdbfbb0215a # callisto@0.22.0
         with:
           version: callisto@0.22.0
-      # setup-callisto no longer installs the .prototools toolchain; `callisto` runs pnpm from it.
-      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
-        with:
-          auto-install: true
+          verification: require
       - name: Dispatch the oldest unfinished release
         id: pending
         env:

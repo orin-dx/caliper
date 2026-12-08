@@ -15,6 +15,10 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
+    # The callisto actions move with the callisto release the workflows install, to that release's tag commit, never
+    # to whatever is newest on its main.
+    ignore:
+      - dependency-name: "orin-dx/callisto*"
     groups:
       routine-actions:
         applies-to: version-updates
