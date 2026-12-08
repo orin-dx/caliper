@@ -50,7 +50,7 @@ jobs:
       - id: corpus-node
         run: echo "dir=$(dirname "$(command -v node)")" >> "$GITHUB_OUTPUT"
       # RDT, react-docgen and the oracle run from apps/oracle's dependencies.
-      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
+      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
         with:
           auto-install: true
       - uses: orin-dx/actions/setup-pnpm-cache@2521888266780dabc7f5fd4c32b02d6ab82849db # v1.1
