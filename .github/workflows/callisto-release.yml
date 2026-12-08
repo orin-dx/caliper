@@ -315,7 +315,7 @@ jobs:
           ref: ${{ needs.release-candidate.outputs.release_source_sha }}
           persist-credentials: false
       # No caches in release builds.
-      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
+      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
         with:
           auto-install: true
           cache: false
@@ -330,7 +330,7 @@ jobs:
           version: 0.14.1
           use-cache: false
       - if: matrix.zig
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-zigbuild
       - run: pnpm install --frozen-lockfile --filter caliper-docgen-napi
@@ -470,7 +470,7 @@ jobs:
         with:
           pattern: cli-*
           path: ${{ runner.temp }}/cli-artifacts
-      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
+      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
         with:
           auto-install: true
           cache: false
