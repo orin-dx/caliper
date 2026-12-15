@@ -1,0 +1,37 @@
+I want a very thorough analysis looking for architecture and modeling issues, bugs, bad UX/DX, performanec issues. We should be building simple and elegant solutions, nothing too clever or over-engineered.
+
+If you need to review how nx release and changesets v3 work please do so again. I want a thorough report for Claude that highlights any and all issues, identifies patterns for architectural or semantic model improvements, etc.
+
+Give me the prompt for claude with references to the full report files
+
+---
+
+What was the question?
+
+---
+
+I want a very thorough analysis looking for architecture and modeling issues, bugs, bad UX/DX, performanec issues. We should be building simple and elegant solutions, nothing too clever or over-engineered.
+
+I want a thorough report for Claude that highlights any and all issues, identifies patterns for architectural or semantic model improvements, etc.
+
+Give me the prompt for claude with references to the full report files
+
+---
+
+I want to audit caliper
+
+---
+
+Are you done?
+
+---
+
+Can you give me a prompt with full paths to pass to claude on copy/paste?
+
+---
+
+You audited an old checkout
+
+---
+
+reconnected

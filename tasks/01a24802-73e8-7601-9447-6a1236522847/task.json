@@ -1,0 +1,18 @@
+{
+  "tool_use_id": "01a24802-73e8-7601-9447-6a1236522847",
+  "agent_id": "01a24802-73e8-7601-9447-6a1236522847",
+  "subagent_type": "default",
+  "files": [
+    "crates/core/tests/audit_temp.rs"
+  ],
+  "token_usage": {
+    "input_tokens": 293475,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 15517952,
+    "output_tokens": 26301,
+    "api_call_count": 89
+  },
+  "started_at": "2026-12-05T14:00:55.954371-07:00",
+  "completed_at": "2026-12-05T14:28:47.599963-07:00",
+  "transcript_unavailable_reason": "transcript unreadable"
+}

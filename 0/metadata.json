@@ -1,0 +1,173 @@
+{
+  "cli_version": "0.13.7-nightly.202612050615.a1966955a",
+  "checkpoint_id": "01M9W5JXF4YW4QMWZ926ZB569J",
+  "session_id": "01a24800-dd1c-7de0-8601-f19388709725",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-15T06:17:52.630793Z",
+  "branch": "main",
+  "checkpoints_count": 6,
+  "save_step_count": 2,
+  "files_touched": [
+    "crates/core/tests/audit_temp.rs",
+    "docs/audits/2026-12-05-caliper/CLAUDE_PROMPT.md",
+    "docs/audits/2026-12-05-caliper/README.md",
+    "docs/audits/2026-12-05-caliper/SUPERSEDED.json",
+    "docs/audits/2026-12-05-caliper/architecture.md",
+    "docs/audits/2026-12-05-caliper/core-and-semantic.md",
+    "docs/audits/2026-12-05-caliper/evidence/candidate-assessments.json",
+    "docs/audits/2026-12-05-caliper/evidence/candidates.json",
+    "docs/audits/2026-12-05-caliper/evidence/cli-observations.json",
+    "docs/audits/2026-12-05-caliper/evidence/core-reproductions.rs.txt",
+    "docs/audits/2026-12-05-caliper/evidence/field-survival-maps.json",
+    "docs/audits/2026-12-05-caliper/evidence/semantic-reproductions.rs.txt",
+    "docs/audits/2026-12-05-caliper/findings.json",
+    "docs/audits/2026-12-05-caliper/integrations.md",
+    "docs/audits/2026-12-05-caliper/release-and-packaging.md",
+    "docs/audits/2026-12-05-caliper/research.json",
+    "docs/audits/2026-12-05-caliper/validation.md",
+    "docs/audits/2026-12-05-caliper/workspace-manifest.json",
+    "docs/audits/2026-12-06-caliper/CLAUDE_PROMPT.md",
+    "docs/audits/2026-12-06-caliper/README.md",
+    "docs/audits/2026-12-06-caliper/architecture.md",
+    "docs/audits/2026-12-06-caliper/core-and-semantic.md",
+    "docs/audits/2026-12-06-caliper/evidence/candidate-assessments.json",
+    "docs/audits/2026-12-06-caliper/evidence/candidates.json",
+    "docs/audits/2026-12-06-caliper/evidence/cli-observations.json",
+    "docs/audits/2026-12-06-caliper/evidence/core-reproductions.rs.txt",
+    "docs/audits/2026-12-06-caliper/evidence/field-survival-maps.json",
+    "docs/audits/2026-12-06-caliper/evidence/freshness.json",
+    "docs/audits/2026-12-06-caliper/evidence/integration-observations.json",
+    "docs/audits/2026-12-06-caliper/evidence/integration-reproductions.mjs.txt",
+    "docs/audits/2026-12-06-caliper/evidence/semantic-reproductions.rs.txt",
+    "docs/audits/2026-12-06-caliper/findings.json",
+    "docs/audits/2026-12-06-caliper/integrations.md",
+    "docs/audits/2026-12-06-caliper/release-and-packaging.md",
+    "docs/audits/2026-12-06-caliper/research.json",
+    "docs/audits/2026-12-06-caliper/validation.md",
+    "docs/audits/2026-12-06-caliper/workspace-manifest.json"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.1-sol",
+  "turn_id": "5320c63e5275",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 564712,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 26404224,
+    "output_tokens": 74957,
+    "api_call_count": 119,
+    "subagent_tokens": {
+      "input_tokens": 1112500,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 33952512,
+      "output_tokens": 73555,
+      "api_call_count": 207
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 564712,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 26404224,
+    "output_tokens": 74957,
+    "api_call_count": 119,
+    "subagent_tokens": {
+      "input_tokens": 1112500,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 33952512,
+      "output_tokens": 73555,
+      "api_call_count": 207
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 31,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 32,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 6
+  },
+  "summary": {
+    "intent": "Run a very thorough audit of the Caliper repository (architecture/modeling, bugs, UX/DX, performance, release model) and produce full report files plus a copy-pasteable Claude prompt with full paths referencing them.",
+    "outcome": "Produced an audit report set and Claude prompt, but the first was against a checkout 204 commits stale; it was then withdrawn and redone against live main 2a6e90f5 (21 confirmed findings, 1,451 core and 159 semantic tests passing), with the old reports marked superseded and a replacement prompt saved in docs/audits/2026-12-06-caliper/.",
+    "learnings": {
+      "repo": [
+        "Caliper is a React docgen tool (Rust crates + JS packages) that releases via Callisto (callisto.toml, .github/workflows/callisto-release.yml); it has no Nx Release or Changesets config, despite the user's initial mention.",
+        "Repo guidance lives in AGENTS.md, crates/*/AGENTS.md, docs/adr/ (e.g. ADR 0026 'the checker is the type authority'), and .agents/skills/rust-style; accepted ADRs should be preserved.",
+        "Formatting of audit docs uses the repo-pinned oxfmt run via node node_modules/.pnpm/oxfmt@0.74.0/node_modules/oxfmt/bin/oxfmt since `pnpm exec oxfmt` did not work.",
+        "Cargo tests run with --locked, e.g. `cargo test --locked -p caliper-docgen-semantic --test watch --test on_demand`; the external-corpus parity test is ignored unless CALIPER_PARITY_SRC is set.",
+        "Current main already has a failed-read ledger, typed failure scopes, lazy-cache publication and sealed release packaging, so the earlier 'absent model' framing was wrong; remaining gaps are incomplete invalidation ownership for successful changes.",
+        "Local package dependency links in the worktree pointed to a deleted worktree, so pnpm integration tests (just test-integration) could not run."
+      ],
+      "code": [
+        {
+          "path": "packages/vite-plugin/src/index.ts",
+          "line": 276,
+          "finding": "Vite plugin returns session cleanup from configureServer, but Vite runs that callback at startup; reproduced on locked Vite 8.3.8."
+        },
+        {
+          "path": "crates/semantic/src/on_demand.rs",
+          "line": 624,
+          "finding": "Warm-checker session keeps stale tsconfig/compiler options and ambient context after config changes; a new session gives different results from the existing one."
+        },
+        {
+          "path": "crates/core/src/pipeline/watch.rs",
+          "line": 555,
+          "finding": "Watch state goes out of sync with cold extraction after .gitignore changes."
+        },
+        {
+          "path": "crates/core/src/dependency_types.rs",
+          "line": 1850,
+          "finding": "Persisted dependency export index can stay stale after a barrel re-export change, even for fresh extraction."
+        },
+        {
+          "path": "crates/cli/src/commands/inspect.rs",
+          "line": 31,
+          "finding": "inspect exits 2 without showing the parse error."
+        },
+        {
+          "path": "crates/cli/src/commands/watch.rs",
+          "line": 85,
+          "finding": "watch exits 0 after failing to write its requested output file."
+        },
+        {
+          "path": "crates/semantic/src/lib.rs",
+          "line": 553,
+          "finding": "Root-file/ambient declaration handling for the checker; ambient .d.ts files were not included as the TS oracle would include them."
+        }
+      ],
+      "workflow": [
+        "Verify the checkout is current (git fetch / compare to origin or `gh api .../branches/main`) before starting an audit; the first run silently audited a revision 204 commits behind.",
+        "Use targeted reproduction tests and CLI runs, retained as evidence files, to separate confirmed defects from documented limitations and plausible risks.",
+        "Validate structured audit artifacts against the skill JSON schemas and check that local report links resolve.",
+        "Check that cited line numbers match the files before finalizing, since anchors drift during edits.",
+        "Delegating to sub-agents for lane-specific reviews and an independent adversarial review helped scope findings (e.g. default CLI checker masking a cache defect)."
+      ]
+    },
+    "friction": [
+      "Audited a stale checkout (eb446739, 204 commits behind 2a6e90f5), forcing a full revalidation and replacement of reports.",
+      "The user's mention of Nx Release and Changesets v3 did not match the repo, causing a scope clarification that was initially unanswered.",
+      "`entire brain brief` failed at first because its lock file was outside the writable sandbox.",
+      "`pnpm exec oxfmt` did not work, requiring a direct node invocation.",
+      "Report line anchors and some text drifted and needed repeated correction passes, including whitespace-collapse typos in JSON.",
+      "The user had to ask repeatedly for the prompt in copy-paste form with full paths."
+    ],
+    "open_items": [
+      "No fixes were applied; the next step is for Claude to adjudicate the findings and implement remediation in small batches.",
+      "Not verified: full native/Storybook integration suites, production benchmarks, hosted/cross-platform release behavior.",
+      "REL-006 is retained as a concern, not a confirmed finding.",
+      "Stale Windows optional dependency and the five-binary contributor instruction remain in the repo (REL-003).",
+      "A stray temporary test file crates/core/tests/audit_temp.rs appears in the modified list and may need removal."
+    ]
+  }
+}

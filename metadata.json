@@ -1,0 +1,84 @@
+{
+  "cli_version": "0.13.7-nightly.202612050615.a1966955a",
+  "checkpoint_id": "01M9W5JXF4YW4QMWZ926ZB569J",
+  "strategy": "manual-commit",
+  "branch": "main",
+  "checkpoints_count": 6,
+  "files_touched": [
+    "crates/core/tests/audit_temp.rs",
+    "docs/audits/2026-12-05-caliper/CLAUDE_PROMPT.md",
+    "docs/audits/2026-12-05-caliper/README.md",
+    "docs/audits/2026-12-05-caliper/SUPERSEDED.json",
+    "docs/audits/2026-12-05-caliper/architecture.md",
+    "docs/audits/2026-12-05-caliper/core-and-semantic.md",
+    "docs/audits/2026-12-05-caliper/evidence/candidate-assessments.json",
+    "docs/audits/2026-12-05-caliper/evidence/candidates.json",
+    "docs/audits/2026-12-05-caliper/evidence/cli-observations.json",
+    "docs/audits/2026-12-05-caliper/evidence/core-reproductions.rs.txt",
+    "docs/audits/2026-12-05-caliper/evidence/field-survival-maps.json",
+    "docs/audits/2026-12-05-caliper/evidence/semantic-reproductions.rs.txt",
+    "docs/audits/2026-12-05-caliper/findings.json",
+    "docs/audits/2026-12-05-caliper/integrations.md",
+    "docs/audits/2026-12-05-caliper/release-and-packaging.md",
+    "docs/audits/2026-12-05-caliper/research.json",
+    "docs/audits/2026-12-05-caliper/validation.md",
+    "docs/audits/2026-12-05-caliper/workspace-manifest.json",
+    "docs/audits/2026-12-06-caliper/CLAUDE_PROMPT.md",
+    "docs/audits/2026-12-06-caliper/README.md",
+    "docs/audits/2026-12-06-caliper/architecture.md",
+    "docs/audits/2026-12-06-caliper/core-and-semantic.md",
+    "docs/audits/2026-12-06-caliper/evidence/candidate-assessments.json",
+    "docs/audits/2026-12-06-caliper/evidence/candidates.json",
+    "docs/audits/2026-12-06-caliper/evidence/cli-observations.json",
+    "docs/audits/2026-12-06-caliper/evidence/core-reproductions.rs.txt",
+    "docs/audits/2026-12-06-caliper/evidence/field-survival-maps.json",
+    "docs/audits/2026-12-06-caliper/evidence/freshness.json",
+    "docs/audits/2026-12-06-caliper/evidence/integration-observations.json",
+    "docs/audits/2026-12-06-caliper/evidence/integration-reproductions.mjs.txt",
+    "docs/audits/2026-12-06-caliper/evidence/semantic-reproductions.rs.txt",
+    "docs/audits/2026-12-06-caliper/findings.json",
+    "docs/audits/2026-12-06-caliper/integrations.md",
+    "docs/audits/2026-12-06-caliper/release-and-packaging.md",
+    "docs/audits/2026-12-06-caliper/research.json",
+    "docs/audits/2026-12-06-caliper/validation.md",
+    "docs/audits/2026-12-06-caliper/workspace-manifest.json"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 564712,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 26404224,
+    "output_tokens": 74957,
+    "api_call_count": 119,
+    "subagent_tokens": {
+      "input_tokens": 1112500,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 33952512,
+      "output_tokens": 73555,
+      "api_call_count": 207
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 31,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 32,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
