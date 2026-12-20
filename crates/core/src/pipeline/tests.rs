@@ -3388,6 +3388,52 @@ fn a_governing_tsconfig_with_a_missing_reference_is_reported_when_a_nested_confi
 }
 
 #[test]
+fn a_tsconfig_with_a_missing_extends_or_reference_reports_it_and_still_applies_its_paths() {
+    let (_tmp, root, options) = project_with(&[
+        (
+            "tsconfig.json",
+            "{ \"extends\": \"./missing-base.json\", \"compilerOptions\": { \"baseUrl\": \".\", \"paths\": { \"@ui/*\": [\"src/ui/*\"] } }, \"references\": [{ \"path\": \"./src/sub/tsconfig.json\" }] }",
+        ),
+        ("src/sub/tsconfig.json", "{ \"files\": [], \"references\": [{ \"path\": \"./missing-sub\" }] }"),
+        ("src/ui/types.ts", "export interface ButtonProps { label: string }\n"),
+        (
+            "src/Button.tsx",
+            "import type { ButtonProps } from '@ui/types';\nexport function Button(props: ButtonProps) { return null; }\n",
+        ),
+    ]);
+
+    let output = extract(&options);
+
+    assert_eq!(prop_names(&output, "Button"), ["label"], "{:#?}", output.diagnostics);
+    let report_files: Vec<Option<&str>> = output
+        .diagnostics
+        .iter()
+        .filter(|d| d.message.starts_with("Could not use the tsconfig"))
+        .map(|d| d.file.as_deref())
+        .collect();
+    let sub_tsconfig = root.join("src/sub/tsconfig.json");
+    let root_tsconfig = root.join("tsconfig.json");
+    let expected = vec![Some(sub_tsconfig.as_str()), Some(root_tsconfig.as_str())];
+    assert_eq!(report_files, expected, "{:#?}", output.diagnostics);
+
+    let eager = WatchSession::new(options.clone());
+    let eager_out = eager.initialize();
+    assert_eq!(prop_names(&eager_out, "Button"), ["label"], "{:#?}", eager_out.diagnostics);
+    let eager_report_files: Vec<Option<&str>> = eager_out
+        .diagnostics
+        .iter()
+        .filter(|d| d.message.starts_with("Could not use the tsconfig"))
+        .map(|d| d.file.as_deref())
+        .collect();
+    assert_eq!(eager_report_files, expected, "{:#?}", eager_out.diagnostics);
+
+    let lazy = WatchSession::lazy(options);
+    drop(lazy.initialize());
+    let lazy_props: Vec<String> = lazy.component("Button").unwrap().entry.props.keys().cloned().collect();
+    assert_eq!(lazy_props, ["label"]);
+}
+
+#[test]
 fn an_import_written_with_a_javascript_extension_finds_its_typescript_source() {
     let (_tmp, _root, options) = project_with(&[
         ("src/types.ts", "export interface ButtonProps { label: string }\n"),

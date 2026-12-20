@@ -311,8 +311,8 @@ pub struct ResolutionContext {
     /// (a real native/DOM global like `Date`) doesn't resolve via the normal
     /// same-file lookup — see `import::lookup_interface`/`lookup_type_alias`.
     pub ambient_global_files: Vec<Utf8PathBuf>,
-    /// Why the configured tsconfig could not be used, if it could not.
-    pub(crate) tsconfig_diagnostic: Option<Diagnostic>,
+    /// Problems with the governing tsconfig or its `extends`/`references` targets, if any.
+    pub(crate) tsconfig_diagnostics: Vec<Diagnostic>,
     /// Interface chains already resolved this run, shared by the components that inherit them.
     pub(crate) interface_chains: memo::InterfaceChains,
     /// Named types resolved once per run (`resolve_named`), shared by every component that names them.
@@ -358,7 +358,7 @@ impl ResolutionContext {
     ) -> Self {
         let resolvers = ModuleResolvers::new(options);
         // First, on the context's own cache: what the context resolves next is what it resolved before any sharing.
-        let tsconfig_diagnostic = tsconfig_diagnostic(options, &resolvers.main);
+        let tsconfig_diagnostics = tsconfig_diagnostics(options, &resolvers.main);
 
         let mut enum_bare_index: FxHashMap<CompactString, CompactString> = FxHashMap::default();
         // Sorted so a bare name shared by several files binds to the same one regardless of hash order.
@@ -386,7 +386,7 @@ impl ResolutionContext {
             global,
             oxc_resolver: Arc::new(resolvers.main),
             types_first_resolver: Arc::new(resolvers.types_first),
-            tsconfig_diagnostic,
+            tsconfig_diagnostics,
             extra_builtins: options.extra_builtins.clone(),
             mapping_index: Default::default(),
             relevance_sites: Default::default(),
@@ -557,7 +557,7 @@ impl ResolutionContext {
             const_array_bare_index: self.const_array_bare_index.clone(),
             html_attributes: self.html_attributes,
             ambient_global_files: self.ambient_global_files.clone(),
-            tsconfig_diagnostic: self.tsconfig_diagnostic.clone(),
+            tsconfig_diagnostics: self.tsconfig_diagnostics.clone(),
             interface_chains: Default::default(),
             named_results: memo::NamedResults::with_max_reads(NAMED_RESULT_MAX_READS),
             attribute_reads: memo::Memo::with_max_reads(NAMED_RESULT_MAX_READS),
@@ -693,27 +693,70 @@ pub fn resolve_package_dts_path(
 
 #[cfg(test)]
 thread_local! {
-    /// How many times this thread checked the governing tsconfig (`tsconfig_diagnostic`).
+    /// How many times this thread checked the governing tsconfig (`tsconfig_diagnostics`).
     pub(crate) static TSCONFIG_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Why the governing tsconfig cannot be used, if it cannot: one that can't be read or parsed would otherwise fail every
-/// aliased import one by one. Asked of `resolver` before it resolves anything, which also loads the governing config
+/// Problems with the governing tsconfig: one that can't be read or parsed would otherwise fail every aliased import one
+/// by one, and `oxc_resolver` skips broken `extends` or `references` targets in `TsConfig::diagnostics` so the rest of
+/// the config still applies. Asked of `resolver` before it resolves anything, which also loads the governing config
 /// with its references into its cache.
-fn tsconfig_diagnostic(options: &PipelineOptions, resolver: &Resolver) -> Option<Diagnostic> {
+fn tsconfig_diagnostics(options: &PipelineOptions, resolver: &Resolver) -> Vec<Diagnostic> {
     #[cfg(test)]
     TSCONFIG_CHECKS.with(|checks| checks.set(checks.get() + 1));
-    let path = governing_tsconfig(options)?;
-    let error = resolver.resolve_tsconfig(path.as_std_path()).err()?;
-    Some(
-        Diagnostic::new(
-            DiagnosticSeverity::Warning,
-            DiagnosticCode::IoError,
-            format!("Could not use the tsconfig '{path}': {error}"),
-        )
-        .with_file(path.to_string())
-        .with_help("Its `paths` aliases are not applied; imports that rely on them will not resolve."),
-    )
+    let Some(path) = governing_tsconfig(options) else {
+        return Vec::new();
+    };
+    match resolver.resolve_tsconfig(path.as_std_path()) {
+        Err(error) => vec![
+            Diagnostic::new(
+                DiagnosticSeverity::Warning,
+                DiagnosticCode::IoError,
+                format!("Could not use the tsconfig '{path}': {error}"),
+            )
+            .with_file(path.to_string())
+            .with_help("Its `paths` aliases are not applied; imports that rely on them will not resolve."),
+        ],
+        Ok(tsconfig) => {
+            let mut visited = FxHashSet::default();
+            let mut seen = Vec::new();
+            let mut out = Vec::new();
+            collect_tsconfig_diagnostics(&tsconfig, &mut visited, &mut seen, &mut out);
+            out
+        }
+    }
+}
+
+fn collect_tsconfig_diagnostics<'a>(
+    tsconfig: &'a oxc_resolver::TsConfig,
+    visited: &mut FxHashSet<&'a std::path::Path>,
+    seen: &mut Vec<&'a oxc_resolver::TsconfigDiagnostic>,
+    out: &mut Vec<Diagnostic>,
+) {
+    if !visited.insert(tsconfig.path.as_path()) {
+        return;
+    }
+    for diag in tsconfig.diagnostics() {
+        if seen.contains(&diag) {
+            continue;
+        }
+        seen.push(diag);
+        let file = diag.path.display().to_string();
+        out.push(
+            Diagnostic::new(
+                DiagnosticSeverity::Warning,
+                DiagnosticCode::IoError,
+                format!("Could not use the tsconfig '{file}': {}", diag.error),
+            )
+            .with_file(file)
+            .with_help(
+                "The unreadable `extends` or `references` target was skipped; options from the rest of the tsconfig still apply.",
+            ),
+        );
+    }
+    for reference in &tsconfig.references_resolved {
+        collect_tsconfig_diagnostics(reference, visited, seen, out);
+    }
 }
 
 /// The two resolvers of a run, configured the way TypeScript resolves this project's modules (`resolve_options`). Each
