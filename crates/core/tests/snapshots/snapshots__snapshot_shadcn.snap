@@ -961,7 +961,7 @@ expression: value
           "fileName": "[ROOT]/node_modules/.pnpm/@types+react@[VERSION]/node_modules/@types/react/index.d.ts",
           "omitted": [],
           "htmlElement": "input",
-          "totalProps": 308,
+          "totalProps": 309,
           "members": [
             "about",
             "accept",
@@ -1268,6 +1268,7 @@ expression: value
             "unselectable",
             "value",
             "vocab",
+            "webkitdirectory",
             "width"
           ]
         }

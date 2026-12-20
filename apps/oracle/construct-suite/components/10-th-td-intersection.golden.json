@@ -20,7 +20,7 @@
     "required": false,
     "parent": {
       "name": "HTMLAttributes",
-      "file": "../../../node_modules/.pnpm/@types+react@19.3.0/node_modules/@types/react/index.d.ts"
+      "file": "../../../node_modules/.pnpm/@types+react@19.3.3/node_modules/@types/react/index.d.ts"
     },
     "order": [
       {

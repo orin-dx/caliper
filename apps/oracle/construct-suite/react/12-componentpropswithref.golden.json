@@ -328,6 +328,7 @@
               "unselectable",
               "value",
               "vocab",
+              "webkitdirectory",
               "width"
             ],
             "index": false,

@@ -2327,7 +2327,7 @@ expression: value
             "color"
           ],
           "htmlElement": "input",
-          "totalProps": 292,
+          "totalProps": 293,
           "members": [
             "about",
             "accept",
@@ -2620,6 +2620,7 @@ expression: value
             "typeof",
             "unselectable",
             "vocab",
+            "webkitdirectory",
             "width"
           ]
         }
