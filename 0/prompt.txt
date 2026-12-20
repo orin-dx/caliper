@@ -1,0 +1,9 @@
+we have a bunch of entire trails that have failing CI checks (for their PRs). We need to address them so we can merge our pending work
+
+---
+
+/modern-cli-tools:modern-cli-tools red
+
+---
+
+https://entire.com/gh/orin-dx/caliper/-/trails/31/changes/31 is completely broken in entire

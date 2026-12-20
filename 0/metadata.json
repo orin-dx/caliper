@@ -1,0 +1,85 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MA8FZNFKE3ZSGWT1CD1E9YT7",
+  "session_id": "689b887e-917c-4207-89f7-4100bacaea1d",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-20T01:10:28.02684Z",
+  "branch": "dependabot/cargo/oxc-resolver-ae7b552e11",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/core/src/pipeline/revision.rs",
+    "crates/core/src/pipeline/revision/lazy.rs",
+    "crates/core/src/pipeline/tests.rs",
+    "crates/core/src/resolver/mod.rs",
+    "crates/core/src/resolver/tests.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "7176ee4257cb",
+  "token_usage": {
+    "input_tokens": 354847,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 15755204,
+    "output_tokens": 46907,
+    "api_call_count": 99
+  },
+  "session_token_usage": {
+    "input_tokens": 354847,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 15755204,
+    "output_tokens": 46907,
+    "api_call_count": 99
+  },
+  "redaction": {
+    "replacements": 7,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 7,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "summary": {
+    "intent": "Triage failing CI checks across open Entire trails/PRs in the orin-dx repos so pending work can be merged, then fix the real test failures.",
+    "outcome": "Produced a triage table of failing PRs (most blocked by the serde_json advisory fix in PR #542 or transient npm 404s). Fixed PR #538 (oxc_resolver 11.25.0) by updating tsconfig_diagnostics to surface TsConfig::diagnostics() for governing tsconfig and references, adding a test; tsconfig unit tests, doc-check, machete and typos pass, and the full workspace tests were still running, with nothing committed or pushed yet.",
+    "learnings": {
+      "repo": [
+        "Many failing Dependabot PRs in caliper fail only on `Audit` because main has serde_json RUSTSEC advisories, a yanked serde 1.0.229 and a stale humantime review date. PR #542 fixes these and the PRs need rebasing after it lands.",
+        "`Install / Node 24 & 26 / npm` failures on Dependabot PRs were a transient vite-8.4.4.tgz 404, not a code problem.",
+        "@types/react 19.3.0 -> 19.3.3 adds `webkitdirectory` to <input>, which breaks snapshot_chakra, snapshot_mantine and 3 construct goldens (components/09-context-provider, components/10-th-td-intersection, react/12-componentpropswithref).",
+        "Callisto regenerates the `callisto/version-packages` release PR on merge to main, so stale conflicting ones (e.g. #497) can be left alone.",
+        "Local verification uses `just lint doc-check machete typos` plus `cargo nextest` for the full workspace."
+      ],
+      "code": [
+        {
+          "path": "crates/core/src/pipeline/tests.rs",
+          "line": 3366,
+          "end_line": 3388,
+          "finding": "Test `a_governing_tsconfig_with_a_missing_reference_is_reported_when_a_nested_config_resolves_first` fails under oxc_resolver 11.25.0 because of the new non-fatal TsConfig::diagnostics behavior."
+        },
+        {
+          "path": "crates/core/src/resolver/mod.rs",
+          "finding": "tsconfig_diagnostics was updated to collect diagnostics from the governing tsconfig and its resolved references."
+        }
+      ],
+      "workflow": null
+    },
+    "friction": [
+      "Full caliper-docgen-core and caliper-docgen-semantic test runs were slow and needed repeated waiting.",
+      "The user reported Entire trail #31's changes page is completely broken; the trail has no branch or code changes, so it was left alone.",
+      "Some repos (michi, monokl) are not in the workspace, which limits fixing their failures."
+    ],
+    "open_items": [
+      "Commit and push the PR #538 fix once the full test suites finish.",
+      "Merge PR #542 first, then rebase the Dependabot PRs #535, #540, #539, #538 and #541.",
+      "Update snapshots and construct goldens for the @types/react drift in PR #541.",
+      "Fix failing `Deny` on michi PR #152 and `Audit` on monokl PRs #127 and #129.",
+      "Investigate the broken Entire trail #31 changes page."
+    ]
+  }
+}
