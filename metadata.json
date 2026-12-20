@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MA8G966VMZ5SVQFSEDFM3HKJ",
+  "strategy": "manual-commit",
+  "branch": "dependabot/npm_and_yarn/routine-npm-538e9bbf3c",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "apps/oracle/construct-suite/components/09-context-provider.golden.json",
+    "apps/oracle/construct-suite/components/10-th-td-intersection.golden.json",
+    "apps/oracle/construct-suite/react/12-componentpropswithref.golden.json",
+    "crates/core/tests/snapshots/snapshots__snapshot_chakra.snap",
+    "crates/core/tests/snapshots/snapshots__snapshot_mantine.snap",
+    "crates/core/tests/snapshots/snapshots__snapshot_shadcn.snap"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 53982,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 4542534,
+    "output_tokens": 6139,
+    "api_call_count": 19
+  },
+  "redaction": {
+    "replacements": 7,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 7,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

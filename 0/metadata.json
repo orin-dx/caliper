@@ -1,0 +1,71 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MA8G966VMZ5SVQFSEDFM3HKJ",
+  "session_id": "689b887e-917c-4207-89f7-4100bacaea1d",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-20T01:15:37.063168Z",
+  "branch": "dependabot/npm_and_yarn/routine-npm-538e9bbf3c",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "apps/oracle/construct-suite/components/09-context-provider.golden.json",
+    "apps/oracle/construct-suite/components/10-th-td-intersection.golden.json",
+    "apps/oracle/construct-suite/react/12-componentpropswithref.golden.json",
+    "crates/core/tests/snapshots/snapshots__snapshot_chakra.snap",
+    "crates/core/tests/snapshots/snapshots__snapshot_mantine.snap",
+    "crates/core/tests/snapshots/snapshots__snapshot_shadcn.snap"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "382e300fbf02",
+  "checkpoint_transcript_start": 264,
+  "transcript_lines_at_start": 264,
+  "token_usage": {
+    "input_tokens": 53982,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 4542534,
+    "output_tokens": 6139,
+    "api_call_count": 19
+  },
+  "session_token_usage": {
+    "input_tokens": 408829,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 20297738,
+    "output_tokens": 53046,
+    "api_call_count": 118
+  },
+  "redaction": {
+    "replacements": 7,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 7,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "summary": {
+    "intent": "Get the failing Dependabot PRs (#535, #538, #539, #540, #541) passing CI, fixing breakage from dependency bumps such as oxc_resolver and @types/react, and updating snapshots and goldens where drift is expected.",
+    "outcome": "Pushed a fix for PR #538 (126f9b3b) that passes local checks, and updated 3 snapshots and 3 construct goldens locally for PR #541 without pushing, because the release build for verification was still running. PRs #535, #539 and #540 were left untouched, and Audit still fails on all Dependabot PRs until #542 lands.",
+    "learnings": {
+      "repo": [
+        "Audit fails on every Dependabot PR until the serde-json advisory fix (PR #542, fix/serde-json-advisories) merges to main and the PRs rebase onto it.",
+        "Verifying a PR like #538 means running caliper-docgen-core unit, integration, snapshot and doc tests, caliper-docgen-semantic, cargo fmt --check, clippy, doc-check, machete and typos.",
+        "Full construct verification needs a release build of the caliper-docgen binary to run construct:check, construct:parity, construct:checker and the oracle tests.",
+        "The @types/react 19.3.0 -> 19.3.3 bump changes snapshots and goldens: it adds `webkitdirectory` on `<input>` and changes the pnpm `@types+react` version path.",
+        "Snapshots live in crates/core/tests/snapshots/ (chakra, mantine, shadcn) and construct goldens in apps/oracle/construct-suite/ (components and react)."
+      ],
+      "code": [],
+      "workflow": [
+        "Commit signing uses GPG, so commits can block waiting on a signing prompt.",
+        "Dependabot PRs that depend on a shared fix on main should wait for it to merge and then rebase, rather than being fixed individually.",
+        "Update snapshots only after confirming the diffs come from the dependency bump, then run the full verification suite before pushing."
+      ]
+    },
+    "friction": null,
+    "open_items": null
+  }
+}
