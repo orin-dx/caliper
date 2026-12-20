@@ -671,7 +671,7 @@ impl Revision {
         let shared = shared_demands(file_demands.iter().map(|(_, demands)| demands.as_slice()));
         let demands = demands_by_file(file_demands);
         let engine = Engine::new(&global, options, &ambient_global_files, &named_types, (layer, &shared), &react_types);
-        lib_diagnostics.extend(engine.ctx.tsconfig_diagnostic.clone());
+        lib_diagnostics.extend(engine.ctx.tsconfig_diagnostics.clone());
         let (dts_files_parsed, dts_cache_hits) = cache.counts();
         let tail_diagnostics: Vec<Diagnostic> = match Arc::try_unwrap(cache) {
             Ok(c) => c.save_to_disk(),

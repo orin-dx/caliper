@@ -625,7 +625,7 @@ impl Revision {
         )
         .with_dependencies(dependencies.clone())
         .with_react_types(react_types.clone());
-        lib_diagnostics.extend(ctx.tsconfig_diagnostic.clone());
+        lib_diagnostics.extend(ctx.tsconfig_diagnostics.clone());
         let resolved = resolve_all(&component_ids(&global, options), &ctx);
         let sites = relevance_inputs::project_sites(&ctx);
         // Every component is resolved, so the memos are garbage: free them beside output assembly. A failed spawn

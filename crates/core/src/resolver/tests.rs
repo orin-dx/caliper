@@ -3454,10 +3454,17 @@ fn resolutions_and_the_tsconfig_report_do_not_depend_on_resolution_order() {
             tsconfig_path: layout.manual.then(|| root.join("tsconfig.json")),
             ..Default::default()
         };
-        let expected_report = super::governing_tsconfig(&options).and_then(|path| {
-            let fresh = oxc_resolver::Resolver::new(super::resolve_options(&options));
-            fresh.resolve_tsconfig(path.as_std_path()).err().map(|_| path.to_string())
-        });
+        let expected_report: Vec<String> = super::governing_tsconfig(&options)
+            .map(|path| {
+                let fresh = oxc_resolver::Resolver::new(super::resolve_options(&options));
+                match fresh.resolve_tsconfig(path.as_std_path()) {
+                    Err(_) => vec![path.to_string()],
+                    Ok(tsconfig) => {
+                        tsconfig.diagnostics().iter().map(|diagnostic| diagnostic.path.display().to_string()).collect()
+                    }
+                }
+            })
+            .unwrap_or_default();
         for order in orders() {
             let loader = ModuleResolvers::new(&options);
             let mut context = (!order.loader_first).then(|| empty_context(&options));
@@ -3485,7 +3492,8 @@ fn resolutions_and_the_tsconfig_report_do_not_depend_on_resolution_order() {
                     }
                 }
             }
-            let report = ctx.tsconfig_diagnostic.as_ref().and_then(|diagnostic| diagnostic.file.clone());
+            let report: Vec<String> =
+                ctx.tsconfig_diagnostics.iter().filter_map(|diagnostic| diagnostic.file.clone()).collect();
             let name = order.name;
             if from_loader != oracle(&options, &root, &order.loader, false) {
                 failures.push(format!("{layout:?} {name}: the loader's answers"));
@@ -3516,7 +3524,8 @@ fn only_a_context_checks_the_governing_tsconfig() {
     assert_eq!(checks(), before);
     let ctx = empty_context(&options);
     assert_eq!(checks(), before + 1);
-    assert!(ctx.tsconfig_diagnostic.is_some());
+    assert_eq!(ctx.tsconfig_diagnostics.len(), 1);
+    assert_eq!(ctx.tsconfig_diagnostics[0].file.as_deref(), Some(root.join("tsconfig.json").as_str()));
 }
 
 /// Each load builds its resolvers afresh, so a later load (a lazy grow, a watch revision) sees `node_modules` as it is.
