@@ -42,14 +42,14 @@ let_underscore_must_use = "deny"
 
 [workspace.dependencies]
 # OXC — all main crates move in lockstep; resolver has separate versioning
-oxc_allocator     = "0.160"
-oxc_parser        = "0.160"
-oxc_semantic      = "0.160"
-oxc_ast           = "0.160"
-oxc_ast_visit     = "0.160"
-oxc_span          = "0.160"
-oxc_str           = "0.160"
-oxc_syntax        = "0.160"
+oxc_allocator     = "0.161"
+oxc_parser        = "0.161"
+oxc_semantic      = "0.161"
+oxc_ast           = "0.161"
+oxc_ast_visit     = "0.161"
+oxc_span          = "0.161"
+oxc_str           = "0.161"
+oxc_syntax        = "0.161"
 oxc_resolver      = "11"
 
 # The TypeScript checker the semantic backend links (ADR 0026). Exact pins: a bump is a parity check against the Go
