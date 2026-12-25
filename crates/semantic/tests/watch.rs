@@ -207,3 +207,230 @@ fn a_session_tells_its_checker_every_edit_and_answers_as_a_fresh_one_does() {
     };
     assert_eq!(bytes(&watched_answers), bytes(&fresh_answers));
 }
+
+#[test]
+fn a_warm_session_refreshes_compiler_options_when_tsconfig_changes() {
+    let dir = tempfile::Builder::new().prefix("TsconfigReload").tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    let src = root.join("src");
+    std::fs::create_dir(&src).unwrap();
+    std::fs::write(
+        src.join("Button.tsx"),
+        "import type { Props } from '@props';\nexport function Button(props: Props) { return null; }\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("a.ts"), "export interface Props { before: string }\n").unwrap();
+    std::fs::write(root.join("b.ts"), "export interface Props { after: number }\n").unwrap();
+    let config_path = root.join("tsconfig.json");
+    let write_config = |target: &str| {
+        let json = serde_json::json!({
+            "compilerOptions": {
+                "strict": true,
+                "jsx": "preserve",
+                "paths": { "@props": [format!("./{target}.ts")] }
+            }
+        });
+        std::fs::write(&config_path, json.to_string()).unwrap();
+    };
+    write_config("a");
+
+    let options = PipelineOptions {
+        src_dirs: vec![src],
+        tsconfig_path: Some(config_path.clone()),
+        load_dependencies: false,
+        use_cache: false,
+        ..Default::default()
+    };
+    let mut checker_config = OnDemandConfig::new(root.clone());
+    checker_config.tsconfig = Some(config_path.clone());
+    checker_config.request_timeout = Duration::from_secs(60);
+
+    let checker = Arc::new(OnDemand::new(checker_config.clone()));
+    let watched = WatchSession::lazy(options.clone()).with_semantic(checker.clone(), Duration::from_secs(60));
+    drop(watched.initialize());
+
+    let before = watched.component("Button").unwrap();
+    assert!(by_checker(&before), "{:?}", before.diagnostics);
+    assert_eq!(before.entry.props.keys().map(String::as_str).collect::<Vec<_>>(), ["before"]);
+
+    write_config("b");
+    watched.update_file(&config_path);
+    let changed = watched.component("Button").unwrap();
+    assert!(by_checker(&changed), "{:?}", changed.diagnostics);
+    assert!(changed.diagnostics.iter().all(|d| d.severity != DiagnosticSeverity::Warning), "{:?}", changed.diagnostics);
+
+    let fresh =
+        WatchSession::lazy(options).with_semantic(Arc::new(OnDemand::new(checker_config)), Duration::from_secs(60));
+    drop(fresh.initialize());
+    let fresh = fresh.component("Button").unwrap();
+    assert!(by_checker(&fresh), "{:?}", fresh.diagnostics);
+
+    assert_eq!(changed.entry.props.keys().map(String::as_str).collect::<Vec<_>>(), ["after"]);
+    assert_eq!(changed.entry.props, fresh.entry.props);
+    assert_eq!(checker.snapshots(), Snapshots { created: 2, updated: 0 });
+}
+
+#[test]
+fn a_warm_session_handles_extended_config_edits_and_config_deletion_and_creation() {
+    let dir = tempfile::Builder::new().prefix("TsconfigLifecycle").tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    let src = root.join("src");
+    std::fs::create_dir(&src).unwrap();
+    std::fs::write(
+        src.join("Button.tsx"),
+        "import type { Props } from '@props';\nexport function Button(props: Props) { return null; }\n",
+    )
+    .unwrap();
+    std::fs::write(src.join("Card.tsx"), CARD).unwrap();
+    std::fs::write(root.join("a.ts"), "export interface Props { before: string }\n").unwrap();
+    std::fs::write(root.join("b.ts"), "export interface Props { after: number }\n").unwrap();
+    let base_path = root.join("tsconfig.base.json");
+    let config_path = root.join("tsconfig.json");
+    let write_base = |target: &str| {
+        let json = serde_json::json!({
+            "compilerOptions": {
+                "strict": true,
+                "jsx": "preserve",
+                "paths": { "@props": [format!("./{target}.ts")] }
+            }
+        });
+        std::fs::write(&base_path, json.to_string()).unwrap();
+    };
+    write_base("a");
+    std::fs::write(&config_path, r#"{"extends":"./tsconfig.base.json"}"#).unwrap();
+
+    let options = PipelineOptions {
+        src_dirs: vec![src],
+        tsconfig_path: Some(config_path.clone()),
+        load_dependencies: false,
+        use_cache: false,
+        ..Default::default()
+    };
+    let mut checker_config = OnDemandConfig::new(root.clone());
+    checker_config.tsconfig = Some(config_path.clone());
+    checker_config.request_timeout = Duration::from_secs(60);
+
+    let watched =
+        WatchSession::lazy(options).with_semantic(Arc::new(OnDemand::new(checker_config)), Duration::from_secs(60));
+    drop(watched.initialize());
+
+    let initial = watched.component("Button").unwrap();
+    assert!(by_checker(&initial), "{:?}", initial.diagnostics);
+    assert_eq!(initial.entry.props.keys().map(String::as_str).collect::<Vec<_>>(), ["before"]);
+
+    // Extended config edit.
+    write_base("b");
+    watched.update_file(&base_path);
+    let extended = watched.component("Button").unwrap();
+    assert!(by_checker(&extended), "{:?}", extended.diagnostics);
+    assert_eq!(extended.entry.props.keys().map(String::as_str).collect::<Vec<_>>(), ["after"]);
+
+    // Config deletion: checker stays up using defaults instead of retaining stale options or dying.
+    std::fs::remove_file(&config_path).unwrap();
+    watched.update_file(&config_path);
+    let card = watched.component("Card").unwrap();
+    assert!(by_checker(&card), "{:?}", card.diagnostics);
+    assert_eq!(card.entry.props.keys().map(String::as_str).collect::<Vec<_>>(), ["title"]);
+    let button_without_config = watched.component("Button").unwrap();
+    assert!(!button_without_config.entry.props.contains_key("after"), "{:?}", button_without_config.entry.props);
+
+    // Config recreation: checker reads the newly created tsconfig on the same warm backend.
+    write_base("a");
+    std::fs::write(&config_path, r#"{"extends":"./tsconfig.base.json"}"#).unwrap();
+    watched.update_file(&config_path);
+    let recreated = watched.component("Button").unwrap();
+    assert!(by_checker(&recreated), "{:?}", recreated.diagnostics);
+    assert_eq!(recreated.entry.props.keys().map(String::as_str).collect::<Vec<_>>(), ["before"]);
+}
+
+#[test]
+fn configured_ambient_declaration_files_are_included_in_on_demand_programs_without_pulling_unrelated_tsx() {
+    let dir = tempfile::Builder::new().prefix("OnDemandAmbient").tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    let write_settled = |name: &str, text: &str| {
+        let path = root.join(name);
+        std::fs::write(&path, text).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(3600)).unwrap();
+    };
+    write_settled("Button.tsx", "export function Button(props: GlobalProps) { return null; }\n");
+    write_settled(
+        "Unrelated.tsx",
+        "declare global { interface GlobalProps { fromUnrelatedTsx?: boolean } }\n\
+         export function Unrelated(props: { unused: number }) { return null; }\n",
+    );
+    write_settled("ambient.d.ts", "interface GlobalProps { ambient: string }\n");
+    write_settled(
+        "tsconfig.json",
+        r#"{"compilerOptions":{"strict":true,"jsx":"preserve"},"include":["*.tsx","*.d.ts"]}"#,
+    );
+
+    let output = caliper_docgen_core::pipeline::extract(&PipelineOptions {
+        src_dirs: vec![root.clone()],
+        use_cache: false,
+        ..Default::default()
+    });
+    let mut config = OnDemandConfig::new(root.clone());
+    config.tsconfig = Some(root.join("tsconfig.json"));
+    config.request_timeout = Duration::from_secs(60);
+    let checker = OnDemand::new(config);
+
+    let first = ask(&checker, target(&output, "Button"));
+    assert!(first.diagnostics.is_empty() && first.fallbacks.is_empty(), "{first:?}");
+    assert_eq!(prop_names(&first), ["ambient"]);
+
+    write_settled("ambient.d.ts", "interface GlobalProps { ambient: string; updated: number }\n");
+    checker.changed(SourceChange::Files(vec![root.join("ambient.d.ts")]));
+    let second = ask(&checker, target(&output, "Button"));
+    assert!(second.diagnostics.is_empty() && second.fallbacks.is_empty(), "{second:?}");
+    assert_eq!(prop_names(&second), ["ambient", "updated"]);
+}
+
+#[test]
+fn deleting_a_configured_ambient_declaration_drops_stale_roots_for_layered_generic_queries() {
+    let dir = tempfile::Builder::new().prefix("OnDemandAmbientDelete").tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    let write_settled = |name: &str, text: &str| {
+        let path = root.join(name);
+        std::fs::write(&path, text).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(3600)).unwrap();
+    };
+    write_settled(
+        "Box.tsx",
+        "export function Box<T extends string = 'a'>(props: { value: T } & ExtraProps) { return null; }\n",
+    );
+    write_settled("ambient.d.ts", "interface ExtraProps { ambient?: string }\n");
+    write_settled(
+        "tsconfig.json",
+        r#"{"compilerOptions":{"strict":true,"jsx":"preserve"},"include":["*.tsx","*.d.ts"]}"#,
+    );
+
+    let output = caliper_docgen_core::pipeline::extract(&PipelineOptions {
+        src_dirs: vec![root.clone()],
+        use_cache: false,
+        ..Default::default()
+    });
+    let mut config = OnDemandConfig::new(root.clone());
+    config.tsconfig = Some(root.join("tsconfig.json"));
+    config.request_timeout = Duration::from_secs(60);
+    let checker = OnDemand::new(config);
+
+    let first = ask(&checker, target(&output, "Box"));
+    assert!(first.diagnostics.is_empty() && first.fallbacks.is_empty(), "{first:?}");
+    assert_eq!(prop_names(&first), ["value", "ambient"]);
+
+    std::fs::remove_file(root.join("ambient.d.ts")).unwrap();
+    write_settled("Box.tsx", "export function Box<T extends string = 'a'>(props: { value: T }) { return null; }\n");
+    checker.changed(SourceChange::Files(vec![root.join("ambient.d.ts"), root.join("Box.tsx")]));
+
+    let after = caliper_docgen_core::pipeline::extract(&PipelineOptions {
+        src_dirs: vec![root.clone()],
+        use_cache: false,
+        ..Default::default()
+    });
+    let second = ask(&checker, target(&after, "Box"));
+    assert!(second.diagnostics.is_empty() && second.fallbacks.is_empty(), "{second:?}");
+    assert_eq!(prop_names(&second), ["value"]);
+    assert_eq!(checker.snapshots(), Snapshots { created: 2, updated: 0 });
+}

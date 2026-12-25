@@ -387,9 +387,10 @@ mod tests {
         let answered = runtime.block_on(async {
             let deadline = std::time::Duration::from_secs(60);
             let client = checker.client();
-            let options = Rpc::prepare(&client, deadline, None).await.unwrap();
-            let rpc =
-                Rpc::open_in_memory(client, deadline, &options, &[(file.clone(), source.to_string())]).await.unwrap();
+            let config = Rpc::prepare(&client, deadline, None).await.unwrap();
+            let rpc = Rpc::open_in_memory(client, deadline, &config.options, &[(file.clone(), source.to_string())])
+                .await
+                .unwrap();
             let module = rpc.source_file_symbol(&file).await.unwrap().unwrap();
             let exports = rpc.exports_of_module(&module.reference).await.unwrap();
             let alias = exports.iter().find(|export| export.name == "Props").unwrap();

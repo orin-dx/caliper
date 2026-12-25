@@ -5,12 +5,49 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use rustc_hash::FxHashSet;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
 use crate::checker::{Client, RequestError};
+
+/// Compiler options and configured ambient declaration files read from a tsconfig (`parseConfigFile`), or the default
+/// options with no ambient roots when there is no tsconfig.
+#[derive(Debug, Clone)]
+pub(crate) struct ParsedConfig {
+    pub(crate) options: Value,
+    pub(crate) ambient_roots: Vec<String>,
+}
+
+impl Default for ParsedConfig {
+    fn default() -> Self {
+        Self { options: default_options(), ambient_roots: Vec::new() }
+    }
+}
+
+/// Whether `path` is a TypeScript declaration file (`.d.ts`, `.d.mts`, `.d.cts`), which can contribute ambient types or
+/// global/module augmentations to a program without being imported.
+pub(crate) fn is_declaration_file(path: &str) -> bool {
+    path.ends_with(".d.ts") || path.ends_with(".d.mts") || path.ends_with(".d.cts")
+}
+
+/// Program roots built from requested `targets` and configured `ambient` declaration files, keeping target order and
+/// appending any ambient declaration file not already listed.
+pub(crate) fn program_roots(targets: &[String], ambient: &[String]) -> Vec<String> {
+    if ambient.is_empty() {
+        return targets.to_vec();
+    }
+    let mut roots = Vec::with_capacity(targets.len() + ambient.len());
+    let mut seen = FxHashSet::default();
+    for file in targets.iter().chain(ambient) {
+        if seen.insert(file.as_str()) {
+            roots.push(file.clone());
+        }
+    }
+    roots
+}
 
 /// Why a call failed, split by whether the rest of the run can go on.
 #[derive(Debug)]
@@ -651,6 +688,9 @@ pub(crate) struct Rpc {
     project: String,
     /// The compiler options the program was built with, for a snapshot that adds files to it ([`Rpc::layered`]).
     options: Value,
+    /// Configured ambient declaration files from the tsconfig, included whenever this session opens, re-roots or layers
+    /// a program so unimported globals stay visible.
+    ambient_roots: Vec<String>,
     /// Every call and its answer, when the caller asked to record a replay fixture; shared with a layered snapshot.
     recording: Option<Arc<Mutex<Vec<Value>>>>,
     /// The requests sent on this snapshot ([`Rpc::calls`]), shared with the sessions that answer one run with it: the
@@ -695,32 +735,70 @@ pub(crate) struct Position {
 }
 
 impl Rpc {
-    /// Initializes the `tsc` session and reads the compiler options, once per process. The beta panics on
-    /// string-valued enum options such as `target: "es2022"`, so options come from `parseConfigFile`, which yields
-    /// numeric ones.
-    pub(crate) async fn prepare(
-        client: &Client,
-        deadline: Duration,
-        tsconfig: Option<&str>,
-    ) -> Result<Value, CallError> {
-        let rpc = Rpc {
-            client: client.clone(),
+    fn bare(client: Client, deadline: Duration) -> Rpc {
+        Rpc {
+            client,
             deadline,
             snapshot: 0,
             project: String::new(),
             options: Value::Null,
+            ambient_roots: Vec::new(),
             recording: None,
             calls: Arc::default(),
             others: Mutex::default(),
+        }
+    }
+
+    /// Initializes the `tsc` session once per process.
+    pub(crate) async fn initialize(client: &Client, deadline: Duration) -> Result<(), CallError> {
+        Rpc::bare(client.clone(), deadline).call(&Initialize).await?;
+        Ok(())
+    }
+
+    /// Reads compiler options and configured ambient declaration roots from `tsconfig` (`parseConfigFile`), or returns
+    /// defaults when there is no tsconfig or the file is absent on disk. The beta panics on string-valued enum options
+    /// such as `target: "es2022"`, so options come from `parseConfigFile`, which yields numeric ones.
+    pub(crate) async fn parse_config(
+        client: &Client,
+        deadline: Duration,
+        tsconfig: Option<&str>,
+    ) -> Result<ParsedConfig, CallError> {
+        let Some(file) = tsconfig else {
+            return Ok(ParsedConfig::default());
         };
-        rpc.call(&Initialize).await?;
-        Ok(match tsconfig {
-            Some(file) => {
-                let parsed: Value = decode(&rpc.call(&ParseConfigFile { file }).await?)?;
-                parsed.get("options").cloned().unwrap_or_else(default_options)
+        let rpc = Rpc::bare(client.clone(), deadline);
+        let parsed: Value = match rpc.call(&ParseConfigFile { file }).await {
+            Ok(answer) => decode(&answer)?,
+            Err(CallError::Rejected(_)) if !client.resolve_path(file).is_file() => {
+                tracing::debug!(file, "tsconfig is absent on disk; using default compiler options");
+                return Ok(ParsedConfig::default());
             }
-            None => default_options(),
-        })
+            Err(error) => return Err(error),
+        };
+        let options = parsed.get("options").cloned().unwrap_or_else(default_options);
+        let ambient_roots = parsed
+            .get("fileNames")
+            .and_then(Value::as_array)
+            .map(|names| {
+                names
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|name| is_declaration_file(name))
+                    .map(ToOwned::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(ParsedConfig { options, ambient_roots })
+    }
+
+    /// Initializes the `tsc` session and reads its compiler configuration, once per process.
+    pub(crate) async fn prepare(
+        client: &Client,
+        deadline: Duration,
+        tsconfig: Option<&str>,
+    ) -> Result<ParsedConfig, CallError> {
+        Rpc::initialize(client, deadline).await?;
+        Rpc::parse_config(client, deadline, tsconfig).await
     }
 
     /// One snapshot of a program over `root_files` for each of `count` lanes (one when `count` is at most one), in a
@@ -739,8 +817,8 @@ impl Rpc {
         record: bool,
         count: usize,
     ) -> Result<Vec<Rpc>, CallError> {
-        let options = Rpc::prepare(&client, deadline, tsconfig).await?;
-        let first = Rpc::open_with(client.lane(0), deadline, &options, root_files, record).await?;
+        let config = Rpc::prepare(&client, deadline, tsconfig).await?;
+        let first = Rpc::open_with(client.lane(0), deadline, &config, root_files, record).await?;
         let mut lanes: Vec<Rpc> = Vec::with_capacity(count.max(1));
         for lane in 1..count {
             match first.beside(client.lane(lane), root_files).await {
@@ -765,8 +843,9 @@ impl Rpc {
     /// this snapshot has read and parsed, and does not go to the disk again. It shares the request counts and the
     /// recording; it is released on its own.
     async fn beside(&self, client: Client, root_files: &[String]) -> Result<Rpc, CallError> {
+        let roots = program_roots(root_files, &self.ambient_roots);
         let changes = Changes {
-            create_programs: Some([NewProgram { root_files, compiler_options: &self.options }]),
+            create_programs: Some([NewProgram { root_files: &roots, compiler_options: &self.options }]),
             ensure_programs: true,
             ..Changes::default()
         };
@@ -778,6 +857,7 @@ impl Rpc {
             snapshot: response.snapshot,
             project: String::new(),
             options: self.options.clone(),
+            ambient_roots: self.ambient_roots.clone(),
             recording: self.recording.clone(),
             calls: self.calls.clone(),
             others: Mutex::default(),
@@ -791,11 +871,12 @@ impl Rpc {
         Ok(Rpc { project: project.id, ..rpc })
     }
 
-    /// A snapshot over `root_files` in a session [`Rpc::prepare`] already initialized.
+    /// A snapshot over `root_files` (plus any configured ambient declaration files) in a session [`Rpc::prepare`]
+    /// already initialized.
     pub(crate) async fn open_with(
         client: Client,
         deadline: Duration,
-        options: &Value,
+        config: &ParsedConfig,
         root_files: &[String],
         record: bool,
     ) -> Result<Rpc, CallError> {
@@ -804,12 +885,14 @@ impl Rpc {
             deadline,
             snapshot: 0,
             project: String::new(),
-            options: options.clone(),
+            options: config.options.clone(),
+            ambient_roots: config.ambient_roots.clone(),
             recording: record.then(Arc::default),
             calls: Arc::default(),
             others: Mutex::default(),
         };
-        let program = NewProgram { root_files, compiler_options: options };
+        let roots = program_roots(root_files, &config.ambient_roots);
+        let program = NewProgram { root_files: &roots, compiler_options: &config.options };
         rpc.created(Changes { create_programs: Some([program]), ..Changes::default() }).await
     }
 
@@ -827,6 +910,7 @@ impl Rpc {
             snapshot: 0,
             project: String::new(),
             options: options.clone(),
+            ambient_roots: Vec::new(),
             recording: None,
             calls: Arc::default(),
             others: Mutex::default(),
@@ -848,7 +932,7 @@ impl Rpc {
     /// read and parsed every file again into a second whole program while this one's was still alive. The calls on it
     /// count, and are recorded, with this one's; it is released on its own, and this one stays alive until it is.
     pub(crate) async fn layered(&self, root_files: &[String], files: &[(String, String)]) -> Result<Rpc, CallError> {
-        let mut roots = root_files.to_vec();
+        let mut roots = program_roots(root_files, &self.ambient_roots);
         roots.extend(files.iter().map(|(path, _)| path.clone()));
         let program = Reconfigured { id: &self.project, root_files: &roots, compiler_options: &self.options };
         let changes = Changes {
@@ -881,6 +965,7 @@ impl Rpc {
             snapshot: response.snapshot,
             project,
             options: self.options.clone(),
+            ambient_roots: self.ambient_roots.clone(),
             recording: self.recording.clone(),
             calls: self.calls.clone(),
             others: Mutex::default(),
@@ -902,12 +987,14 @@ impl Rpc {
         self.derived(changed, deleted, roots, Arc::default()).await
     }
 
-    /// The snapshot after this one with its program rooted at `roots` instead, as [`Rpc::updated`] makes it, for a
-    /// session opened early over some of a request's roots and taken by that request ([`crate::reroot`]): it continues
-    /// the session, so its requests count with this one's and every lane's, the update among them, and the run's count
-    /// holds the opening, the rooting and the answer. This snapshot stays alive until it is released.
+    /// The snapshot after this one with its program rooted at `roots` (plus any configured ambient declaration files)
+    /// instead, as [`Rpc::updated`] makes it, for a session opened early over some of a request's roots and taken by
+    /// that request ([`crate::reroot`]): it continues the session, so its requests count with this one's and every
+    /// lane's, the update among them, and the run's count holds the opening, the rooting and the answer. This snapshot
+    /// stays alive until it is released.
     pub(crate) async fn rerooted(&self, roots: &[String]) -> Result<Rpc, CallError> {
-        self.derived(&[], &[], Some(roots), self.calls.clone()).await
+        let roots = program_roots(roots, &self.ambient_roots);
+        self.derived(&[], &[], Some(&roots), self.calls.clone()).await
     }
 
     /// The snapshot `updateSnapshot` derives from this one, its requests, the update first, counted in `calls`.
@@ -956,6 +1043,7 @@ impl Rpc {
             snapshot: self.snapshot,
             project: self.project.clone(),
             options: self.options.clone(),
+            ambient_roots: self.ambient_roots.clone(),
             recording: self.recording.clone(),
             calls: self.calls.clone(),
             others: Mutex::default(),
@@ -1284,8 +1372,8 @@ mod tests {
         runtime.block_on(async {
             let deadline = Duration::from_secs(30);
             let client = checker.client();
-            let options = Rpc::prepare(&client, deadline, None).await.unwrap();
-            let rpc = Rpc::open_in_memory(client, deadline, &options, &files).await.unwrap();
+            let config = Rpc::prepare(&client, deadline, None).await.unwrap();
+            let rpc = Rpc::open_in_memory(client, deadline, &config.options, &files).await.unwrap();
             let diagnostics = |items: Vec<FileDiagnostic>| {
                 items.into_iter().map(|d| (d.file_name.clone(), d.start_position.line, d.message())).collect::<Vec<_>>()
             };
@@ -1352,9 +1440,10 @@ mod tests {
         let (compared, kinds) = runtime.block_on(async {
             let deadline = Duration::from_secs(60);
             let client = checker.client();
-            let options = Rpc::prepare(&client, deadline, None).await.unwrap();
-            let rpc =
-                Rpc::open_in_memory(client, deadline, &options, &[(file.clone(), source.to_string())]).await.unwrap();
+            let config = Rpc::prepare(&client, deadline, None).await.unwrap();
+            let rpc = Rpc::open_in_memory(client, deadline, &config.options, &[(file.clone(), source.to_string())])
+                .await
+                .unwrap();
             let module = rpc.source_file_symbol(&file).await.unwrap().unwrap();
             let mut compared = Vec::new();
             let mut kinds = BTreeMap::new();
@@ -2779,5 +2868,48 @@ release {"snapshot":1}
             serde_json::from_value(json!({ "reference": {}, "name": "___size", "flags": 0 })).unwrap();
 
         assert_eq!(symbol.name, "__size");
+    }
+
+    #[test]
+    fn parse_config_checks_relative_tsconfig_against_project_root() {
+        struct RejectParseConfig;
+        impl Served for RejectParseConfig {
+            fn handle(&self, method: &str, _params: &[u8]) -> Result<String, Failure> {
+                match method {
+                    "initialize" => Ok("null".to_string()),
+                    "parseConfigFile" => {
+                        Err(Failure { message: "parseConfigFile failed".to_string(), panicked: false })
+                    }
+                    other => panic!("unexpected {other}"),
+                }
+            }
+
+            fn discard(&self, _method: &str, _answer: &str) {}
+            fn close(&self) {}
+        }
+
+        let dir = tempfile::Builder::new().prefix("RelativeTsconfig").tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+        let config_path = root.join("custom-relative.json");
+        std::fs::write(&config_path, "{}").unwrap();
+
+        let checker = Backend::spawn_with_root(1, Some(Arc::new(root.clone())), || RejectParseConfig).unwrap();
+        let runtime = multi_thread();
+        let deadline = Duration::from_secs(5);
+        runtime.block_on(async {
+            // File exists under project_root (not CWD): rejection must propagate as an error.
+            let err = Rpc::parse_config(&checker.client(), deadline, Some("custom-relative.json")).await;
+            assert!(
+                matches!(err, Err(CallError::Rejected(_))),
+                "expected rejection for existing tsconfig, got {err:?}"
+            );
+
+            // Once removed from project_root, rejection falls back to defaults even if CWD has a file by that name.
+            std::fs::remove_file(&config_path).unwrap();
+            let parsed = Rpc::parse_config(&checker.client(), deadline, Some("custom-relative.json")).await.unwrap();
+            assert_eq!(parsed.options, default_options());
+            assert!(parsed.ambient_roots.is_empty());
+        });
+        runtime.block_on(checker.shutdown_within(Duration::from_secs(5)));
     }
 }

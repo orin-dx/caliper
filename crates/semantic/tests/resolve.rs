@@ -327,3 +327,28 @@ fn the_snapshot_is_created_with_compiler_options_for_the_root_files() {
     assert!(program.get("options").is_none(), "{program}");
     assert!(program["rootFiles"].as_array().is_some_and(|files| !files.is_empty()), "{program}");
 }
+
+#[test]
+fn configured_ambient_declaration_files_are_included_in_batch_programs() {
+    let dir = tempfile::Builder::new().prefix("BatchAmbient").tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    std::fs::write(root.join("Button.tsx"), "export function Button(props: GlobalProps) { return null; }\n").unwrap();
+    std::fs::write(root.join("ambient.d.ts"), "interface GlobalProps { ambient: string }\n").unwrap();
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"jsx":"preserve"},"include":["*.tsx","*.d.ts"]}"#,
+    )
+    .unwrap();
+
+    let output = extract(&PipelineOptions { src_dirs: vec![root.clone()], use_cache: false, ..Default::default() });
+    let mut request = SemanticRequest::new(root.clone(), targets_of(&output));
+    request.tsconfig = Some(root.join("tsconfig.json"));
+    request.request_timeout = Duration::from_secs(60);
+
+    let outcome = resolve(request);
+    assert!(outcome.diagnostics.is_empty() && outcome.fallbacks.is_empty(), "{outcome:?}");
+    assert_eq!(outcome.components.len(), 1, "{outcome:?}");
+    let props: Vec<(&str, &PropType)> =
+        outcome.components[0].props.iter().map(|prop| (prop.name.as_str(), &prop.prop_type)).collect();
+    assert_eq!(props, [("ambient", &PropType::String)]);
+}

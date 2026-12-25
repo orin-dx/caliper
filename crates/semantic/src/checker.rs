@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use serde_json::Value;
 use serde_json::value::RawValue;
 use tokio::sync::oneshot;
@@ -104,12 +104,22 @@ impl Backend {
         reads: Option<Arc<Reads>>,
     ) -> Result<Backend, String> {
         let cwd = project_root.to_string();
-        Backend::spawn(threads, move || TsrsSession::open(cwd, reads))
+        let root = Arc::new(project_root.to_owned());
+        Backend::spawn_with_root(threads, Some(root), move || TsrsSession::open(cwd, reads))
     }
 
     /// Spawns the checker threads over the session `open` makes on the first.
+    #[cfg(test)]
     pub(crate) fn spawn<S: Served + Send + Sync + 'static>(
         threads: usize,
+        open: impl FnOnce() -> S + Send + 'static,
+    ) -> Result<Backend, String> {
+        Backend::spawn_with_root(threads, None, open)
+    }
+
+    pub(crate) fn spawn_with_root<S: Served + Send + Sync + 'static>(
+        threads: usize,
+        project_root: Option<Arc<Utf8PathBuf>>,
         open: impl FnOnce() -> S + Send + 'static,
     ) -> Result<Backend, String> {
         let (lanes, queues): (Vec<_>, Vec<_>) = (0..threads.max(1)).map(|_| mpsc::channel()).unzip();
@@ -122,7 +132,13 @@ impl Backend {
             .stack_size(CHECKER_STACK_BYTES)
             .spawn(move || serve(open, queues, thread_ended, closing))
             .map_err(|error| format!("could not start the checker thread: {error}"))?;
-        Ok(Backend { client: Client { lanes: lanes.into(), lane: 0, in_place: None }, thread, threads, ended, closed })
+        Ok(Backend {
+            client: Client { lanes: lanes.into(), lane: 0, in_place: None, project_root },
+            thread,
+            threads,
+            ended,
+            closed,
+        })
     }
 
     /// How many programs a run asks at once: one per thread.
@@ -266,12 +282,19 @@ pub(crate) struct Client {
     lane: usize,
     /// The session, asked in place, when this client was given to work on its lane's thread.
     in_place: Option<Arc<dyn Ask>>,
+    /// The session's working directory (`TsrsSession::open`), for resolving relative paths such as `tsconfig`.
+    project_root: Option<Arc<Utf8PathBuf>>,
 }
 
 impl Client {
     /// The client whose requests the `lane`th thread of the checker answers ([`Backend::start`]).
     pub(crate) fn lane(&self, lane: usize) -> Client {
-        Client { lanes: self.lanes.clone(), lane, in_place: None }
+        Client { lanes: self.lanes.clone(), lane, in_place: None, project_root: self.project_root.clone() }
+    }
+
+    /// Resolves `path` against the session's `project_root` when one is set, matching `TsrsSession::open`.
+    pub(crate) fn resolve_path(&self, path: &str) -> Utf8PathBuf {
+        self.project_root.as_deref().map_or_else(|| Utf8PathBuf::from(path), |root| root.join(path))
     }
 
     /// Runs `work` on the thread of this client's lane, after the requests queued before it, and returns what it
@@ -289,9 +312,9 @@ impl Client {
             Arc::new(Progress { since: Mutex::new(Some((Instant::now(), "run"))), cancelled: AtomicBool::new(false) });
         let abandon = Abandon(progress.clone());
         let (reply, mut answer) = oneshot::channel();
-        let (lanes, lane) = (self.lanes.clone(), self.lane);
+        let (lanes, lane, project_root) = (self.lanes.clone(), self.lane, self.project_root.clone());
         let work: Box<dyn FnOnce(Arc<dyn Ask>) + Send> = Box::new(move |in_place| {
-            let client = Client { lanes, lane, in_place: Some(in_place) };
+            let client = Client { lanes, lane, in_place: Some(in_place), project_root };
             reply.send(work(client)).ok();
         });
         let Some(jobs) = self.lanes.get(self.lane % self.lanes.len().max(1)) else {
