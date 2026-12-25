@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MAQNX6CNN7C7TY3QM8EXQB6T",
+  "strategy": "manual-commit",
+  "branch": "fix/resolver-scoping-and-discovery",
+  "checkpoints_count": 2,
+  "files_touched": [
+    ".changeset/resolver-scoping-and-discovery.md",
+    "crates/core/src/pipeline/discover.rs",
+    "crates/core/src/pipeline/revision.rs",
+    "crates/core/src/pipeline/tests.rs",
+    "crates/core/src/resolver/alias.rs",
+    "crates/core/src/resolver/callee.rs",
+    "crates/core/src/resolver/chain.rs",
+    "crates/core/src/resolver/collected.rs",
+    "crates/core/src/resolver/evaluate.rs",
+    "crates/core/src/resolver/mod.rs",
+    "crates/core/src/resolver/named.rs",
+    "crates/core/src/resolver/primitives.rs",
+    "crates/core/src/resolver/substitute.rs",
+    "docs/edge-cases.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 49994,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2282463,
+    "output_tokens": 5254,
+    "api_call_count": 18
+  },
+  "redaction": {
+    "replacements": 14,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 10,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
