@@ -11,7 +11,7 @@ use miette::{IntoDiagnostic, Result};
 use watchexec_signals::Signal;
 
 use crate::config::{BuildOptionsArgs, build_options};
-use crate::output::{print_diagnostics, print_summary, write_atomic};
+use crate::output::{print_diagnostics, print_error_diagnostics, print_summary, write_atomic};
 
 /// Watch mode never runs `--strict` — there's no CLI flag for it — so this is always `exit_code(false)`.
 fn watch_exit_code(output: &ExtractionOutput) -> i32 {
@@ -70,8 +70,10 @@ fn start_session(
     if let Some(pb) = pb {
         pb.finish_and_clear();
     }
-    if !quiet {
-        print_summary(&first, quiet);
+    if quiet {
+        print_error_diagnostics(&first.diagnostics);
+    } else {
+        print_summary(&first, false);
         print_diagnostics(&first.diagnostics);
     }
 
@@ -80,10 +82,12 @@ fn start_session(
     Ok((options, session, exit_code))
 }
 
-/// Tracks the exit code from the whole `snapshot` and rewrites `--out` with it.
+/// Tracks the exit code from the whole `snapshot` (plus any `--out` delivery failure) and rewrites `--out` with it.
 fn publish(snapshot: &ExtractionOutput, out: Option<&str>, exit_code: &AtomicI32) {
-    exit_code.store(watch_exit_code(snapshot), Ordering::Relaxed);
-    if let Some(failure) = out.and_then(|out| write_snapshot(out, snapshot)) {
+    let write_failure = out.and_then(|out| write_snapshot(out, snapshot));
+    let code = if write_failure.is_some() { 2 } else { watch_exit_code(snapshot) };
+    exit_code.store(code, Ordering::Relaxed);
+    if let Some(failure) = write_failure {
         print_diagnostics(&[failure]);
     }
 }
@@ -102,8 +106,10 @@ fn handle_key(
         KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(exit_code.load(Ordering::Relaxed)),
         KeyCode::Char('r') => {
             let output = session.rebuild();
-            if !quiet {
-                print_summary(&output, quiet);
+            if quiet {
+                print_error_diagnostics(&output.diagnostics);
+            } else {
+                print_summary(&output, false);
                 print_diagnostics(&output.diagnostics);
             }
             publish(&output, out, exit_code);
@@ -222,7 +228,9 @@ fn handle_change(session: &WatchSession, path: &Path, quiet: bool, out: Option<&
         return;
     }
 
-    if !quiet {
+    if quiet {
+        print_error_diagnostics(&update.diagnostics);
+    } else {
         use owo_colors::OwoColorize;
         let file = path.file_name().unwrap_or("?");
         if !update.updated_keys.is_empty() {
@@ -509,6 +517,37 @@ mod tests {
         );
         assert!(failure.message.starts_with(&format!("Failed to write '{path}': ")), "message: {}", failure.message);
         assert_eq!(write_snapshot(scratch.path().join("ok.json").to_str().unwrap(), &empty_output()), None);
+    }
+
+    #[test]
+    fn out_delivery_failure_sets_exit_code_2_and_subsequent_successful_write_clears_it() {
+        let (src, scratch) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let widget = src.path().join("Widget.tsx");
+        std::fs::write(&widget, WIDGET).unwrap();
+        let session = session_over(&src, &scratch);
+        let _ignored = session.initialize();
+
+        let missing_dir = scratch.path().join("missing-dir");
+        let out = missing_dir.join("out.json");
+        let exit_code = AtomicI32::new(0);
+
+        publish(&session.snapshot(), out.to_str(), &exit_code);
+        assert_eq!(exit_code.load(Ordering::Relaxed), 2, "delivery failure must mark the session failed");
+        assert!(!out.exists());
+
+        // Creating the directory and publishing again clears the delivery failure on a clean tree.
+        std::fs::create_dir_all(&missing_dir).unwrap();
+        std::fs::write(&widget, "export function Widget(props: { label: string; size: number }) { return null; }\n")
+            .unwrap();
+        handle_change(&session, &widget, true, out.to_str(), &exit_code);
+        assert_eq!(exit_code.load(Ordering::Relaxed), 0, "subsequent successful write must clear delivery failure");
+        assert!(out.exists());
+
+        // A successful write must not clear an unresolved extraction error.
+        let bad = src.path().join("Bad.tsx");
+        std::fs::write(&bad, [0xff, 0xfe, 0xfd]).unwrap();
+        handle_change(&session, &bad, true, out.to_str(), &exit_code);
+        assert_eq!(exit_code.load(Ordering::Relaxed), 2);
     }
 
     fn key(c: char) -> KeyEvent {

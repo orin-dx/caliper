@@ -722,11 +722,24 @@ if (!nativeBinding || forceWasi) {
 }
 
 if (!nativeBinding) {
+  const supported =
+    (process.platform === 'darwin' && (process.arch === 'arm64' || process.arch === 'x64')) ||
+    (process.platform === 'linux' && (process.arch === 'arm64' || process.arch === 'x64') && !isMusl())
+  if (!process.env.NAPI_RS_NATIVE_LIBRARY_PATH && !supported) {
+    const target =
+      process.platform === 'linux' && isMusl()
+        ? `linux-${process.arch}-musl`
+        : `${process.platform}-${process.arch}`
+    const wslHint = process.platform === 'win32' ? ' On Windows, run inside WSL.' : ''
+    throw new Error(
+      `Unsupported platform for caliper-docgen-napi: ${target}. ` +
+        `Prebuilt native bindings are only shipped for macOS (arm64, x64) and Linux glibc (arm64, x64).${wslHint}`,
+    )
+  }
   if (loadErrors.length > 0) {
     const error = new Error(
-      `Cannot find native binding. ` +
-        `npm has a bug related to optional dependencies (https://github.com/npm/cli/issues/4828). ` +
-        'Please try `npm i` again after removing both package-lock.json and node_modules directory.',
+      `Cannot find native binding for ${process.platform}-${process.arch}. ` +
+        `Ensure your package manager installed the optional dependency for this platform (for example without --omit=optional).`,
     )
     // assign instead of the `new Error(message, { cause })` options form,
     // which Node < 16.9 silently ignores

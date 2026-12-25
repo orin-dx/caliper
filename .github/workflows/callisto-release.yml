@@ -388,7 +388,7 @@ jobs:
           path: target/${{ matrix.target }}/release/${{ matrix.bin }}
           if-no-files-found: error
           retention-days: 7
-      # Relative paths throughout.
+      # Relative paths throughout. Use Python's tarfile/gzip so archive metadata is identical across GNU and BSD hosts.
       - name: Archive the CLI release asset
         if: needs.plan.outputs.has_artifacts == 'true'
         env:
@@ -398,7 +398,21 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          tar -C "target/${TARGET}/release" -czf "release-assets/${ASSET}" "$BIN"
+          SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
+          python3 - "target/${TARGET}/release/${BIN}" "$BIN" "release-assets/${ASSET}" "$SOURCE_DATE_EPOCH" <<'PY'
+          import gzip, os, sys, tarfile
+
+          src, name, dest, mtime = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+          info = tarfile.TarInfo(name=name)
+          info.size = os.path.getsize(src)
+          info.mtime = mtime
+          info.mode = 0o755
+          info.uid = info.gid = 0
+          info.uname = info.gname = ""
+          with open(dest, "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
+              with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as tar, open(src, "rb") as f:
+                  tar.addfile(info, f)
+          PY
       - name: Upload the release asset
         if: needs.plan.outputs.has_artifacts == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

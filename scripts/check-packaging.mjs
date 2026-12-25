@@ -30,6 +30,26 @@ for (const pin of literalPins) {
 if (!loader.includes("bindingPackageVersion !== require('./package.json').version")) {
   problems.push('packages/napi/index.js does not compare the binding version with its own package.json version')
 }
+if (!loader.includes('Unsupported platform for caliper-docgen-napi:') || loader.includes('package-lock.json')) {
+  problems.push(
+    'packages/napi/index.js is missing the unsupported-platform guard; run `node scripts/napi-loader-version.mjs`',
+  )
+}
+
+for (const [pkgJsonPath, npmDir, prefix] of [
+  ['packages/cli/package.json', 'packages/cli/npm', 'caliper-docgen-'],
+  ['packages/napi/package.json', 'packages/napi/npm', 'caliper-docgen-napi-'],
+]) {
+  const expected = readdirSync(join(root, npmDir))
+    .map((name) => `${prefix}${name}`)
+    .sort()
+  const actual = Object.keys(readJson(pkgJsonPath).optionalDependencies ?? {}).sort()
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    problems.push(
+      `${pkgJsonPath} optionalDependencies ${JSON.stringify(actual)} do not match ${npmDir} (${JSON.stringify(expected)})`,
+    )
+  }
+}
 
 for (const dir of ['packages/cli/npm', 'packages/napi/npm']) {
   for (const name of readdirSync(join(root, dir)).filter((n) => n.endsWith('-gnu'))) {

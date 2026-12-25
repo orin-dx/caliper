@@ -7,6 +7,7 @@
 'use strict'
 
 const { existsSync } = require('node:fs')
+const { constants: osConstants } = require('node:os')
 const { join, sep } = require('node:path')
 const { spawnSync } = require('node:child_process')
 
@@ -63,13 +64,14 @@ function findBinary() {
 const binary = findBinary()
 if (!binary) {
   const pkg = platformPackageName()
+  const wslHint = process.platform === 'win32' ? ' On Windows, run inside WSL.' : ''
   process.stderr.write(
     `caliper-docgen: native binary not found.\n${
       pkg
         ? `Expected it via the optional dependency '${pkg}' — make sure your package manager installs ` +
           `optionalDependencies for your platform (${process.platform}-${process.arch}), or run ` +
-          `'pnpm run build:napi' (from packages/napi) if developing this repo directly.\n`
-        : `Unsupported platform: ${process.platform}-${process.arch}.\n`
+          `'cargo build -p caliper-docgen' if developing this repo directly.\n`
+        : `Unsupported platform: ${process.platform}-${process.arch}.${wslHint}\n`
     }`,
   )
   process.exit(1)
@@ -79,5 +81,10 @@ const result = spawnSync(binary, process.argv.slice(2), { stdio: 'inherit' })
 if (result.error) {
   process.stderr.write(`caliper-docgen: failed to run native binary: ${result.error.message}\n`)
   process.exit(1)
+}
+if (result.signal) {
+  process.kill(process.pid, result.signal)
+  const signalNumber = osConstants.signals[result.signal]
+  process.exit(typeof signalNumber === 'number' ? 128 + signalNumber : 1)
 }
 process.exit(result.status ?? 1)

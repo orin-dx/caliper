@@ -416,6 +416,46 @@ fn extract_reports_diagnostics_on_stderr_only_when_neither_quiet_nor_json() {
 }
 
 #[test]
+fn quiet_suppresses_non_errors_but_still_prints_error_diagnostics() {
+    let check_missing = run(&["--quiet", "check", "--no-checker", "--src", "/nonexistent/docgen-dir"]);
+    assert_eq!(check_missing.status.code(), Some(2));
+    let stderr = strip_ansi(&String::from_utf8(check_missing.stderr).unwrap());
+    assert!(stderr.contains("[error]") && stderr.contains("/nonexistent/docgen-dir"), "{stderr}");
+    assert!(!stderr.contains("components  ·"), "summary must stay suppressed under --quiet: {stderr}");
+
+    let extract_missing = run(&["--quiet", "extract", "--no-checker", "--src", "/nonexistent/docgen-dir"]);
+    assert_eq!(extract_missing.status.code(), Some(2));
+    let stderr = strip_ansi(&String::from_utf8(extract_missing.stderr).unwrap());
+    assert!(stderr.contains("[error]") && stderr.contains("/nonexistent/docgen-dir"), "{stderr}");
+    assert!(!stderr.contains("components  ·"), "summary must stay suppressed under --quiet: {stderr}");
+
+    // When both warnings and errors are present, --quiet keeps errors and suppresses warnings and summary.
+    let mixed = dir_with_an_unresolved_type();
+    std::fs::write(mixed.path().join("Bad.tsx"), "export interface Broken {\n  label: string;\n").unwrap();
+    let check_mixed = run(&["--quiet", "check", "--no-checker", "--src", mixed.path().to_str().unwrap()]);
+    assert_eq!(check_mixed.status.code(), Some(2));
+    let stderr = strip_ansi(&String::from_utf8(check_mixed.stderr).unwrap());
+    assert!(stderr.contains("[error]") && stderr.contains("Bad.tsx"), "{stderr}");
+    assert!(!stderr.contains("[warn]"), "warnings must stay suppressed under --quiet: {stderr}");
+    assert!(!stderr.contains("components  ·"), "summary must stay suppressed under --quiet: {stderr}");
+}
+
+#[test]
+fn inspect_prints_error_diagnostics_to_stderr_when_exiting_non_zero() {
+    let dir = widget_dir();
+    std::fs::write(dir.path().join("Bad.tsx"), "export interface Broken {\n  label: string;\n").unwrap();
+
+    let output = run(&["inspect", "Widget", "--no-checker", "--src", dir.path().to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(2));
+
+    let stdout = strip_ansi(&String::from_utf8(output.stdout).unwrap());
+    assert!(stdout.contains("Props (1)") && stdout.contains("label"), "table output must be preserved: {stdout}");
+
+    let stderr = strip_ansi(&String::from_utf8(output.stderr).unwrap());
+    assert!(stderr.contains("[error]") && stderr.contains("Bad.tsx"), "error diagnostic must reach stderr: {stderr}");
+}
+
+#[test]
 fn extract_finds_docgen_config_ts_in_the_working_directory_and_applies_it() {
     // tsx, which evaluates the config, is only installed under apps/oracle.
     let project = TempDir::new_in(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/oracle")).unwrap();

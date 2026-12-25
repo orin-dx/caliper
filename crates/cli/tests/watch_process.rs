@@ -228,6 +228,34 @@ fn a_termination_signal_reports_the_exit_code_of_an_unresolved_error() {
 }
 
 #[test]
+fn a_watch_with_an_unwritable_out_path_exits_2_on_signal() {
+    let src = watched_dir();
+    let scratch = tempfile::TempDir::new().unwrap();
+    let missing_out = scratch.path().join("missing-parent").join("out.json");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_caliper-docgen"))
+        .args(["watch", "--src"])
+        .arg(src.path())
+        .args(["--out"])
+        .arg(&missing_out)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn the real watch binary");
+    let (lines, output) = mpsc::channel();
+    forward_lines(child.stdout.take().unwrap(), lines.clone());
+    forward_lines(child.stderr.take().unwrap(), lines);
+    let mut watch = Watch { child, output, src, seen: vec![], pty: None };
+
+    watch.expect_line("Failed to write");
+    watch.wait_until_watching();
+    watch.signal("TERM");
+
+    assert_eq!(watch.expect_exit("SIGTERM"), Some(2));
+    assert!(!missing_out.exists());
+}
+
+#[test]
 fn watch_stays_idle_when_stdin_is_not_a_terminal() {
     let mut watch = Watch::start();
     watch.wait_until_watching();

@@ -826,3 +826,38 @@ fn the_storybook_docgen_info_projects_the_probe_rows_the_way_storybook_reads_the
     // The canonical output keeps the ignored prop and its tag.
     assert_eq!(output.components["Probe"].props["hidden"].tags.get("ignore").map(String::as_str), Some(""));
 }
+
+#[test]
+fn extract_duration_ms_includes_semantic_checker_and_merge() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        tmp.path().join("Widget.tsx"),
+        "const make = () => ({ size: 1 });\nexport function Widget(props: { made: ReturnType<typeof make> }) { return \
+         null; }\n",
+    )
+    .unwrap();
+    let out = tmp.path().join("out.json");
+    let mut args = args_for(tmp.path().to_str().unwrap(), false);
+    args.out = Some(out.to_str().unwrap().to_owned());
+    args.no_cache = true;
+    args.no_checker = false;
+    // Measure structural extraction alone first so we can verify semantic time is included in stats.durationMs.
+    let structural_options = caliper_docgen_core::pipeline::PipelineOptions {
+        src_dirs: vec![camino::Utf8PathBuf::from_path_buf(tmp.path().to_owned()).unwrap()],
+        use_cache: false,
+        ..Default::default()
+    };
+    let structural_ms = caliper_docgen_core::pipeline::extract(&structural_options).stats.duration_ms;
+
+    let started = std::time::Instant::now();
+    assert_eq!(cmd_extract(args, true, None).unwrap(), 0);
+    let wall_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+    let parsed: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    let duration_ms = parsed["stats"]["durationMs"].as_u64().expect("stats.durationMs must be a u64");
+    assert!(
+        duration_ms > structural_ms && duration_ms <= wall_ms,
+        "expected stats.durationMs ({duration_ms}ms) to include semantic checker work (> structural {structural_ms}ms) \
+         and fit within wall time ({wall_ms}ms)"
+    );
+}
