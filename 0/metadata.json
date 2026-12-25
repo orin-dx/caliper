@@ -1,0 +1,71 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MAQBCBWKHQ0Q6NC9MPS57KF9",
+  "session_id": "060ecd49-9d90-499f-a834-b305ed471417",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T19:38:29.871109Z",
+  "branch": "fix/oracle-pnpm-redaction",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    "apps/oracle/construct-suite/components/09-context-provider.golden.json",
+    "apps/oracle/construct-suite/components/10-th-td-intersection.golden.json",
+    "apps/oracle/src/construct-capture.ts",
+    "apps/oracle/src/construct-suite.ts",
+    "apps/oracle/tests/construct-suite.test.ts"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "c4d9d4712ee4",
+  "checkpoint_transcript_start": 42,
+  "transcript_lines_at_start": 42,
+  "token_usage": {
+    "input_tokens": 26482,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 777813,
+    "output_tokens": 4971,
+    "api_call_count": 9
+  },
+  "session_token_usage": {
+    "input_tokens": 111888,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1317418,
+    "output_tokens": 19086,
+    "api_call_count": 19
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 2
+  },
+  "summary": {
+    "intent": "Update the oracle construct-suite (golden files, capture logic, suite runner, and tests) as a delegated sub-task, then report results back to a parent agent.",
+    "outcome": "Modified two golden JSON files (context-provider and th-td-intersection components), the construct capture and suite source files, and the suite test; ran verification commands and sent a report to the parent agent. Specific verification results are not visible in the transcript.",
+    "learnings": {
+      "repo": [
+        "The oracle app lives under apps/oracle, with construct-suite components stored as numbered golden JSON files (e.g. components/09-context-provider.golden.json, 10-th-td-intersection.golden.json).",
+        "Changes to capture logic (src/construct-capture.ts) and the suite runner (src/construct-suite.ts) are accompanied by golden file updates and test changes in tests/construct-suite.test.ts."
+      ],
+      "code": [],
+      "workflow": [
+        "Work was done as a sub-agent: results and verification were reported to a parent agent via send_message rather than a direct user-facing summary."
+      ]
+    },
+    "friction": [
+      "The transcript contains no tool inputs or outputs, so exact commands, failures, and verification results cannot be determined."
+    ],
+    "open_items": []
+  }
+}
