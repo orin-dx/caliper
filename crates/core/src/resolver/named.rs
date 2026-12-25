@@ -556,10 +556,12 @@ fn displayed_arg(
     }
     match arg {
         // What the member read reads may itself read a member (csstype's `Fallback<T>` gives `T[P] | …`).
-        CollectedType::IndexedAccess { .. } => match super::evaluate::displayed_member(arg, file, ctx) {
-            Some(found) => displayed_arg(&found.0, &found.1, ctx, state, depth + 1),
-            None => arg.clone(),
-        },
+        CollectedType::IndexedAccess { .. } => {
+            match super::evaluate::displayed_member(arg, file, state.declared_in.as_deref(), ctx) {
+                Some(found) => displayed_arg(&found.0, &found.1, ctx, state, depth + 1),
+                None => arg.clone(),
+            }
+        }
         CollectedType::Named { name, args } if !args.is_empty() => {
             let args: Vec<CollectedType> = args.iter().map(|a| displayed_arg(a, file, ctx, state, depth + 1)).collect();
             // A lib alias over what the arguments came to (`NonNullable<Property.Filter | undefined>`) is its value.

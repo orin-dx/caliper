@@ -42,21 +42,39 @@ pub(super) struct Key {
 
 /// `ty` with a decidable conditional replaced by its branch, or an indexed access by the member it reads. `None` when
 /// neither applies.
-pub(super) fn reduce(ty: &CollectedType, file: &Utf8Path, ctx: &ResolutionContext, depth: u8) -> Option<Located> {
+pub(super) fn reduce(
+    ty: &CollectedType,
+    file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
+    ctx: &ResolutionContext,
+    depth: u8,
+) -> Option<Located> {
+    reduce_declared(ty, file, scope, ctx, depth).map(|(found, _)| found)
+}
+
+/// [`reduce`], with the scope the reduced type is written in when an indexed access reads a declared member.
+pub(super) fn reduce_declared(
+    ty: &CollectedType,
+    file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
+    ctx: &ResolutionContext,
+    depth: u8,
+) -> Option<(Located, Option<DeclarationScope>)> {
     if depth > MAX_DEPTH {
         return None;
     }
     match ty {
-        CollectedType::AtFile { file, inner } => reduce(inner, file, ctx, depth + 1),
+        CollectedType::AtFile { file, inner } => reduce_declared(inner, file, None, ctx, depth + 1),
         CollectedType::Conditional { check, extends_type, true_type, false_type } => {
             if let Some(branch) = inferred_component_branch(check, extends_type, true_type, false_type, file, ctx) {
-                return Some((branch, file.to_owned()));
+                return Some(((branch, file.to_owned()), None));
             }
-            let branch = if extends(check, extends_type, file, ctx, depth)? { true_type } else { false_type };
-            Some((branch.as_ref().clone(), file.to_owned()))
+            let branch = if extends(check, extends_type, file, scope, ctx, depth)? { true_type } else { false_type };
+            Some(((branch.as_ref().clone(), file.to_owned()), None))
         }
-        // Same depth: `member` counts its own steps, and at 0 it answers from the run's cache.
-        CollectedType::IndexedAccess { obj, key } => member(obj, &literal(key)?, file, ctx, depth),
+        // Same depth: `member_declared` counts its own steps, and at 0 it answers from the run's cache.
+        CollectedType::IndexedAccess { obj, key } => member_declared(obj, &literal(key)?, file, scope, ctx, depth)
+            .map(|(found, s)| (Arc::unwrap_or_clone(found), s)),
         _ => None,
     }
 }
@@ -93,6 +111,7 @@ fn inferred_component_branch(
 pub(super) fn mapped_keys(
     constraint: &CollectedType,
     file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
     ctx: &ResolutionContext,
     depth: u8,
 ) -> Option<Vec<Key>> {
@@ -100,13 +119,13 @@ pub(super) fn mapped_keys(
         return None;
     }
     match constraint {
-        CollectedType::AtFile { file, inner } => mapped_keys(inner, file, ctx, depth + 1),
+        CollectedType::AtFile { file, inner } => mapped_keys(inner, file, None, ctx, depth + 1),
         // `Record<Breakpoint, V>`: an alias for a union of literals, here or in another file.
         CollectedType::Named { name, args } => {
-            let (body, body_file) = alias_body(name, args, file, ctx)?;
-            mapped_keys(&body, &body_file, ctx, depth + 1)
+            let (body, body_file, body_scope) = alias_body_declared(name, args, file, scope, ctx)?;
+            mapped_keys(&body, &body_file, Some(&body_scope), ctx, depth + 1)
         }
-        CollectedType::KeyOf(target) => keys_of(target, file, ctx, depth + 1),
+        CollectedType::KeyOf(target) => keys_of(target, file, scope, ctx, depth + 1),
         // `(typeof NODES)[number]` over `declare const NODES: readonly ["a", "b"]`: the tuple's elements.
         CollectedType::IndexedAccess { obj, key } if matches!(key.as_ref(), CollectedType::Number) => {
             let (CollectedType::TypeOf(array), array_file) = unwrap_at_file(obj) else { return None };
@@ -192,12 +211,18 @@ impl Atom {
 
 /// The atoms `ty` is a union of, following aliases; `None` when any member is something else (an object, a type
 /// parameter, `any`). `never` is none.
-fn atoms(ty: &CollectedType, file: &Utf8Path, ctx: &ResolutionContext, depth: u8) -> Option<Vec<Atom>> {
+fn atoms(
+    ty: &CollectedType,
+    file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
+    ctx: &ResolutionContext,
+    depth: u8,
+) -> Option<Vec<Atom>> {
     if depth > MAX_DEPTH {
         return None;
     }
     Some(match ty {
-        CollectedType::AtFile { file, inner } => return atoms(inner, file, ctx, depth + 1),
+        CollectedType::AtFile { file, inner } => return atoms(inner, file, None, ctx, depth + 1),
         CollectedType::StringLiteral(s) => vec![Atom::Str(s.to_string())],
         CollectedType::NumberLiteral(n) => vec![Atom::Num(n.to_string())],
         CollectedType::BoolLiteral(b) => vec![Atom::Bool(*b)],
@@ -210,13 +235,13 @@ fn atoms(ty: &CollectedType, file: &Utf8Path, ctx: &ResolutionContext, depth: u8
         CollectedType::Union(members) => {
             let mut all = Vec::new();
             for member in members {
-                all.extend(atoms(member, file, ctx, depth + 1)?);
+                all.extend(atoms(member, file, scope, ctx, depth + 1)?);
             }
             all
         }
         CollectedType::Named { name, args } => {
-            let (body, body_file) = alias_body(name, args, file, ctx)?;
-            return atoms(&body, &body_file, ctx, depth + 1);
+            let (body, body_file, body_scope) = alias_body_declared(name, args, file, scope, ctx)?;
+            return atoms(&body, &body_file, Some(&body_scope), ctx, depth + 1);
         }
         _ => return None,
     })
@@ -229,6 +254,7 @@ fn extends(
     check: &CollectedType,
     extends_type: &CollectedType,
     file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
     ctx: &ResolutionContext,
     depth: u8,
 ) -> Option<bool> {
@@ -237,58 +263,79 @@ fn extends(
     if matches!(unwrap_at_file(extends_type).0, CollectedType::Unknown | CollectedType::Any) {
         return Some(true);
     }
-    let values = check_atoms(check, file, ctx, depth + 1)?;
+    let values = check_atoms(check, file, scope, ctx, depth + 1)?;
     if values.is_empty() {
         return None;
     }
     match unwrap_at_file(extends_type) {
         (CollectedType::KeyOf(target), target_file) => {
-            let keys = keys_of(target, target_file.unwrap_or(file), ctx, depth + 1)?;
+            let target_scope = target_file.is_none().then_some(scope).flatten();
+            let keys = keys_of(target, target_file.unwrap_or(file), target_scope, ctx, depth + 1)?;
             Some(values.iter().all(|value| matches!(value, Atom::Str(s) if keys.iter().any(|key| &key.name == s))))
         }
         // An enum is not the union of its values to assign to: `"primary" extends Tone` is false for a string enum, which
         // atoms would read as true.
-        _ if names_an_enum(extends_type, file, ctx, depth + 1) => None,
+        _ if names_an_enum(extends_type, file, scope, ctx, depth + 1) => None,
         _ => {
-            let targets = atoms(extends_type, file, ctx, depth + 1)?;
+            let targets = atoms(extends_type, file, scope, ctx, depth + 1)?;
             Some(values.iter().all(|value| value.assignable_to(&targets)))
         }
     }
 }
 
 /// Whether `ty` is, or has among its union members, an enum, here or through an alias.
-fn names_an_enum(ty: &CollectedType, file: &Utf8Path, ctx: &ResolutionContext, depth: u8) -> bool {
+fn names_an_enum(
+    ty: &CollectedType,
+    file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
+    ctx: &ResolutionContext,
+    depth: u8,
+) -> bool {
     if depth > MAX_DEPTH {
         return false;
     }
     match ty {
-        CollectedType::AtFile { file, inner } => names_an_enum(inner, file, ctx, depth + 1),
-        CollectedType::Union(members) => members.iter().any(|member| names_an_enum(member, file, ctx, depth + 1)),
+        CollectedType::AtFile { file, inner } => names_an_enum(inner, file, None, ctx, depth + 1),
+        CollectedType::Union(members) => {
+            members.iter().any(|member| names_an_enum(member, file, scope, ctx, depth + 1))
+        }
         CollectedType::Named { name, args } => {
+            if shadows_as_local_interface(name, file, scope, ctx) {
+                return false;
+            }
             let (alias_file, alias_name) = canonical(name, file, ctx);
             if lookup_type_alias(ctx, alias_file.as_str(), &alias_name).is_some_and(|(matched, _)| {
                 ctx.global.enum_declarations.contains_key(&format!("{alias_file}:{matched}"))
             }) {
                 return true;
             }
-            alias_body(name, args, file, ctx)
-                .is_some_and(|(body, body_file)| names_an_enum(&body, &body_file, ctx, depth + 1))
+            alias_body_declared(name, args, file, scope, ctx).is_some_and(|(body, body_file, body_scope)| {
+                names_an_enum(&body, &body_file, Some(&body_scope), ctx, depth + 1)
+            })
         }
         _ => false,
     }
 }
 
 /// What a conditional's check stands for: its atoms, or those of the member a member read reads.
-fn check_atoms(check: &CollectedType, file: &Utf8Path, ctx: &ResolutionContext, depth: u8) -> Option<Vec<Atom>> {
+fn check_atoms(
+    check: &CollectedType,
+    file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
+    ctx: &ResolutionContext,
+    depth: u8,
+) -> Option<Vec<Atom>> {
     match check {
-        CollectedType::AtFile { file, inner } => check_atoms(inner, file, ctx, depth + 1),
-        CollectedType::IndexedAccess { obj, key } => match reduce(check, file, ctx, depth + 1) {
-            Some((member, member_file)) => atoms(&member, &member_file, ctx, depth + 1),
+        CollectedType::AtFile { file, inner } => check_atoms(inner, file, None, ctx, depth + 1),
+        CollectedType::IndexedAccess { obj, key } => match reduce_declared(check, file, scope, ctx, depth + 1) {
+            Some(((member, member_file), member_scope)) => {
+                atoms(&member, &member_file, member_scope.as_ref().or(scope), ctx, depth + 1)
+            }
             // `Payload["variant"]` on a payload object that declares no `variant` (Mantine's factories).
-            None if lacks_member(obj, &literal(key)?, file, ctx, depth + 1) => Some(vec![Atom::Undefined]),
+            None if lacks_member(obj, &literal(key)?, file, scope, ctx, depth + 1) => Some(vec![Atom::Undefined]),
             None => None,
         },
-        other => atoms(other, file, ctx, depth + 1),
+        other => atoms(other, file, scope, ctx, depth + 1),
     }
 }
 
@@ -335,6 +382,7 @@ pub(super) fn union_members(arg: &CollectedType, file: &Utf8Path, ctx: &Resoluti
 fn object_union_members(
     arg: &CollectedType,
     file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
     ctx: &ResolutionContext,
     depth: u8,
 ) -> Option<Vec<Located>> {
@@ -342,11 +390,11 @@ fn object_union_members(
         return None;
     }
     match arg {
-        CollectedType::AtFile { file, inner } => object_union_members(inner, file, ctx, depth + 1),
+        CollectedType::AtFile { file, inner } => object_union_members(inner, file, None, ctx, depth + 1),
         CollectedType::Named { name, args }
             if name == "NonNullable" && args.len() == 1 && super::may_be_ts_lib_type(name, file, ctx) =>
         {
-            object_union_members(&args[0], file, ctx, depth + 1).map(|members| {
+            object_union_members(&args[0], file, scope, ctx, depth + 1).map(|members| {
                 members
                     .into_iter()
                     .filter(|(ty, _)| !matches!(ty, CollectedType::Null | CollectedType::Undefined))
@@ -354,27 +402,26 @@ fn object_union_members(
             })
         }
         CollectedType::Named { name, args } => {
-            let (canonical_file, canonical_name) = canonical(name, file, ctx);
-            if lookup_interface_including_ambient(ctx, canonical_file.as_str(), &canonical_name).is_some() {
+            if lookup_interface_scoped(name, file, scope, ctx).is_some() {
                 return Some(vec![(arg.clone(), file.to_owned())]);
             }
-            let (body, body_file) = alias_body(name, args, file, ctx)?;
-            object_union_members(&body, &body_file, ctx, depth + 1)
+            let (body, body_file, body_scope) = alias_body_declared(name, args, file, scope, ctx)?;
+            object_union_members(&body, &body_file, Some(&body_scope), ctx, depth + 1)
         }
         CollectedType::Union(members) => {
             let mut expanded = Vec::new();
             for member in members {
-                expanded.extend(object_union_members(member, file, ctx, depth + 1)?);
+                expanded.extend(object_union_members(member, file, scope, ctx, depth + 1)?);
             }
             Some(expanded)
         }
         CollectedType::IndexedAccess { obj, key } if matches!(key.as_ref(), CollectedType::Number) => {
-            let array = array_element(obj, file, ctx, depth + 1)?;
-            object_union_members(&array.0, &array.1, ctx, depth + 1)
+            let (array, array_scope) = array_element(obj, file, scope, ctx, depth + 1)?;
+            object_union_members(&array.0, &array.1, array_scope.as_ref().or(scope), ctx, depth + 1)
         }
         CollectedType::IndexedAccess { .. } => {
-            let (member, member_file) = reduce(arg, file, ctx, depth + 1)?;
-            object_union_members(&member, &member_file, ctx, depth + 1)
+            let ((member, member_file), member_scope) = reduce_declared(arg, file, scope, ctx, depth + 1)?;
+            object_union_members(&member, &member_file, member_scope.as_ref().or(scope), ctx, depth + 1)
         }
         CollectedType::Null | CollectedType::Undefined | CollectedType::Object(_) => {
             Some(vec![(arg.clone(), file.to_owned())])
@@ -408,24 +455,30 @@ fn object_union_members(
     }
 }
 
-fn array_element(arg: &CollectedType, file: &Utf8Path, ctx: &ResolutionContext, depth: u8) -> Option<Located> {
+fn array_element(
+    arg: &CollectedType,
+    file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
+    ctx: &ResolutionContext,
+    depth: u8,
+) -> Option<(Located, Option<DeclarationScope>)> {
     if depth > MAX_DEPTH {
         return None;
     }
     match arg {
-        CollectedType::AtFile { file, inner } => array_element(inner, file, ctx, depth + 1),
+        CollectedType::AtFile { file, inner } => array_element(inner, file, None, ctx, depth + 1),
         CollectedType::Named { name, args }
             if name == "NonNullable" && args.len() == 1 && super::may_be_ts_lib_type(name, file, ctx) =>
         {
-            array_element(&args[0], file, ctx, depth + 1)
+            array_element(&args[0], file, scope, ctx, depth + 1)
         }
         CollectedType::Named { name, args } => {
-            let (body, body_file) = alias_body(name, args, file, ctx)?;
-            array_element(&body, &body_file, ctx, depth + 1)
+            let (body, body_file, body_scope) = alias_body_declared(name, args, file, scope, ctx)?;
+            array_element(&body, &body_file, Some(&body_scope), ctx, depth + 1)
         }
         CollectedType::IndexedAccess { .. } => {
-            let (member, member_file) = reduce(arg, file, ctx, depth + 1)?;
-            array_element(&member, &member_file, ctx, depth + 1)
+            let ((member, member_file), member_scope) = reduce_declared(arg, file, scope, ctx, depth + 1)?;
+            array_element(&member, &member_file, member_scope.as_ref().or(scope), ctx, depth + 1)
         }
         CollectedType::Union(members) => {
             let mut arrays =
@@ -434,10 +487,10 @@ fn array_element(arg: &CollectedType, file: &Utf8Path, ctx: &ResolutionContext, 
             if arrays.next().is_some() {
                 return None;
             }
-            array_element(one, file, ctx, depth + 1)
+            array_element(one, file, scope, ctx, depth + 1)
         }
-        CollectedType::Array(inner) => Some((inner.as_ref().clone(), file.to_owned())),
-        CollectedType::Readonly(inner) => array_element(inner, file, ctx, depth + 1),
+        CollectedType::Array(inner) => Some(((inner.as_ref().clone(), file.to_owned()), scope.cloned())),
+        CollectedType::Readonly(inner) => array_element(inner, file, scope, ctx, depth + 1),
         CollectedType::Object(_)
         | CollectedType::Intersection(_)
         | CollectedType::Tuple(_)
@@ -473,6 +526,7 @@ pub(super) fn extracted_object_members(
     source: &CollectedType,
     filter: &CollectedType,
     file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
     ctx: &ResolutionContext,
 ) -> Option<Vec<Located>> {
     let CollectedType::Object(fields) = filter else { return None };
@@ -482,12 +536,13 @@ pub(super) fn extracted_object_members(
     }
     let CollectedType::StringLiteral(wanted) = &field.collected_type else { return None };
     let mut selected = Vec::new();
-    for (member_type, member_file) in object_union_members(source, file, ctx, 0)? {
+    for (member_type, member_file) in object_union_members(source, file, scope, ctx, 0)? {
         if matches!(member_type, CollectedType::Null | CollectedType::Undefined) {
             continue;
         }
-        let (actual, actual_file) = member(&member_type, &field.name, &member_file, ctx, 0)?;
-        let values = atoms(&actual, &actual_file, ctx, 0)?;
+        let member_scope = (member_file == file).then_some(scope).flatten();
+        let (actual, actual_scope) = member_declared(&member_type, &field.name, &member_file, member_scope, ctx, 0)?;
+        let values = atoms(&actual.0, &actual.1, actual_scope.as_ref().or(member_scope), ctx, 0)?;
         if !values.is_empty() && values.iter().all(|value| value == &Atom::Str(wanted.to_string())) {
             selected.push((member_type, member_file));
         }
@@ -496,29 +551,45 @@ pub(super) fn extracted_object_members(
 }
 
 /// Whether `obj` is an object type, through aliases, whose fields are all known and none is `key`.
-fn lacks_member(obj: &CollectedType, key: &str, file: &Utf8Path, ctx: &ResolutionContext, depth: u8) -> bool {
+fn lacks_member(
+    obj: &CollectedType,
+    key: &str,
+    file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
+    ctx: &ResolutionContext,
+    depth: u8,
+) -> bool {
     if depth > MAX_DEPTH {
         return false;
     }
     match obj {
-        CollectedType::AtFile { file, inner } => lacks_member(inner, key, file, ctx, depth + 1),
+        CollectedType::AtFile { file, inner } => lacks_member(inner, key, file, None, ctx, depth + 1),
         // An index signature may still hold the member, as may an object with no fields.
         CollectedType::Object(fields) => !fields.is_empty() && fields.iter().all(|f| f.is_member() && f.name != key),
-        CollectedType::Named { name, args } => alias_body(name, args, file, ctx)
-            .is_some_and(|(body, body_file)| lacks_member(&body, key, &body_file, ctx, depth + 1)),
+        CollectedType::Named { name, args } => {
+            alias_body_declared(name, args, file, scope, ctx).is_some_and(|(body, body_file, body_scope)| {
+                lacks_member(&body, key, &body_file, Some(&body_scope), ctx, depth + 1)
+            })
+        }
         _ => false,
     }
 }
 
 /// The names `keyof target` produces: an interface's members (its ancestors' too), or an object type's fields.
-pub(super) fn keys_of(target: &CollectedType, file: &Utf8Path, ctx: &ResolutionContext, depth: u8) -> Option<Vec<Key>> {
+pub(super) fn keys_of(
+    target: &CollectedType,
+    file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
+    ctx: &ResolutionContext,
+    depth: u8,
+) -> Option<Vec<Key>> {
     if depth > MAX_DEPTH {
         return None;
     }
     match target {
-        CollectedType::AtFile { file, inner } => keys_of(inner, file, ctx, depth + 1),
+        CollectedType::AtFile { file, inner } => keys_of(inner, file, None, ctx, depth + 1),
         // `keyof typeof Icons`: the keys of a `const` object literal.
-        CollectedType::TypeOf(name) => keys_of(&value_type(name, file, ctx)?, file, ctx, depth + 1),
+        CollectedType::TypeOf(name) => keys_of(&value_type(name, file, ctx)?, file, scope, ctx, depth + 1),
         CollectedType::Object(fields) => Some(
             fields
                 .iter()
@@ -534,14 +605,13 @@ pub(super) fn keys_of(target: &CollectedType, file: &Utf8Path, ctx: &ResolutionC
                 .collect(),
         ),
         CollectedType::Named { name, args } => {
-            let (canonical_file, canonical_name) = canonical(name, file, ctx);
-            if let Some(iface) = lookup_interface_including_ambient(ctx, canonical_file.as_str(), &canonical_name) {
+            if let Some(iface) = lookup_interface_scoped(name, file, scope, ctx) {
                 let mut keys = Vec::new();
                 interface_keys(iface, ctx, depth + 1, &mut keys);
                 return Some(keys);
             }
-            let (body, body_file) = alias_body(name, args, file, ctx)?;
-            keys_of(&body, &body_file, ctx, depth + 1)
+            let (body, body_file, body_scope) = alias_body_declared(name, args, file, scope, ctx)?;
+            keys_of(&body, &body_file, Some(&body_scope), ctx, depth + 1)
         }
         _ => None,
     }
@@ -608,10 +678,11 @@ pub(super) fn member(
     obj: &CollectedType,
     key: &str,
     file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
     ctx: &ResolutionContext,
     depth: u8,
 ) -> Option<Located> {
-    member_shared(obj, key, file, ctx, depth).map(Arc::unwrap_or_clone)
+    member_shared(obj, key, file, scope, ctx, depth).map(Arc::unwrap_or_clone)
 }
 
 /// `member`, sharing the answer instead of copying it: csstype's keyword unions have dozens of members, and every style
@@ -620,10 +691,11 @@ pub(super) fn member_shared(
     obj: &CollectedType,
     key: &str,
     file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
     ctx: &ResolutionContext,
     depth: u8,
 ) -> Option<Arc<Located>> {
-    member_declared(obj, key, file, ctx, depth).map(|(found, _)| found)
+    member_declared(obj, key, file, scope, ctx, depth).map(|(found, _)| found)
 }
 
 /// `member_shared`, with the scope the member's type is written in when a declaration writes it: its names mean what they mean
@@ -633,20 +705,25 @@ pub(super) fn member_declared(
     obj: &CollectedType,
     key: &str,
     file: &Utf8Path,
+    in_scope: Option<&DeclarationScope>,
     ctx: &ResolutionContext,
     depth: u8,
 ) -> Option<(Arc<Located>, Option<DeclarationScope>)> {
+    let in_scope = in_scope.filter(|s| !s.is_module());
     // A read from the top of a walk depends only on the declarations, so a run answers it once (`member_reads`).
     if let (CollectedType::Named { name, args }, 0) = (obj, depth) {
+        let suffix = in_scope.and_then(DeclarationScope::local_key_suffix).unwrap_or_default();
         // The arguments are keyed by structure: their printed form drops the file and type parameters they are read
         // under, and the same text read under another scope is another answer.
-        let name: Box<str> = if args.is_empty() {
+        let name: Box<str> = if args.is_empty() && suffix.is_empty() {
             Box::from(name.as_str())
+        } else if args.is_empty() {
+            format!("{name}{suffix}").into()
         } else {
             use std::hash::Hasher;
             let mut hasher = rustc_hash::FxHasher::default();
             obj.structural_hash(&mut hasher);
-            format!("{}#{:x}", obj.to_raw_string(), hasher.finish()).into()
+            format!("{}#{:x}{suffix}", obj.to_raw_string(), hasher.finish()).into()
         };
         let cache_key = (Box::from(file.as_str()), name, Box::from(key));
         if let Some(read) = ctx.member_reads.get(&cache_key) {
@@ -654,14 +731,12 @@ pub(super) fn member_declared(
             return read.found.clone();
         }
         let (found, deps) = super::deps::capturing(|| {
-            let mut scope = None;
-            member_uncached(obj, key, file, ctx, depth, &mut scope).map(|found| (Arc::new(found), scope))
+            member_uncached(obj, key, file, in_scope, ctx, depth).map(|(found, scope)| (Arc::new(found), scope))
         });
         ctx.member_reads.insert(cache_key, MemberRead { found: found.clone(), deps });
         return found;
     }
-    let mut scope = None;
-    member_uncached(obj, key, file, ctx, depth, &mut scope).map(|found| (Arc::new(found), scope))
+    member_uncached(obj, key, file, in_scope, ctx, depth).map(|(found, scope)| (Arc::new(found), scope))
 }
 
 /// The most members a member read's union may have to be shown in place of the read (`Variant["size"]` becomes its
@@ -673,10 +748,11 @@ pub(super) const MAX_DISPLAYED_MEMBERS: usize = 32;
 pub(super) fn displayed_member(
     access: &CollectedType,
     file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
     ctx: &ResolutionContext,
 ) -> Option<Arc<Located>> {
     let CollectedType::IndexedAccess { obj, key } = access else { return None };
-    let found = member_shared(obj, &literal(key)?, file, ctx, 0)?;
+    let found = member_shared(obj, &literal(key)?, file, scope, ctx, 0)?;
     let members = match unwrap_at_file(&found.0).0 {
         CollectedType::Union(members) => members.len(),
         _ => 1,
@@ -700,86 +776,85 @@ impl MemberRead {
     }
 }
 
-/// `scope` is set to the scope the member's type is written in, where a declaration writes it.
+/// The member's type and the scope it is written in, where a declaration writes it.
 fn member_uncached(
     obj: &CollectedType,
     key: &str,
     file: &Utf8Path,
+    in_scope: Option<&DeclarationScope>,
     ctx: &ResolutionContext,
     depth: u8,
-    scope: &mut Option<DeclarationScope>,
-) -> Option<Located> {
+) -> Option<(Located, Option<DeclarationScope>)> {
     if depth > MAX_DEPTH {
         return None;
     }
     match obj {
-        CollectedType::AtFile { file, inner } => member_uncached(inner, key, file, ctx, depth + 1, scope),
+        CollectedType::AtFile { file, inner } => member_uncached(inner, key, file, None, ctx, depth + 1),
         // A property of `A & B` is read from the constituents that declare it, as TypeScript reads it: a constituent
         // with only an index signature (`{ spacing: SpacingToken } & { [token: string]: never }`) adds nothing to a
         // declared name. Declared by several, it is their intersection.
         CollectedType::Intersection(members) => {
-            let mut found: Vec<(Located, Option<DeclarationScope>)> = members
-                .iter()
-                .filter_map(|m| {
-                    let mut own = None;
-                    member_uncached(m, key, file, ctx, depth + 1, &mut own).map(|found| (found, own))
-                })
-                .collect();
+            let mut found: Vec<(Located, Option<DeclarationScope>)> =
+                members.iter().filter_map(|m| member_uncached(m, key, file, in_scope, ctx, depth + 1)).collect();
             match found.len() {
                 0 => None,
-                1 => found.pop().map(|(found, own)| {
-                    *scope = own;
-                    found
-                }),
+                1 => found.pop(),
                 _ => Some((
-                    CollectedType::Intersection(
-                        found
-                            .into_iter()
-                            .map(|((ty, at), _)| CollectedType::AtFile { file: at, inner: Box::new(ty) })
-                            .collect(),
+                    (
+                        CollectedType::Intersection(
+                            found
+                                .into_iter()
+                                .map(|((ty, at), _)| CollectedType::AtFile { file: at, inner: Box::new(ty) })
+                                .collect(),
+                        ),
+                        file.to_owned(),
                     ),
-                    file.to_owned(),
+                    None,
                 )),
             }
         }
-        CollectedType::Object(fields) => {
-            Some((fields.iter().find(|f| f.is_member() && f.name == key)?.collected_type.clone(), file.to_owned()))
-        }
+        CollectedType::Object(fields) => Some((
+            (fields.iter().find(|f| f.is_member() && f.name == key)?.collected_type.clone(), file.to_owned()),
+            None,
+        )),
         CollectedType::Named { name, args } => {
-            let (canonical_file, canonical_name) = canonical(name, file, ctx);
-            let found = lookup_interface_including_ambient(ctx, canonical_file.as_str(), &canonical_name)
-                .or_else(|| react_interface(ctx, &canonical_file, &canonical_name));
+            let found = lookup_interface_scoped(name, file, in_scope, ctx).or_else(|| {
+                let (canonical_file, canonical_name) = canonical(name, file, ctx);
+                react_interface(ctx, &canonical_file, &canonical_name)
+            });
             if let Some(iface) = found {
                 // Member `key` of the interface, its type parameters bound to `args`.
-                return interface_prop(iface, args, key, file, ctx, depth + 1).map(|prop| {
-                    *scope = Some(prop.scope);
-                    (prop.ty, prop.file)
-                });
+                let pinned = pin_local_args(args, file, in_scope, ctx);
+                return interface_prop(iface, &pinned, key, file, ctx, depth + 1)
+                    .map(|prop| ((prop.ty, prop.file), Some(prop.scope)));
             }
-            let (body, body_file, body_scope) = alias_body_declared(name, args, file, ctx)?;
-            *scope = Some(body_scope);
-            member_uncached(&body, key, &body_file, ctx, depth + 1, scope)
+            let (body, body_file, body_scope) = alias_body_declared(name, args, file, in_scope, ctx)?;
+            let (found, inner_scope) = member_uncached(&body, key, &body_file, Some(&body_scope), ctx, depth + 1)?;
+            Some((found, inner_scope.or(Some(body_scope))))
         }
         // `{ [P in keyof T]: T[P] | … }["width"]` (csstype's `Fallback<T>`): the value with the key bound, when the keys
         // include it. Over `keyof T` the key's presence is a member read of `T`, which avoids listing all of T's keys.
         CollectedType::Mapped { param, key_type, value_type, .. } => {
             let present = match unwrap_at_file(key_type) {
                 (CollectedType::KeyOf(target), target_file) => {
-                    member(target, key, target_file.unwrap_or(file), ctx, depth + 1).is_some()
+                    let target_scope = target_file.is_none().then_some(in_scope).flatten();
+                    member(target, key, target_file.unwrap_or(file), target_scope, ctx, depth + 1).is_some()
                 }
-                _ => mapped_keys(key_type, file, ctx, depth + 1)?.iter().any(|k| k.name == key),
+                _ => mapped_keys(key_type, file, in_scope, ctx, depth + 1)?.iter().any(|k| k.name == key),
             };
             if !present {
                 return None;
             }
             let bound = [CollectedType::StringLiteral(key.into())];
             let subst = build_substitution(std::slice::from_ref(param), &bound, file, &mut Vec::new());
-            Some((substitute_type(value_type, &subst), file.to_owned()))
+            Some(((substitute_type(value_type, &subst), file.to_owned()), None))
         }
         // `A["x"]["y"]`, `(T extends … ? A : B)["x"]`.
         CollectedType::IndexedAccess { .. } | CollectedType::Conditional { .. } => {
-            let (reduced, reduced_file) = reduce(obj, file, ctx, depth + 1)?;
-            member_uncached(&reduced, key, &reduced_file, ctx, depth + 1, scope)
+            let ((reduced, reduced_file), reduced_scope) = reduce_declared(obj, file, in_scope, ctx, depth + 1)?;
+            let (found, inner_scope) =
+                member_uncached(&reduced, key, &reduced_file, reduced_scope.as_ref().or(in_scope), ctx, depth + 1)?;
+            Some((found, inner_scope.or(reduced_scope)))
         }
         _ => None,
     }
@@ -875,17 +950,16 @@ fn interface_prop(
             // An interface may extend an alias (csstype's `StandardLonghandPropertiesFallback = Fallback<…>`).
             None => {
                 let parent = CollectedType::Named { name: name.clone(), args: type_args };
-                let mut scope = None;
-                member_uncached(&parent, key, &iface.file_path, ctx, depth + 1, &mut scope).map(|(ty, file)| {
-                    DeclaredProp {
+                member_uncached(&parent, key, &iface.file_path, Some(&iface.scope), ctx, depth + 1).map(
+                    |((ty, file), scope)| DeclaredProp {
                         ty,
                         required: false,
                         description: String::new(),
                         file,
                         declared_by: name.to_string(),
                         scope: scope.unwrap_or_else(|| iface.scope.clone()),
-                    }
-                })
+                    },
+                )
             }
         }
     })
@@ -907,7 +981,7 @@ pub(super) fn alias_body(
     file: &Utf8Path,
     ctx: &ResolutionContext,
 ) -> Option<Located> {
-    alias_body_declared(name, args, file, ctx).map(|(body, body_file, _)| (body, body_file))
+    alias_body_declared(name, args, file, None, ctx).map(|(body, body_file, _)| (body, body_file))
 }
 
 /// `alias_body`, with the scope the alias is declared in, which the names in the body are looked up from.
@@ -915,14 +989,19 @@ fn alias_body_declared(
     name: &CompactString,
     args: &[CollectedType],
     file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
     ctx: &ResolutionContext,
 ) -> Option<(CollectedType, Utf8PathBuf, DeclarationScope)> {
+    if shadows_as_local_interface(name, file, scope, ctx) {
+        return None;
+    }
     let (alias_file, alias_name) = canonical(name, file, ctx);
     let (matched, alias) = lookup_type_alias(ctx, alias_file.as_str(), &alias_name)?;
     let defaults = ctx.named_types.lookup_type_param_defaults(&alias_file, &matched);
     let alias = match ctx.named_types.lookup_type_alias_params(&alias_file, &matched) {
         Some(params) if !args.is_empty() || defaults.is_some() => {
-            substitute_alias(alias, &bind_declared(params, defaults, args, file, &alias_file, &mut Vec::new()))
+            let pinned = pin_local_args(args, file, scope, ctx);
+            substitute_alias(alias, &bind_declared(params, defaults, &pinned, file, &alias_file, &mut Vec::new()))
         }
         _ => alias.clone(),
     };
@@ -939,6 +1018,59 @@ fn alias_body_declared(
     Some((body, alias_file, scope))
 }
 
+/// Whether `name` written in `file` under `scope` resolves to a local interface (not an import), shadowing any
+/// module-level declaration of the same name.
+fn shadows_as_local_interface(
+    name: &str,
+    file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
+    ctx: &ResolutionContext,
+) -> bool {
+    let Some(scope) = scope.filter(|s| !s.is_module()) else { return false };
+    let name = name.strip_suffix(DECLARATION_MARK).unwrap_or(name);
+    resolve_to_canonical(name, file, ctx, &mut Vec::new()).is_none()
+        && ctx.named_types.lookup_local_interface(file, name, scope).is_some()
+}
+
+/// Look up an interface named `name` as written in `file` under `scope`: a local interface in an enclosing function,
+/// block or `switch` case comes before any module-level or ambient one.
+fn lookup_interface_scoped<'c>(
+    name: &str,
+    file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
+    ctx: &'c ResolutionContext,
+) -> Option<&'c CollectedInterface> {
+    let name = name.strip_suffix(DECLARATION_MARK).unwrap_or(name);
+    let imported = resolve_to_canonical(name, file, ctx, &mut Vec::new());
+    if let (None, Some(scope)) = (&imported, scope.filter(|s| !s.is_module()))
+        && let Some(local) = ctx.named_types.lookup_local_interface(file, name, scope)
+    {
+        super::deps::record(file);
+        return Some(local);
+    }
+    let (canonical_file, canonical_name) = imported.unwrap_or_else(|| canonical_unimported(name, file, ctx));
+    lookup_interface_including_ambient(ctx, canonical_file.as_str(), &canonical_name)
+}
+
+/// Pin references in `args` that name a local interface in `scope` to their stored keys before substituting them into
+/// another declaration's body, which is read in that declaration's own scope.
+fn pin_local_args<'a>(
+    args: &'a [CollectedType],
+    file: &Utf8Path,
+    scope: Option<&DeclarationScope>,
+    ctx: &ResolutionContext,
+) -> std::borrow::Cow<'a, [CollectedType]> {
+    let Some(scope) = scope.filter(|s| !s.is_module()) else {
+        return std::borrow::Cow::Borrowed(args);
+    };
+    let pin = |name: &str| ctx.named_types.local_interface_key(file, name, scope).map(CompactString::from);
+    if args.iter().any(|arg| arg.referenced_names().iter().any(|name| pin(name).is_some())) {
+        std::borrow::Cow::Owned(args.iter().map(|arg| arg.rename_named(&pin)).collect())
+    } else {
+        std::borrow::Cow::Borrowed(args)
+    }
+}
+
 /// An interface of React's that curated mode indexes apart from the run's declarations (React index): reading a member
 /// of one reads its declaration, as Full mode does.
 fn react_interface<'c>(ctx: &'c ResolutionContext, file: &Utf8Path, name: &str) -> Option<&'c CollectedInterface> {
@@ -946,9 +1078,14 @@ fn react_interface<'c>(ctx: &'c ResolutionContext, file: &Utf8Path, name: &str) 
 }
 
 fn canonical(name: &str, file: &Utf8Path, ctx: &ResolutionContext) -> (Utf8PathBuf, String) {
+    let name = name.strip_suffix(DECLARATION_MARK).unwrap_or(name);
     if let Some(found) = resolve_to_canonical(name, file, ctx, &mut Vec::new()) {
         return found;
     }
+    canonical_unimported(name, file, ctx)
+}
+
+fn canonical_unimported(name: &str, file: &Utf8Path, ctx: &ResolutionContext) -> (Utf8PathBuf, String) {
     // `@types/react`'s UMD global (`export as namespace React`): `React.CSSProperties` without an import.
     match name.strip_prefix("React.") {
         Some(member) => (super::react::resolve_react_types_file(file, ctx).into(), member.to_owned()),

@@ -72,13 +72,9 @@ impl AmbientDts {
         let react_wanted = react_from.is_some();
         let react_path = react_from
             .and_then(|from| crate::resolver::resolve_package_dts_path(&from, "react", options).map(Utf8PathBuf::from));
-        let (lib_paths, libs_diagnostic) = match &from_dir {
-            Some(from_dir) => {
-                let libs = crate::resolver::resolve_ts_lib_paths(from_dir);
-                (libs.paths.into_iter().map(Utf8PathBuf::from).collect::<Vec<_>>(), libs.diagnostic)
-            }
-            None => (Vec::new(), None),
-        };
+        let libs = crate::resolver::resolve_ts_libs_for_src_dirs(&options.src_dirs);
+        let (lib_paths, libs_diagnostic) =
+            (libs.paths.into_iter().map(Utf8PathBuf::from).collect::<Vec<_>>(), libs.diagnostic);
         // One pass over react's file and the libs, so they parse side by side.
         let files: Vec<&Utf8Path> = react_path.iter().chain(&lib_paths).map(Utf8PathBuf::as_path).collect();
         let mut parsed =

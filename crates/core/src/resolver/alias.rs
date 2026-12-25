@@ -376,64 +376,84 @@ pub(super) fn resolve_base_as_chain(
             resolve_union_alias(members, file_path, mapping, ctx, state, depth)
         }
         // `SlotRecipeProps<"avatar">`'s branch, `Recipes["avatar"]["__type"]`: evaluated when the operands are known.
-        CollectedType::Conditional { .. } | CollectedType::IndexedAccess { .. }
-            if super::evaluate::reduce(base, file_path, ctx, 0).is_some() =>
-        {
-            let Some((reduced, reduced_file)) = super::evaluate::reduce(base, file_path, ctx, 0) else {
-                return ResolvedChain::empty();
-            };
-            resolve_base_as_chain(&reduced, &reduced_file, mapping, ctx, state, depth + 1)
-        }
-        CollectedType::Conditional { true_type, false_type, .. }
-            if !shared_inline_keys(true_type, false_type, file_path, ctx).is_empty() =>
-        {
+        CollectedType::Conditional { true_type, false_type, .. } => {
+            let marked = super::substitute::mark_type_params(state, base);
+            if let Some(((reduced, reduced_file), scope)) =
+                super::evaluate::reduce_declared(&marked, file_path, state.declared_in.as_deref(), ctx, 0)
+            {
+                let site = scope.as_ref().map(|scope| state.enter_declared_in(scope));
+                let chain = resolve_base_as_chain(&reduced, &reduced_file, mapping, ctx, state, depth + 1);
+                if let Some(site) = site {
+                    state.leave_declared_in(site);
+                }
+                return chain;
+            }
             let shared = shared_inline_keys(true_type, false_type, file_path, ctx);
-            let branches = [true_type.as_ref().clone(), false_type.as_ref().clone()];
-            let mut chain = resolve_union_alias(&branches, file_path, mapping, ctx, state, depth + 1);
-            chain.props.retain(|prop| shared.contains(&prop.name));
-            chain.notable.retain(|prop| shared.contains(&prop.name));
-            chain.inherited_by_name.retain(|name, _| shared.contains(name));
-            chain.inheritance.clear();
-            state.diagnostics.push(Diagnostic {
-                severity: DiagnosticSeverity::Info,
-                message: format!(
-                    "Cannot decide conditional '{}' — listing only props present in both branches",
-                    base.to_raw_string()
-                ),
-                file: Some(file_path.to_string()),
-                line: None,
-                column: None,
-                help: None,
-                code: DiagnosticCode::OpaqueType,
-                affects: Vec::new(),
-            });
-            chain
+            if !shared.is_empty() {
+                let branches = [true_type.as_ref().clone(), false_type.as_ref().clone()];
+                let mut chain = resolve_union_alias(&branches, file_path, mapping, ctx, state, depth + 1);
+                chain.props.retain(|prop| shared.contains(&prop.name));
+                chain.notable.retain(|prop| shared.contains(&prop.name));
+                chain.inherited_by_name.retain(|name, _| shared.contains(name));
+                chain.inheritance.clear();
+                state.diagnostics.push(Diagnostic {
+                    severity: DiagnosticSeverity::Info,
+                    message: format!(
+                        "Cannot decide conditional '{}' — listing only props present in both branches",
+                        base.to_raw_string()
+                    ),
+                    file: Some(file_path.to_string()),
+                    line: None,
+                    column: None,
+                    help: None,
+                    code: DiagnosticCode::OpaqueType,
+                    affects: Vec::new(),
+                });
+                return chain;
+            }
+            unusable_props_base(base, file_path, state)
         }
-        CollectedType::Mapped { param, key_type, value_type, optional }
-            if super::evaluate::mapped_keys(key_type, file_path, ctx, 0).is_some() =>
-        {
-            let keys = super::evaluate::mapped_keys(key_type, file_path, ctx, 0).unwrap_or_default();
-            resolve_mapped_chain(param, &keys, value_type, *optional, file_path, ctx, state, depth)
+        CollectedType::IndexedAccess { .. } => {
+            let marked = super::substitute::mark_type_params(state, base);
+            if let Some(((reduced, reduced_file), scope)) =
+                super::evaluate::reduce_declared(&marked, file_path, state.declared_in.as_deref(), ctx, 0)
+            {
+                let site = scope.as_ref().map(|scope| state.enter_declared_in(scope));
+                let chain = resolve_base_as_chain(&reduced, &reduced_file, mapping, ctx, state, depth + 1);
+                if let Some(site) = site {
+                    state.leave_declared_in(site);
+                }
+                return chain;
+            }
+            unusable_props_base(base, file_path, state)
         }
-        // `{ [K in keyof ComponentPropsWithRef<"div">]: Wrap<ComponentPropsWithRef<"div">[K]> }` (Base UI): the
-        // element's attributes, each in a wrapper this does not apply, so it is listed as the element's own.
-        CollectedType::Mapped { key_type, .. } if element_props_of(key_type).is_some() => {
-            let Some(element_props) = element_props_of(key_type) else { return ResolvedChain::empty() };
-            state.diagnostics.push(Diagnostic {
-                severity: DiagnosticSeverity::Info,
-                message: format!(
-                    "'{}' is a mapped type over an element's attributes: they are listed as the element's, without \
-                     the wrapper its values apply",
-                    base.to_raw_string()
-                ),
-                file: Some(file_path.to_string()),
-                line: None,
-                column: None,
-                help: None,
-                code: DiagnosticCode::OpaqueType,
-                affects: Vec::new(),
-            });
-            resolve_base_as_chain(&element_props, file_path, mapping, ctx, state, depth + 1)
+        CollectedType::Mapped { param, key_type, value_type, optional } => {
+            let marked_key = super::substitute::mark_type_params(state, key_type);
+            if let Some(keys) =
+                super::evaluate::mapped_keys(&marked_key, file_path, state.declared_in.as_deref(), ctx, 0)
+            {
+                return resolve_mapped_chain(param, &keys, value_type, *optional, file_path, ctx, state, depth);
+            }
+            // `{ [K in keyof ComponentPropsWithRef<"div">]: Wrap<ComponentPropsWithRef<"div">[K]> }` (Base UI): the
+            // element's attributes, each in a wrapper this does not apply, so it is listed as the element's own.
+            if let Some(element_props) = element_props_of(key_type) {
+                state.diagnostics.push(Diagnostic {
+                    severity: DiagnosticSeverity::Info,
+                    message: format!(
+                        "'{}' is a mapped type over an element's attributes: they are listed as the element's, without \
+                         the wrapper its values apply",
+                        base.to_raw_string()
+                    ),
+                    file: Some(file_path.to_string()),
+                    line: None,
+                    column: None,
+                    help: None,
+                    code: DiagnosticCode::OpaqueType,
+                    affects: Vec::new(),
+                });
+                return resolve_base_as_chain(&element_props, file_path, mapping, ctx, state, depth + 1);
+            }
+            unusable_props_base(base, file_path, state)
         }
         // None of these can ever provide a props chain (a props type must be
         // object-like — an interface, intersection, union, or inline object).
@@ -462,34 +482,33 @@ pub(super) fn resolve_base_as_chain(
         | CollectedType::Readonly(_)
         | CollectedType::Tuple(_)
         | CollectedType::TypeOf(_)
-        | CollectedType::IndexedAccess { .. }
         | CollectedType::TemplateLiteral(_)
         | CollectedType::Function { .. }
-        | CollectedType::Conditional { .. }
-        | CollectedType::Mapped { .. }
         | CollectedType::KeyOf(_)
-        | CollectedType::Raw(_) => {
-            state.diagnostics.push(Diagnostic {
-                severity: DiagnosticSeverity::Warning,
-                message: format!(
-                    "'{}' cannot be used as a component's props base in '{}' — expected an interface, \
-                     intersection, union, or inline object type",
-                    base.to_raw_string(),
-                    file_path
-                ),
-                file: Some(file_path.to_string()),
-                line: None,
-                column: None,
-                help: Some("Check that this member of the props type resolves to an object-like shape.".into()),
-                code: DiagnosticCode::OpaqueType,
-                affects: Vec::new(),
-            });
-            // `composes` (react-docgen's own mechanism for "props come from this type,
-            // named instead of flattened") records the raw expression we just diagnosed,
-            // instead of vanishing with only a diagnostic to show for it.
-            ResolvedChain::empty_with_compose(base.to_raw_string())
-        }
+        | CollectedType::Raw(_) => unusable_props_base(base, file_path, state),
     }
+}
+
+fn unusable_props_base(base: &CollectedType, file_path: &Utf8Path, state: &mut ResolveState) -> ResolvedChain {
+    state.diagnostics.push(Diagnostic {
+        severity: DiagnosticSeverity::Warning,
+        message: format!(
+            "'{}' cannot be used as a component's props base in '{}' — expected an interface, \
+             intersection, union, or inline object type",
+            base.to_raw_string(),
+            file_path
+        ),
+        file: Some(file_path.to_string()),
+        line: None,
+        column: None,
+        help: Some("Check that this member of the props type resolves to an object-like shape.".into()),
+        code: DiagnosticCode::OpaqueType,
+        affects: Vec::new(),
+    });
+    // `composes` (react-docgen's own mechanism for "props come from this type,
+    // named instead of flattened") records the raw expression we just diagnosed,
+    // instead of vanishing with only a diagnostic to show for it.
+    ResolvedChain::empty_with_compose(base.to_raw_string())
 }
 
 pub(super) fn react_props_without_ref_alias(args: &[CollectedType], file: &Utf8Path) -> Option<CollectedTypeAlias> {

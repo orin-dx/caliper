@@ -86,7 +86,8 @@ pub fn resolve_collected_type(
             // `keyof typeof Icons` over a `const` object literal: its keys. Another operand would need the keys of an
             // interface with its index signatures and every parent, which a partly loaded dependency can't give.
             if let CollectedType::TypeOf(_) = unwrap_at_file(target)
-                && let Some(keys) = super::evaluate::keys_of(target, consuming_file, ctx, 0)
+                && let Some(keys) =
+                    super::evaluate::keys_of(target, consuming_file, state.declared_in.as_deref(), ctx, 0)
             {
                 return super::primitives::union_of(keys.into_iter().map(|key| PropType::StringLiteral(key.name)));
             }
@@ -114,8 +115,13 @@ pub fn resolve_collected_type(
 
         // ── Opaque (needs type checker) ───────────────────────────────────────
         CollectedType::Conditional { .. } => {
-            // The branch a decidable conditional takes (`resolver/evaluate.rs`).
-            if let Some((branch, branch_file)) = super::evaluate::reduce(ct, consuming_file, ctx, 0) {
+            // The branch a decidable conditional takes (`resolver/evaluate.rs`). Type parameters in scope are marked
+            // first so a shadowing parameter (`function Box<T>` alongside `type T = string`) is not resolved through
+            // the alias.
+            let marked = super::substitute::mark_type_params(state, ct);
+            if let Some((branch, branch_file)) =
+                super::evaluate::reduce(&marked, consuming_file, state.declared_in.as_deref(), ctx, 0)
+            {
                 return resolve_collected_type(&branch, &branch_file, ctx, state, depth + 1);
             }
             let diag = opaque_diagnostic("a conditional type", ct, consuming_file);

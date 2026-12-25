@@ -200,9 +200,13 @@ pub(super) fn resolve_props_chain(
     // TypeScript's global.
     let ts_lib = super::may_be_ts_lib_type(type_name, consuming_file, ctx);
     if ts_lib && type_name_bare == "Extract" && type_args.len() == 2 {
-        if let Some(selected) =
-            super::evaluate::extracted_object_members(&type_args[0], &type_args[1], consuming_file, ctx)
-        {
+        if let Some(selected) = super::evaluate::extracted_object_members(
+            &type_args[0],
+            &type_args[1],
+            consuming_file,
+            state.declared_in.as_deref(),
+            ctx,
+        ) {
             let members = selected
                 .into_iter()
                 .map(|(inner, file)| CollectedType::AtFile { file, inner: Box::new(inner) })

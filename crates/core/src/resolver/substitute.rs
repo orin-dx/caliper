@@ -71,6 +71,32 @@ pub(super) fn mark_args<'a>(
         None => std::borrow::Cow::Borrowed(args),
     };
     let args = &*pinned;
+    let bound = bound_type_params(state, args.iter().flat_map(CollectedType::referenced_names));
+    if bound.is_empty() {
+        return pinned;
+    }
+    let mark = |name: &str| bound.contains(name).then(|| mark_placeholder(name));
+    std::borrow::Cow::Owned(args.iter().map(|arg| arg.rename_named(&mark)).collect())
+}
+
+/// `ty` with each reference to a type parameter in scope here marked (`mark_placeholder`), so the evaluator treats
+/// it as an unbound placeholder instead of resolving it through a module declaration of the same name.
+pub(super) fn mark_type_params<'a>(
+    state: &mut ResolveState,
+    ty: &'a CollectedType,
+) -> std::borrow::Cow<'a, CollectedType> {
+    let bound = bound_type_params(state, ty.referenced_names());
+    if bound.is_empty() {
+        return std::borrow::Cow::Borrowed(ty);
+    }
+    let mark = |name: &str| bound.contains(name).then(|| mark_placeholder(name));
+    std::borrow::Cow::Owned(ty.rename_named(&mark))
+}
+
+fn bound_type_params(
+    state: &mut ResolveState,
+    names: impl IntoIterator<Item = CompactString>,
+) -> FxHashSet<CompactString> {
     if state.binds_nothing() {
         // Whether a name is bound here is not looked up name by name: a state that binds any name marks differently.
         if let Some(reads) = state.reads.as_mut()
@@ -78,18 +104,12 @@ pub(super) fn mark_args<'a>(
         {
             reads.needs_empty_scope = true;
         }
-        return pinned;
+        return FxHashSet::default();
     }
-    let mut names: Vec<CompactString> = args.iter().flat_map(CollectedType::referenced_names).collect();
+    let mut names: Vec<CompactString> = names.into_iter().collect();
     names.sort_unstable();
     names.dedup();
-    let bound: FxHashSet<CompactString> =
-        names.into_iter().filter(|name| unmarked(name).len() == name.len() && state.has_type_param(name)).collect();
-    if bound.is_empty() {
-        return pinned;
-    }
-    let mark = |name: &str| bound.contains(name).then(|| mark_placeholder(name));
-    std::borrow::Cow::Owned(args.iter().map(|arg| arg.rename_named(&mark)).collect())
+    names.into_iter().filter(|name| unmarked(name).len() == name.len() && state.has_type_param(name)).collect()
 }
 
 /// `ty` pinned to the `file` it was written in. A type that is already pinned names its own file, and wrapping it
