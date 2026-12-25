@@ -1,0 +1,135 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MAQ649D8K8729EBT15P5R74M",
+  "session_id": "689b887e-917c-4207-89f7-4100bacaea1d",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T18:06:52.89764Z",
+  "branch": "dependabot/npm_and_yarn/routine-npm-6ea4cc3f2e",
+  "checkpoints_count": 7,
+  "files_touched": [
+    "apps/oracle/construct-suite/components/09-context-provider.golden.json",
+    "apps/oracle/construct-suite/components/10-th-td-intersection.golden.json"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "3781aeca4744",
+  "checkpoint_transcript_start": 325,
+  "transcript_lines_at_start": 325,
+  "token_usage": {
+    "input_tokens": 524030,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 14608376,
+    "output_tokens": 36759,
+    "api_call_count": 51
+  },
+  "session_token_usage": {
+    "input_tokens": 932859,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 34906114,
+    "output_tokens": 89805,
+    "api_call_count": 169
+  },
+  "redaction": {
+    "replacements": 9,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 9,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 7
+  },
+  "summary": {
+    "intent": "Clear the Dependabot PR backlog in orin-dx/caliper, then work through the known bug/architecture backlog (21 audit findings, release-workflow blocker) in parallel with minimal ceremony.",
+    "outcome": "Six Dependabot/fix PRs (#535, #538, #540, #541, #542, #543) were rebased/merged into main, and a prioritized backlog was produced. The final turn launched four parallel bug-fix subagents and began fixing PR #546, which has so far modified two construct-suite golden files; results are not yet verified.",
+    "learnings": {
+      "repo": [
+        "Dependabot PRs touching Cargo.lock should be merged after non-Cargo PRs (actions, npm) to avoid lockfile conflicts; remaining ones may need a rebase after each merge.",
+        "When Dependabot does not act on `@dependabot rebase`, merging origin/main manually into the branch works; such merges show a `valid` signature rather than Dependabot's.",
+        "`cargo deny check` can be run locally (`--disable-fetch`) to verify Cargo PRs before CI finishes.",
+        "npm dependency bumps (e.g. @types/react) can require refreshing snapshot/construct-suite golden files under apps/oracle/construct-suite.",
+        "`Entire Gates` check shows failed on PRs that only lack trail approval, even when all 19 other CI checks pass.",
+        "The `Release & Publish` workflow fails on every push to main because RELEASE_PENDING_FROM is pinned to 8b119550, a merge of PR #490 with a partially tagged 0.11.0 release, so 'Identify a merged Callisto release PR' aborts and PR #497 (callisto/version-packages) stays CONFLICTING.",
+        "The 2026-12-06 audit (docs/audits/2026-12-06-caliper/) has 21 findings that all remained live after the dependency PRs landed."
+      ],
+      "code": [
+        {
+          "path": ".github/workflows/callisto-release.yml",
+          "line": 32,
+          "end_line": 106,
+          "finding": "Release workflow pins RELEASE_PENDING_FROM and aborts at ~line 104 with 'release source is not one verified merged managed PR' when the selected commit is not a callisto/version-packages merge."
+        },
+        {
+          "path": "packages/vite-plugin/src/index.ts",
+          "line": 162,
+          "end_line": 192,
+          "finding": "INT-01: configureServer returns closeSession, which Vite runs as a post-middleware hook during createServer, closing the native session at startup rather than on shutdown."
+        },
+        {
+          "path": "crates/semantic/src/on_demand.rs",
+          "line": 465,
+          "end_line": 634,
+          "finding": "SEM-01: SourceChange::Everything forgets the snapshot without reparsing compiler options, so warm checker keeps stale tsconfig path aliases."
+        },
+        {
+          "path": "crates/core/src/dependency_types.rs",
+          "line": 1850,
+          "end_line": 1895,
+          "finding": "C1: package_stamp checks only package.json mtime/size, so editing a dependency .d.ts barrel leaves the persisted export index stale."
+        },
+        {
+          "path": "crates/core/src/pipeline/watch.rs",
+          "line": 438,
+          "end_line": 452,
+          "finding": "C3: WatchSession::component_in loads current, derives the key, then component() reloads current, causing a wrong-file race; fix by resolving from the captured Arc<Revision>."
+        },
+        {
+          "path": "crates/core/src/pipeline/watch.rs",
+          "line": 549,
+          "end_line": 565,
+          "finding": "C4: is_resolution_config ignores an explicit tsconfig_path outside the source ancestry; oxc_resolver 11.25.0's TsConfig::extended_paths() can enable watching extended tsconfigs."
+        },
+        {
+          "path": "crates/semantic/src/rpc.rs",
+          "line": 715,
+          "end_line": 735,
+          "finding": "SEM-02: checker program roots come only from target component files, dropping ambient .d.ts files included by tsconfig."
+        },
+        {
+          "path": "crates/cli/src/commands/watch.rs",
+          "line": 84,
+          "end_line": 95,
+          "finding": "CLI-01: `watch --out` exits 0 when writing the output file fails."
+        }
+      ],
+      "workflow": [
+        "The user prefers agentic workflows with minimal ceremony and wants parallel subagents for independent bug waves.",
+        "Reporting each turn with explicit 'Not verified' sections kept the status of CI and local checks honest.",
+        "Superseded Dependabot PRs (e.g. #539 replaced by #543) need tracking to avoid reporting stale PR numbers."
+      ]
+    },
+    "friction": [
+      "Dependabot did not promptly honor `@dependabot rebase` on #535, forcing manual rebases/merges.",
+      "Dependabot PRs repeatedly went stale after each merge to main, requiring repeated rebases.",
+      "`Entire Gates` trail approval is a human step that blocks otherwise-green PRs (#543, #544, #545).",
+      "PR #546 failed Test / Checker lane and Construct suite; the exact failing log had not been read before launching fixes.",
+      "The release workflow failure persisted on main for days (Dec 22–25) and blocks all releases including the serde_json security fix."
+    ],
+    "open_items": [
+      "Fix `callisto-release.yml` / 0.11.0 pending-release blocker (finish or retire 0.11.0 and advance cutoff) to unblock PR #497.",
+      "Merge or fix new Dependabot PRs #544, #545 (awaiting trail approval) and #546 (failing tests; golden files for 09-context-provider and 10-th-td-intersection modified, unverified).",
+      "Collect and verify results of the four parallel bug-fix subagents (adapters, core watch/cache, semantic checker, CLI/packaging).",
+      "P1/P2 audit bugs: INT-01, SEM-01, C1, C2, C3, C4, SEM-02, CLI-01, INT-02/03/04/05.",
+      "P3 backlog: GitHub Issue #1 presets, INT-06, CLI-02/03/04, REL-001..006, remaining docs/edge-cases.md gaps, unmeasured perf items.",
+      "Other orin-dx repos with failing checks: michi #152 (Deny), monokl #127/#129 (Audit).",
+      "Confirm CI on main (run 50568509793) is green after the six merges."
+    ]
+  }
+}

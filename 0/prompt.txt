@@ -1,0 +1,29 @@
+merged PR 542
+
+---
+
+Please rebase the others from latest main
+
+---
+
+What's next?
+
+---
+
+PRs merged right?
+
+---
+
+What's next?
+
+---
+
+keep going on the next set of features, bug fixes. If nothing look through our feature list, look through the code for bugs, architecture issues and report back
+
+---
+
+What is done and what is outstanding?
+
+---
+
+In parallel let's make sure that the dependabot PRs are ready to merge and green. If not fix them. At the same time go through all of the bugs in parallel as much as possible. Avoid any human ceremony and bureaucracy that is not helpful for agentic workflows.
