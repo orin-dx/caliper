@@ -1,0 +1,5 @@
+We should do what we did for callisto and switch to building the arm macos on mac-intel right? More capacity
+
+---
+
+Also, continue working on bugs and any outstanding arch and semantic model improvements please
