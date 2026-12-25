@@ -1,0 +1,103 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MAQ9R61Z6PKEKDX2PYN45B3C",
+  "session_id": "689b887e-917c-4207-89f7-4100bacaea1d",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T19:10:03.750038Z",
+  "branch": "fix/core-watch-and-cache",
+  "checkpoints_count": 7,
+  "files_touched": [
+    ".changeset/core-watch-cache-and-enum-deltas.md",
+    "crates/binding/src/lib.rs",
+    "crates/core/src/dependency_types.rs",
+    "crates/core/src/dependency_types/tests.rs",
+    "crates/core/src/pipeline/discover.rs",
+    "crates/core/src/pipeline/mod.rs",
+    "crates/core/src/pipeline/revision.rs",
+    "crates/core/src/pipeline/revision/lazy.rs",
+    "crates/core/src/pipeline/watch.rs",
+    "crates/core/src/pipeline/watch/tests.rs",
+    "crates/core/src/resolver/mod.rs",
+    "docs/edge-cases.md",
+    "packages/napi/index.d.ts",
+    "packages/vite-plugin/src/update.ts"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "1bc9496b3c2e",
+  "checkpoint_transcript_start": 535,
+  "transcript_lines_at_start": 535,
+  "token_usage": {
+    "input_tokens": 52367,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7572793,
+    "output_tokens": 6368,
+    "api_call_count": 18
+  },
+  "session_token_usage": {
+    "input_tokens": 1047745,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 50541214,
+    "output_tokens": 104448,
+    "api_call_count": 208
+  },
+  "redaction": {
+    "replacements": 12,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 9,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 7
+  },
+  "summary": {
+    "intent": "Fix multiple bugs in parallel across separate branches (Vite plugin/Storybook, semantic checker, core watch/cache), then verify, commit, push, and integrate each branch with an Entire trail.",
+    "outcome": "Three branches (fix/vite-and-storybook, fix/semantic-checker, fix/core-watch-and-cache) were verified with passing tests and lint/format; the first two were pushed with trails created, and the third was verified and being committed (pending GPG signing) before push and trail creation.",
+    "learnings": {
+      "repo": [
+        "Bug fixes are developed on separate branches by parallel subagents and then integrated one at a time: verify, commit, push, create Entire trail.",
+        "Pre-commit hook runs and commits are GPG-signed, so commits can block waiting on signing.",
+        "Verification per branch uses oxfmt and oxlint plus crate/package tests: Vite plugin, Storybook, caliper-docgen-semantic, core lib, caliper-docgen-napi.",
+        "Core watch work extended tsconfig watching using oxc_resolver 11.25.0 and added enum delta handling (INT-05); bug IDs C1-C4 were addressed in the core crate.",
+        "Changes use changesets (.changeset/core-watch-cache-and-enum-deltas.md) and edge cases are documented in docs/edge-cases.md.",
+        "The NAPI binding surface spans crates/binding/src/lib.rs and packages/napi/index.d.ts, which must be kept in sync."
+      ],
+      "code": [
+        {
+          "path": "crates/core/src/pipeline/watch.rs",
+          "finding": "Modified for tsconfig watching and cache fixes; covered by watch::tests (51 passing)."
+        },
+        {
+          "path": "crates/core/src/dependency_types.rs",
+          "finding": "Enum delta (INT-05) logic lives here, with tests in dependency_types/tests.rs."
+        },
+        {
+          "path": "crates/core/src/resolver/mod.rs",
+          "finding": "Resolver changed as part of extended tsconfig watching using oxc_resolver."
+        }
+      ],
+      "workflow": [
+        "Run independent bug fixes as parallel subagents on separate branches, then integrate sequentially.",
+        "Verify with tests, formatter and linter before committing each branch.",
+        "Create an Entire trail after each branch push."
+      ]
+    },
+    "friction": [
+      "GPG signing causes commits to block while waiting for user interaction.",
+      "Had to wait on long-running caliper-docgen-semantic tests before committing fix/semantic-checker.",
+      "The core branch needed several file reads and an edit after initial work before verification passed."
+    ],
+    "open_items": [
+      "Finish committing and pushing fix/core-watch-and-cache and create its Entire trail.",
+      "Complete final integration of all three fix branches."
+    ]
+  }
+}

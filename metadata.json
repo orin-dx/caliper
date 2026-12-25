@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MAQ9R61Z6PKEKDX2PYN45B3C",
+  "strategy": "manual-commit",
+  "branch": "fix/core-watch-and-cache",
+  "checkpoints_count": 7,
+  "files_touched": [
+    ".changeset/core-watch-cache-and-enum-deltas.md",
+    "crates/binding/src/lib.rs",
+    "crates/core/src/dependency_types.rs",
+    "crates/core/src/dependency_types/tests.rs",
+    "crates/core/src/pipeline/discover.rs",
+    "crates/core/src/pipeline/mod.rs",
+    "crates/core/src/pipeline/revision.rs",
+    "crates/core/src/pipeline/revision/lazy.rs",
+    "crates/core/src/pipeline/watch.rs",
+    "crates/core/src/pipeline/watch/tests.rs",
+    "crates/core/src/resolver/mod.rs",
+    "docs/edge-cases.md",
+    "packages/napi/index.d.ts",
+    "packages/vite-plugin/src/update.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 52367,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7572793,
+    "output_tokens": 6368,
+    "api_call_count": 18
+  },
+  "redaction": {
+    "replacements": 12,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 9,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
