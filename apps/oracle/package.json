@@ -14,15 +14,15 @@
     "construct:parity": "tsx src/construct-parity.ts"
   },
   "dependencies": {
-    "react-docgen": "^8.0.4",
+    "react-docgen": "^8.0.5",
     "react-docgen-typescript": "^2.4.0",
     "typescript": "^6.0.3",
     "typescript-beta": "npm:typescript@7.1.0-beta"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "tsrs": "0.24.0-ts7.1.0-beta",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "vitest": "^5.1.2"
   }
 }
