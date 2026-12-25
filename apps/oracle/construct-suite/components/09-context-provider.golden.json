@@ -22,7 +22,7 @@
     "required": true,
     "parent": {
       "name": "ProviderProps",
-      "file": "../../../node_modules/.pnpm/@types+react@19.3.4/node_modules/@types/react/index.d.ts"
+      "file": "../../../node_modules/.pnpm/@types+react@[VERSION]/node_modules/@types/react/index.d.ts"
     },
     "order": null
   }
