@@ -759,6 +759,44 @@ fn collect_tsconfig_diagnostics<'a>(
     }
 }
 
+/// Every tsconfig file that `seeds` pull in through `extends` and `references`, resolved the way `oxc_resolver`
+/// resolves them. Canonicalized best-effort, sorted and deduplicated.
+pub(crate) fn extended_tsconfig_files(options: &PipelineOptions, seeds: &[Utf8PathBuf]) -> Vec<Utf8PathBuf> {
+    if seeds.is_empty() {
+        return Vec::new();
+    }
+    let resolver = Resolver::new(resolve_options(options));
+    let mut queue: std::collections::VecDeque<std::path::PathBuf> =
+        seeds.iter().map(|seed| seed.as_std_path().to_path_buf()).collect();
+    let mut visited: FxHashSet<std::path::PathBuf> = FxHashSet::default();
+    let mut out = Vec::new();
+    while let Some(path) = queue.pop_front() {
+        let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+        if !visited.insert(canonical.clone()) {
+            continue;
+        }
+        // Clear the resolver cache before each config: `oxc_resolver` caches a tsconfig reached through another's
+        // `references` without its own `references_resolved`.
+        resolver.clear_cache();
+        let Ok(tsconfig) = resolver.resolve_tsconfig(&canonical) else { continue };
+        let mut push = |p: &std::path::Path| {
+            if let Ok(utf8) = Utf8PathBuf::from_path_buf(p.to_path_buf()) {
+                out.push(crate::canonical_path::canonicalize(&utf8).unwrap_or(utf8));
+            }
+        };
+        push(&tsconfig.path);
+        for ext in tsconfig.extended_paths() {
+            push(ext);
+        }
+        for reference in &tsconfig.references_resolved {
+            queue.push_back(reference.path.clone());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// The two resolvers of a run, configured the way TypeScript resolves this project's modules (`resolve_options`). Each
 /// consumer (the dependency loader, a `ResolutionContext`) builds its own and shares it with no other, for the reason
 /// in `new`.

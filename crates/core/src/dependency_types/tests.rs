@@ -1112,6 +1112,32 @@ fn a_changed_package_is_walked_again_instead_of_answered_from_the_index() {
     assert_eq!(prop_types(&second, "Badge"), [("v2".into(), "number".into())]);
 }
 
+/// Editing a dependency barrel `.d.ts` without touching `package.json` invalidates the persisted export index so a
+/// cached cold run matches an uncached cold run.
+#[test]
+fn editing_a_dependency_barrel_without_touching_package_json_invalidates_the_index() {
+    let source = "import type { Props } from 'kit';\nexport function Button(props: Props) { return null; }\n";
+    let (_tmp, root) = project(&[
+        ("src/Button.tsx", source),
+        ("node_modules/kit/package.json", r#"{ "name": "kit", "version": "1.0.0", "types": "index.d.ts" }"#),
+        ("node_modules/kit/index.d.ts", "export type { Props } from './a';\n"),
+        ("node_modules/kit/a.d.ts", "export interface Props { a: string }\n"),
+        ("node_modules/kit/b.d.ts", "export interface Props { b: number }\n"),
+    ]);
+
+    let first = extract(&options(&root, true));
+    assert_eq!(prop_types(&first, "Button"), [("a".into(), "string".into())]);
+
+    // Pause briefly so coarse-tick filesystems observe a distinct mtime on a same-length edit.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(root.join("node_modules/kit/index.d.ts"), "export type { Props } from './b';\n").unwrap();
+
+    let cached = extract(&options(&root, true));
+    let uncached = extract(&PipelineOptions { use_cache: false, ..options(&root, true) });
+    assert_eq!(prop_types(&cached, "Button"), [("b".into(), "number".into())]);
+    assert_eq!((cached.components, cached.diagnostics), (uncached.components, uncached.diagnostics));
+}
+
 /// An upgrade of only the package a type is re-exported from changes the answer: the importing package's own
 /// `package.json` is untouched, so its rows must be stamped with the target's as well.
 #[test]

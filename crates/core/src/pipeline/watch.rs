@@ -41,12 +41,54 @@ fn canonicalize_best_effort(path: &Utf8Path) -> Utf8PathBuf {
 const LOCKFILES: [&str; 6] =
     ["pnpm-lock.yaml", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "bun.lock", "bun.lockb"];
 
-/// Whether a file of this name configures module resolution: a tsconfig or jsconfig, a `package.json`, or a lockfile.
+/// Whether a file of this name configures module resolution or discovery: a tsconfig or jsconfig, a `package.json`,
+/// a lockfile, or an ignore file (`.gitignore`, `.ignore`).
 fn is_resolution_config_name(name: &str) -> bool {
     name == "package.json"
         || name == "jsconfig.json"
+        || name == ".gitignore"
+        || name == ".ignore"
         || LOCKFILES.contains(&name)
         || (name.starts_with("tsconfig") && name.ends_with(".json"))
+}
+
+/// Whether `path` is `.git/info/exclude` for a repository containing or inside one of `src_dirs`.
+fn is_git_exclude_for(path: &Utf8Path, src_dirs: &[Utf8PathBuf]) -> bool {
+    if path.file_name() != Some("exclude") {
+        return false;
+    }
+    let Some(info) = path.parent().filter(|p| p.file_name() == Some("info")) else { return false };
+    let Some(git) = info.parent().filter(|p| p.file_name() == Some(".git")) else { return false };
+    let Some(repo) = git.parent() else { return false };
+    src_dirs.iter().any(|src| src.starts_with(repo) || repo.starts_with(src))
+}
+
+/// Explicitly configured `tsconfig_path`, canonicalized the way watch paths are compared.
+fn explicit_tsconfig_path(options: &PipelineOptions) -> Option<Utf8PathBuf> {
+    options.tsconfig_path.as_deref().map(canonicalize_best_effort)
+}
+
+/// Every tsconfig file active for `options`: explicit config or discovered `tsconfig.json` files, plus every config
+/// they pull in through `extends` and `references`.
+pub(super) fn resolved_tsconfig_files(options: &PipelineOptions) -> Vec<Utf8PathBuf> {
+    let mut seeds = Vec::new();
+    if let Some(path) = explicit_tsconfig_path(options) {
+        seeds.push(path);
+    } else {
+        for src in canonical_src_dirs(options) {
+            for dir in src.ancestors() {
+                let candidate = dir.join("tsconfig.json");
+                if candidate.is_file() {
+                    seeds.push(candidate);
+                }
+            }
+        }
+        let (_, inner) = discover_dirs(&options.src_dirs, &options.exclude_patterns, |name| name == "tsconfig.json");
+        seeds.extend(inner);
+        seeds.sort();
+        seeds.dedup();
+    }
+    crate::resolver::extended_tsconfig_files(options, &seeds)
 }
 
 /// The source directories, canonicalized the way `discover_files` reports paths.
@@ -159,6 +201,8 @@ fn unchanged(revision: u64) -> IncrementalUpdate {
         updated_components: Vec::new(),
         updated_keys: Vec::new(),
         removed_keys: Vec::new(),
+        updated_enums: std::collections::BTreeMap::new(),
+        removed_enums: Vec::new(),
         affected_files: Vec::new(),
         diagnostics: Vec::new(),
         removed_diagnostics: Vec::new(),
@@ -397,6 +441,12 @@ impl WatchSession {
     /// that key. `None` for a key with no component, and before `initialize`.
     pub fn component(&self, key: &str) -> Option<ComponentAnswer> {
         let revision = self.current.load_full()?;
+        self.component_from(&revision, key)
+    }
+
+    /// Answer `key` from a single captured `revision`, so callers that resolve a key from `revision` cannot cross a
+    /// concurrent publish into a newer revision.
+    fn component_from(&self, revision: &Arc<Revision>, key: &str) -> Option<ComponentAnswer> {
         let answer = match revision.is_lazy() {
             true => {
                 let answer = revision.lazy_component(&self.options, key);
@@ -447,7 +497,7 @@ impl WatchSession {
                 .find(|(_, entry)| entry.display_name == name && entry.file_path == file)
                 .map(|(key, _)| key.clone())?,
         };
-        self.component(&key)
+        self.component_from(&revision, &key)
     }
 
     /// The component published under `key` as react-docgen-typescript documents it (`__docgenInfo`, the shape
@@ -543,28 +593,71 @@ impl WatchSession {
         })
     }
 
-    /// Whether a change to `path` can alter how imports resolve, so the session must be rebuilt rather than updated: a
-    /// tsconfig, jsconfig, `package.json` or lockfile in a source directory, or in a directory above one. Anything
-    /// under `node_modules` is not the project's configuration.
+    /// Whether a change to `path` can alter how imports resolve or files are discovered, so the session must be rebuilt
+    /// rather than updated: a tsconfig (including an explicitly configured `tsconfig_path` and any config it `extends`
+    /// or references), jsconfig, `package.json`, lockfile, or ignore file (`.gitignore`, `.ignore`, `.git/info/exclude`).
     pub fn is_resolution_config(&self, path: &Utf8Path) -> bool {
         let path = canonicalize_best_effort(path);
-        let (Some(name), Some(dir)) = (path.file_name(), path.parent()) else { return false };
-        if !is_resolution_config_name(name) || path.components().any(|part| part.as_str() == "node_modules") {
-            return false;
-        }
-        canonical_src_dirs(&self.options).iter().any(|src| src.starts_with(dir) || dir.starts_with(src))
+        let revision = self.current.load_full();
+        self.is_resolution_config_for(&path, revision.as_deref())
     }
 
-    /// The resolution configs that exist in the directories above each source directory, for a watcher to add to what
-    /// it watches; ones inside a source directory are already watched with it. See [`Self::is_resolution_config`].
+    fn is_resolution_config_for(&self, canonical_path: &Utf8Path, revision: Option<&Revision>) -> bool {
+        if explicit_tsconfig_path(&self.options).as_deref() == Some(canonical_path) {
+            return true;
+        }
+        let src_dirs = canonical_src_dirs(&self.options);
+        if is_git_exclude_for(canonical_path, &src_dirs) {
+            return true;
+        }
+        if let (Some(name), Some(dir)) = (canonical_path.file_name(), canonical_path.parent())
+            && is_resolution_config_name(name)
+            && !canonical_path.components().any(|part| part.as_str() == "node_modules")
+            && src_dirs.iter().any(|src| src.starts_with(dir) || dir.starts_with(src))
+        {
+            return true;
+        }
+        match revision {
+            Some(revision) => revision.tsconfig_files.contains(canonical_path),
+            None => resolved_tsconfig_files(&self.options).contains(&canonical_path.to_owned()),
+        }
+    }
+
+    /// The resolution and ignore configs outside the source directories (plus any non-standard-named extended tsconfig),
+    /// for a watcher to add to what it watches; standard-named configs inside a source directory are already watched
+    /// with it. See [`Self::is_resolution_config`].
     pub fn resolution_config_files(&self) -> Vec<Utf8PathBuf> {
-        let mut files: Vec<Utf8PathBuf> = canonical_src_dirs(&self.options)
+        let src_dirs = canonical_src_dirs(&self.options);
+        let ancestors: Vec<Utf8PathBuf> = src_dirs
             .iter()
             .flat_map(|src| src.ancestors().skip(1).map(Utf8Path::to_owned).collect::<Vec<_>>())
+            .collect();
+        let mut files: Vec<Utf8PathBuf> = ancestors
+            .iter()
             .filter_map(|dir| dir.read_dir_utf8().ok())
             .flat_map(|entries| entries.flatten().map(|entry| entry.into_path()).collect::<Vec<_>>())
             .filter(|path| path.file_name().is_some_and(is_resolution_config_name) && path.is_file())
             .collect();
+        for dir in src_dirs.iter().chain(&ancestors) {
+            let exclude = dir.join(".git/info/exclude");
+            if exclude.is_file() {
+                files.push(exclude);
+            }
+        }
+        let extra_tsconfigs: Vec<Utf8PathBuf> = match self.current.load_full() {
+            Some(revision) => revision.tsconfig_files.iter().cloned().collect(),
+            None => resolved_tsconfig_files(&self.options),
+        };
+        for path in explicit_tsconfig_path(&self.options).into_iter().chain(extra_tsconfigs) {
+            if !path.is_file() {
+                continue;
+            }
+            let watched_with_src = path.file_name().is_some_and(is_resolution_config_name)
+                && src_dirs.iter().any(|src| path.starts_with(src));
+            if !watched_with_src {
+                files.push(path);
+            }
+        }
         files.sort();
         files.dedup();
         files
@@ -577,13 +670,12 @@ impl WatchSession {
         // `discover_files` canonicalizes the paths it reports (e.g. macOS's `/var` -> `/private/var`), so a watcher's
         // path must be canonicalized the same way to match.
         let changed = canonicalize_best_effort(changed);
-        let rebuild = self.is_resolution_config(&changed);
         let mut writer = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let current = match self.current.load_full() {
             Some(current) => current,
             None => self.cold(&mut writer, 1),
         };
-        if rebuild {
+        if self.is_resolution_config_for(&changed, Some(&current)) {
             return self.rebuilt(&mut writer, current);
         }
         // Stamped before it is read, so an edit made while it is applied still looks changed to `ensure_fresh`.
@@ -705,7 +797,8 @@ impl WatchSession {
         Stamps { files, dirs: stamps_of(dirs, built_at), configs, inner_configs }
     }
 
-    /// Every resolution config: the ones inside the source directories, and the ones above them as listed now.
+    /// Every resolution and ignore config: the ones inside the source directories, the ones above them, an explicitly
+    /// configured `tsconfig_path` (even if initially missing), and any extended or referenced tsconfigs.
     fn config_stamps(
         &self,
         inner_configs: &[Utf8PathBuf],
@@ -715,6 +808,7 @@ impl WatchSession {
             .iter()
             .cloned()
             .chain(self.resolution_config_files())
+            .chain(explicit_tsconfig_path(&self.options))
             .collect::<Vec<_>>()
             .into_par_iter()
             .map(|path| {

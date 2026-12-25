@@ -676,6 +676,10 @@ struct Loader<'a> {
     augmenters: FxDashMap<PathKey, Vec<Utf8PathBuf>>,
     /// For each module in `augmenters`, the stamps of the other packages its search read files from.
     augmenter_crossed: FxDashMap<PathKey, Vec<PackageStampRow>>,
+    /// For each module newly scanned by `find_augmenting_files`, every file the search consulted.
+    augmenter_files: FxDashMap<PathKey, Vec<Utf8PathBuf>>,
+    /// Validated file stamps carried over from `read_index` per package dir, preserved if `write_index` rewrites.
+    cached_files: FxDashMap<Box<str>, Vec<FileStampRow>>,
     demands: FxDashSet<DemandKey>,
     /// What this load could not read or read again, and the walk that met it.
     ledger: LedgerBuilder<'a>,
@@ -727,6 +731,8 @@ impl<'a> Loader<'a> {
             react_files: DashSet::default(),
             augmenters: DashMap::default(),
             augmenter_crossed: DashMap::default(),
+            augmenter_files: DashMap::default(),
+            cached_files: DashMap::default(),
             demands: DashSet::default(),
             ledger: LedgerBuilder::new(parent),
             unresolved: DashMap::default(),
@@ -1238,10 +1244,11 @@ impl Loader<'_> {
         if let Some(files) = known.or_else(|| self.parent.and_then(|parent| parent.augmenters_of(&key)).cloned()) {
             return Partial::complete(files);
         }
-        let Partial { value: (files, crossed), unread } = self.find_augmenting_files(module);
+        let Partial { value: (files, crossed, scanned), unread } = self.find_augmenting_files(module);
         if unread.is_empty() {
             self.augmenters.insert(key.clone(), files.clone());
-            self.augmenter_crossed.insert(key, crossed);
+            self.augmenter_crossed.insert(key.clone(), crossed);
+            self.augmenter_files.insert(key, scanned);
             // An empty answer is persisted too, or the next run would scan the module's re-exports again.
             module.parent().inspect(|dir| self.learn(dir));
         }
@@ -1308,7 +1315,10 @@ impl Loader<'_> {
     /// files from: the answer holds only while those packages do not change, as well as the module's own.
     /// Incomplete when it could not read a file on the way, which may have been one or led to one; the search goes on
     /// with the rest.
-    fn find_augmenting_files(&self, module: &Utf8Path) -> Partial<(Vec<Utf8PathBuf>, Vec<PackageStampRow>)> {
+    fn find_augmenting_files(
+        &self,
+        module: &Utf8Path,
+    ) -> Partial<(Vec<Utf8PathBuf>, Vec<PackageStampRow>, Vec<Utf8PathBuf>)> {
         let mut found = Vec::new();
         let mut unread = Vec::new();
         let mut seen: FxHashSet<Utf8PathBuf> = FxHashSet::default();
@@ -1351,7 +1361,10 @@ impl Loader<'_> {
             })
             .collect();
         crossed.sort();
-        Partial { value: (found, crossed), unread }
+        let mut scanned: Vec<Utf8PathBuf> =
+            seen.into_iter().filter(|file| !self.in_project(file) && !Self::is_react(file)).collect();
+        scanned.sort();
+        Partial { value: (found, crossed, scanned), unread }
     }
 
     /// Mark `(file, name)` loaded and follow the names its declaration references: same-file ones in place, imported
@@ -1808,10 +1821,12 @@ type ExportRow = (String, String, Option<(String, String)>);
 /// `(module, the files its re-exports lead to that augment React)`.
 /// `(package directory, package.json modification time, size)`.
 type PackageStampRow = (String, u128, u64);
+/// `(declaration/barrel file path, modification time, size)`.
+type FileStampRow = (String, u128, u64);
 type AugmenterRow = (String, Vec<String>, Vec<PackageStampRow>);
 
 /// One package's answers: module resolutions from its directories and export lookups on its modules. Valid while its
-/// `package.json` keeps its modification time and size.
+/// `package.json` and the declaration/barrel files consulted by those answers keep their modification times and sizes.
 #[derive(Serialize, Deserialize)]
 struct PackageIndex {
     dir: String,
@@ -1827,6 +1842,9 @@ struct PackageIndex {
     /// `package.json` files do, and while the packages that are themselves in the index do.
     #[serde(default)]
     depends_on: Vec<PackageStampRow>,
+    /// Declaration and barrel files consulted by the cached resolutions, exports and augmenters above. Required (no
+    /// `#[serde(default)]`) so legacy index files without file stamps are discarded and rebuilt.
+    files: Vec<FileStampRow>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1847,20 +1865,27 @@ fn index_path(options: &PipelineOptions) -> (Utf8PathBuf, u64) {
 /// backslashes once the verbatim prefix is gone).
 pub(crate) use crate::types::options::in_node_modules;
 
-fn package_stamp(dir: &str) -> Option<(u128, u64)> {
-    let meta = std::fs::metadata(Utf8Path::new(dir).join("package.json")).ok()?;
+fn file_stamp(path: &Utf8Path) -> Option<(u128, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
     let mtime = meta.modified().ok()?.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_nanos();
     Some((mtime, meta.len()))
 }
 
-/// The directories of the index's packages whose answers still hold: the package's own `package.json` and those of the
-/// packages it leads into are unchanged, and so are the answers of those that are themselves in the index (a re-export
-/// chain is only as current as its newest link).
+fn package_stamp(dir: &str) -> Option<(u128, u64)> {
+    file_stamp(&Utf8Path::new(dir).join("package.json"))
+}
+
+/// The directories of the index's packages whose answers still hold: the package's own `package.json`, every
+/// declaration/barrel file its answers consulted, and those of the packages it leads into are unchanged, and so are the
+/// answers of those that are themselves in the index (a re-export chain is only as current as its newest link).
 fn current_packages(packages: &[PackageIndex]) -> FxHashSet<&str> {
     let unchanged = |dir: &str, mtime_ns: u128, size: u64| package_stamp(dir) == Some((mtime_ns, size));
+    let file_unchanged =
+        |file: &str, mtime_ns: u128, size: u64| file_stamp(Utf8Path::new(file)) == Some((mtime_ns, size));
     let mut current: FxHashSet<&str> = packages
         .iter()
         .filter(|package| unchanged(&package.dir, package.mtime_ns, package.size))
+        .filter(|package| package.files.iter().all(|(file, mtime_ns, size)| file_unchanged(file, *mtime_ns, *size)))
         .filter(|package| package.depends_on.iter().all(|(dir, mtime_ns, size)| unchanged(dir, *mtime_ns, *size)))
         .map(|package| package.dir.as_str())
         .collect();
@@ -1898,6 +1923,7 @@ fn read_index((path, fingerprint): &(Utf8PathBuf, u64), loader: &Loader<'_>) {
         if !current.contains(&package.dir) {
             continue;
         }
+        loader.cached_files.insert(Box::from(package.dir.as_str()), package.files);
         for (dir, specifier, result) in package.resolutions {
             loader.resolutions.insert((dir.into(), specifier.into()), result.map(Utf8PathBuf::from));
         }
@@ -1935,6 +1961,7 @@ fn write_index((path, fingerprint): &(Utf8PathBuf, u64), loader: &Loader<'_>) {
                     exports: Vec::new(),
                     augmenters: Vec::new(),
                     depends_on: Vec::new(),
+                    files: Vec::new(),
                 },
             );
         }
@@ -2026,6 +2053,37 @@ fn write_index((path, fingerprint): &(Utf8PathBuf, u64), loader: &Loader<'_>) {
         if let Some(index) = packages.get_mut(&package) {
             index.exports.push(row);
         }
+    }
+    for (package, index) in &mut packages {
+        let mut stamped: FxHashMap<String, (u128, u64)> = loader
+            .cached_files
+            .get(package)
+            .map(|rows| rows.iter().map(|(file, mtime, size)| (file.clone(), (*mtime, *size))).collect())
+            .unwrap_or_default();
+        let mut record = |file: &str| {
+            stamped.entry(file.to_owned()).or_insert_with(|| file_stamp(Utf8Path::new(file)).unwrap_or_default());
+        };
+        for (_, _, result) in &index.resolutions {
+            if let Ok(target) = result {
+                record(target);
+            }
+        }
+        for (module, _, found) in &index.exports {
+            record(module);
+            if let Some((declaring, _)) = found {
+                record(declaring);
+            }
+        }
+        for (module, _, _) in &index.augmenters {
+            record(module);
+            if let Some(scanned) = loader.augmenter_files.get(module.as_str()) {
+                for file in scanned.iter() {
+                    record(file.as_str());
+                }
+            }
+        }
+        index.files = stamped.into_iter().map(|(file, (mtime, size))| (file, mtime, size)).collect();
+        index.files.sort();
     }
     let mut packages: Vec<PackageIndex> = packages.into_values().collect();
     packages.sort_by(|a, b| a.dir.cmp(&b.dir));

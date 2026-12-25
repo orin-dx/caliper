@@ -17,6 +17,10 @@ export interface CaliperDocgenUpdate {
   propSets: IncrementalUpdate['propSets']
   nameLists: IncrementalUpdate['nameLists']
   removedKeys: string[]
+  /** Public enums added or changed by this revision, keyed by bare enum name. */
+  updatedEnums?: IncrementalUpdate['updatedEnums']
+  /** Bare names of public enums that no longer exist in this revision. */
+  removedEnums?: IncrementalUpdate['removedEnums']
   /** Diagnostics this revision added. */
   diagnostics: IncrementalUpdate['diagnostics']
   /** Diagnostics this revision no longer has. */
@@ -33,6 +37,8 @@ export function updatePayload(file: string, update: IncrementalUpdate): CaliperD
     propSets: update.propSets,
     nameLists: update.nameLists,
     removedKeys: update.removedKeys,
+    ...(update.updatedEnums === undefined ? {} : { updatedEnums: update.updatedEnums }),
+    ...(update.removedEnums === undefined ? {} : { removedEnums: update.removedEnums }),
     diagnostics: update.diagnostics,
     removedDiagnostics: update.removedDiagnostics,
   }

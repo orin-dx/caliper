@@ -1169,12 +1169,13 @@ fn a_wrapper_component_with_unresolvable_props_is_kept_by_update_file_like_extra
 /// A client's copy of the output, kept current by applying `IncrementalUpdate`s as the contract documents.
 struct Applied {
     components: std::collections::BTreeMap<String, crate::types::ComponentEntry>,
+    enums: std::collections::BTreeMap<String, Vec<crate::types::EnumEntry>>,
     diagnostics: Vec<crate::types::Diagnostic>,
 }
 
 impl Applied {
     fn from(output: crate::types::ExtractionOutput) -> Applied {
-        Applied { components: output.components, diagnostics: output.diagnostics }
+        Applied { components: output.components, enums: output.enums, diagnostics: output.diagnostics }
     }
 
     fn apply(&mut self, update: crate::pipeline::IncrementalUpdate) {
@@ -1184,6 +1185,10 @@ impl Applied {
         for (key, entry) in update.updated_keys.into_iter().zip(update.updated_components) {
             self.components.insert(key, entry);
         }
+        for name in &update.removed_enums {
+            self.enums.remove(name);
+        }
+        self.enums.extend(update.updated_enums);
         self.diagnostics.retain(|d| !update.removed_diagnostics.contains(d));
         self.diagnostics.extend(update.diagnostics);
     }
@@ -1324,6 +1329,7 @@ fn every_kind_of_change_leaves_the_snapshot_equal_to_a_cold_extract() {
         }
         let watched = session.snapshot();
         assert_eq!(applied.components, watched.components, "components rebuilt from updates after: {what}");
+        assert_eq!(applied.enums, watched.enums, "enums rebuilt from updates after: {what}");
         assert_eq!(
             applied.diagnostics(),
             sorted_json(&watched.diagnostics),
@@ -1396,6 +1402,13 @@ fn apply_canonical_update(output: &mut serde_json::Value, update: &serde_json::V
         components.insert(key.as_str().unwrap().to_owned(), component.clone());
     }
     let current: Vec<serde_json::Value> = components.values().cloned().collect();
+    let enums = output["enums"].as_object_mut().unwrap();
+    for name in update["removedEnums"].as_array().unwrap() {
+        enums.remove(name.as_str().unwrap());
+    }
+    for (name, entries) in update["updatedEnums"].as_object().unwrap() {
+        enums.insert(name.clone(), entries.clone());
+    }
     let current: Vec<&serde_json::Value> = current.iter().collect();
     let (sets, mut lists) = referenced_tables(&current);
     lists.extend(
@@ -1573,5 +1586,349 @@ fn a_revision_replaced_by_ensure_fresh_is_freed_once_nobody_holds_it() {
 
     assert!(update.revision > 1);
     assert_freed_soon(&replaced, "ensure_fresh");
+    assert_matches_cold(&session);
+}
+
+#[test]
+fn component_in_never_crosses_revisions_under_duplicate_name_churn() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    for lazy in [false, true] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = Utf8PathBuf::from_path_buf(tmp.path().canonicalize().expect("canonicalize")).expect("utf8");
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let a_path = src.join("A.tsx");
+        let b_path = src.join("B.tsx");
+        std::fs::write(&b_path, "export function Button(props: { b: string }) { return null; }\n").unwrap();
+
+        let options =
+            PipelineOptions { src_dirs: vec![src.clone()], cache_dir: Some(root.join("cache")), ..Default::default() };
+        let session = Arc::new(if lazy { WatchSession::lazy(options) } else { WatchSession::new(options) });
+        let _ignored = session.initialize();
+
+        let done = Arc::new(AtomicBool::new(false));
+        let wrong = Arc::new(AtomicUsize::new(0));
+        let missing = Arc::new(AtomicUsize::new(0));
+        let start = Arc::new(Barrier::new(9));
+
+        let readers: Vec<_> = (0..8)
+            .map(|_| {
+                let session = Arc::clone(&session);
+                let b_path = b_path.clone();
+                let done = Arc::clone(&done);
+                let wrong = Arc::clone(&wrong);
+                let missing = Arc::clone(&missing);
+                let start = Arc::clone(&start);
+                thread::spawn(move || {
+                    start.wait();
+                    while !done.load(Ordering::Relaxed) {
+                        match session.component_in(&b_path, "Button") {
+                            Some(answer) => {
+                                if answer.entry.file_path != b_path || !answer.entry.props.contains_key("b") {
+                                    wrong.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                            None => {
+                                missing.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                })
+            })
+            .collect();
+
+        start.wait();
+        for _ in 0..150 {
+            std::fs::write(&a_path, "export function Button(props: { a: number }) { return null; }\n").unwrap();
+            let _ = session.update_file(&a_path);
+            std::fs::remove_file(&a_path).unwrap();
+            let _ = session.update_file(&a_path);
+        }
+        done.store(true, Ordering::Relaxed);
+        for reader in readers {
+            reader.join().unwrap();
+        }
+        assert_eq!(wrong.load(Ordering::Relaxed), 0, "lazy={lazy}: component_in returned another file's component");
+        assert_eq!(missing.load(Ordering::Relaxed), 0, "lazy={lazy}: component_in missed unchanged B.tsx");
+    }
+}
+
+#[test]
+fn explicit_tsconfig_outside_source_ancestry_invalidates_watch_sessions() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = Utf8PathBuf::from_path_buf(tmp.path().canonicalize().expect("canonicalize")).expect("utf8");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("configs")).unwrap();
+    let config = root.join("configs/tsconfig.json");
+    std::fs::write(&config, r#"{ "compilerOptions": { "baseUrl": "..", "paths": { "@props": ["src/a.ts"] } } }"#)
+        .unwrap();
+    std::fs::write(root.join("src/a.ts"), "export interface Props { a: string }\n").unwrap();
+    std::fs::write(root.join("src/b.ts"), "export interface Props { b: number }\n").unwrap();
+    std::fs::write(
+        root.join("src/Button.tsx"),
+        "import type { Props } from '@props';\nexport function Button(props: Props) { return null; }\n",
+    )
+    .unwrap();
+    let options = PipelineOptions {
+        src_dirs: vec![root.join("src")],
+        tsconfig_path: Some(config.clone()),
+        cache_dir: Some(root.join("cache")),
+        ..Default::default()
+    };
+
+    let uninit = WatchSession::new(options.clone());
+    assert!(uninit.is_resolution_config(&config));
+    assert!(uninit.resolution_config_files().contains(&config));
+
+    let watched = WatchSession::new(options.clone());
+    drop(watched.initialize());
+    let polled = fresh_session(&options);
+    let lazy = WatchSession::lazy(options.clone());
+    drop(lazy.initialize());
+    assert_eq!(lazy.component("Button").unwrap().entry.props.keys().collect::<Vec<_>>(), ["a"]);
+
+    std::fs::write(&config, r#"{ "compilerOptions": { "baseUrl": "..", "paths": { "@props": ["src/b.ts"] } } }"#)
+        .unwrap();
+
+    let update = watched.update_file(&config);
+    assert_eq!(update.updated_keys, ["Button"]);
+    assert_eq!(watched.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["b"]);
+    assert_matches_cold(&watched);
+
+    let polled_update = polled.ensure_fresh();
+    assert_eq!(polled_update.updated_keys, ["Button"]);
+    assert_eq!(polled.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["b"]);
+    assert_matches_cold(&polled);
+
+    let lazy_update = lazy.update_file(&config);
+    assert_eq!(lazy_update.updated_keys, ["Button"]);
+    assert_eq!(lazy.component("Button").unwrap().entry.props.keys().collect::<Vec<_>>(), ["b"]);
+}
+
+#[test]
+fn extended_tsconfig_with_arbitrary_name_invalidates_watch_sessions() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = Utf8PathBuf::from_path_buf(tmp.path().canonicalize().expect("canonicalize")).expect("utf8");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("configs")).unwrap();
+    let leaf = root.join("configs/paths.json");
+    let mid = root.join("configs/base.json");
+    std::fs::write(root.join("tsconfig.json"), r#"{ "extends": "./configs/base.json" }"#).unwrap();
+    std::fs::write(&mid, r#"{ "extends": "./paths.json" }"#).unwrap();
+    std::fs::write(&leaf, r#"{ "compilerOptions": { "baseUrl": "..", "paths": { "@props": ["src/a.ts"] } } }"#)
+        .unwrap();
+    std::fs::write(root.join("src/a.ts"), "export interface Props { a: string }\n").unwrap();
+    std::fs::write(root.join("src/b.ts"), "export interface Props { b: number }\n").unwrap();
+    std::fs::write(
+        root.join("src/Button.tsx"),
+        "import type { Props } from '@props';\nexport function Button(props: Props) { return null; }\n",
+    )
+    .unwrap();
+    let options =
+        PipelineOptions { src_dirs: vec![root.join("src")], cache_dir: Some(root.join("cache")), ..Default::default() };
+
+    let watched = WatchSession::new(options.clone());
+    assert!(watched.is_resolution_config(&leaf));
+    assert!(watched.resolution_config_files().contains(&mid));
+    assert!(watched.resolution_config_files().contains(&leaf));
+    drop(watched.initialize());
+    assert_eq!(watched.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["a"]);
+    let polled = fresh_session(&options);
+
+    std::fs::write(&leaf, r#"{ "compilerOptions": { "baseUrl": "..", "paths": { "@props": ["src/b.ts"] } } }"#)
+        .unwrap();
+
+    let update = watched.update_file(&leaf);
+    assert_eq!(update.updated_keys, ["Button"]);
+    assert_eq!(watched.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["b"]);
+    assert_matches_cold(&watched);
+
+    let polled_update = polled.ensure_fresh();
+    assert_eq!(polled_update.updated_keys, ["Button"]);
+    assert_eq!(polled.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["b"]);
+    assert_matches_cold(&polled);
+}
+
+#[test]
+fn transitive_project_references_and_their_extended_configs_invalidate_watch_sessions() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = Utf8PathBuf::from_path_buf(tmp.path().canonicalize().expect("canonicalize")).expect("utf8");
+    std::fs::create_dir_all(root.join("src/nested")).unwrap();
+    std::fs::create_dir_all(root.join("configs")).unwrap();
+    let leaf = root.join("configs/paths.json");
+    let app_config = root.join("src/nested/tsconfig.app.json");
+    std::fs::write(root.join("tsconfig.json"), r#"{ "files": [], "references": [{ "path": "./src/nested" }] }"#)
+        .unwrap();
+    std::fs::write(
+        root.join("src/nested/tsconfig.json"),
+        r#"{ "files": [], "references": [{ "path": "./tsconfig.app.json" }] }"#,
+    )
+    .unwrap();
+    std::fs::write(&app_config, r#"{ "extends": "../../configs/paths.json", "include": ["./**/*"] }"#).unwrap();
+    std::fs::write(&leaf, r#"{ "compilerOptions": { "baseUrl": "..", "paths": { "@props": ["src/nested/a.ts"] } } }"#)
+        .unwrap();
+    std::fs::write(root.join("src/nested/a.ts"), "export interface Props { a: string }\n").unwrap();
+    std::fs::write(root.join("src/nested/b.ts"), "export interface Props { b: number }\n").unwrap();
+    std::fs::write(
+        root.join("src/nested/Button.tsx"),
+        "import type { Props } from '@props';\nexport function Button(props: Props) { return null; }\n",
+    )
+    .unwrap();
+    let options =
+        PipelineOptions { src_dirs: vec![root.join("src")], cache_dir: Some(root.join("cache")), ..Default::default() };
+
+    let watched = WatchSession::new(options);
+    assert!(watched.is_resolution_config(&app_config));
+    assert!(watched.is_resolution_config(&leaf));
+    assert!(watched.resolution_config_files().contains(&leaf));
+    drop(watched.initialize());
+    assert_eq!(watched.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["a"]);
+
+    std::fs::write(&leaf, r#"{ "compilerOptions": { "baseUrl": "..", "paths": { "@props": ["src/nested/b.ts"] } } }"#)
+        .unwrap();
+    let update = watched.update_file(&leaf);
+    assert_eq!(update.updated_keys, ["Button"]);
+    assert_eq!(watched.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["b"]);
+    assert_matches_cold(&watched);
+}
+
+#[test]
+fn editing_ignore_files_reconciles_discovery_in_eager_and_lazy_sessions() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = Utf8PathBuf::from_path_buf(tmp.path().canonicalize().expect("canonicalize")).expect("utf8");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let gitignore = root.join(".gitignore");
+    std::fs::write(&gitignore, "# none\n").unwrap();
+    std::fs::write(root.join("src/Button.tsx"), "export function Button(props: { label: string }) { return null; }\n")
+        .unwrap();
+    let options =
+        PipelineOptions { src_dirs: vec![root.join("src")], cache_dir: Some(root.join("cache")), ..Default::default() };
+
+    let eager_watched = WatchSession::new(options.clone());
+    assert!(eager_watched.is_resolution_config(&gitignore));
+    assert!(eager_watched.resolution_config_files().contains(&gitignore));
+    drop(eager_watched.initialize());
+    let eager_polled = fresh_session(&options);
+    let lazy_watched = WatchSession::lazy(options.clone());
+    drop(lazy_watched.initialize());
+    let lazy_polled = WatchSession::lazy(options.clone());
+    drop(lazy_polled.initialize());
+    let _ = lazy_polled.ensure_fresh();
+
+    assert_eq!(eager_watched.snapshot().components.keys().collect::<Vec<_>>(), ["Button"]);
+    assert_eq!(lazy_watched.component_keys(), ["Button"]);
+
+    // Ignore Button.tsx via .gitignore.
+    std::fs::write(&gitignore, "src/Button.tsx\n").unwrap();
+
+    let ew = eager_watched.update_file(&gitignore);
+    assert_eq!(ew.removed_keys, ["Button"]);
+    assert!(eager_watched.snapshot().components.is_empty());
+    assert_matches_cold(&eager_watched);
+
+    let ep = eager_polled.ensure_fresh();
+    assert_eq!(ep.removed_keys, ["Button"]);
+    assert!(eager_polled.snapshot().components.is_empty());
+    assert_matches_cold(&eager_polled);
+
+    let lw = lazy_watched.update_file(&gitignore);
+    assert_eq!(lw.removed_keys, ["Button"]);
+    assert!(lazy_watched.component_keys().is_empty());
+    assert!(lazy_watched.component("Button").is_none());
+
+    let lp = lazy_polled.ensure_fresh();
+    assert_eq!(lp.removed_keys, ["Button"]);
+    assert!(lazy_polled.component_keys().is_empty());
+    assert!(lazy_polled.component("Button").is_none());
+
+    // Un-ignore Button.tsx via .gitignore.
+    std::fs::write(&gitignore, "# none\n").unwrap();
+
+    let ew = eager_watched.update_file(&gitignore);
+    assert_eq!(ew.updated_keys, ["Button"]);
+    assert_matches_cold(&eager_watched);
+
+    let ep = eager_polled.ensure_fresh();
+    assert_eq!(ep.updated_keys, ["Button"]);
+    assert_matches_cold(&eager_polled);
+
+    let lw = lazy_watched.update_file(&gitignore);
+    assert_eq!(lw.updated_keys, ["Button"]);
+    assert_eq!(lazy_watched.component_keys(), ["Button"]);
+    assert_eq!(lazy_watched.component("Button").unwrap().entry.props.keys().collect::<Vec<_>>(), ["label"]);
+
+    let lp = lazy_polled.ensure_fresh();
+    assert_eq!(lp.updated_keys, ["Button"]);
+    assert_eq!(lazy_polled.component_keys(), ["Button"]);
+    assert_eq!(lazy_polled.component("Button").unwrap().entry.props.keys().collect::<Vec<_>>(), ["label"]);
+
+    // An inner `.ignore` with `*` (which ignores itself) still triggers rebuild via ensure_fresh.
+    let inner_ignore = root.join("src/.ignore");
+    std::fs::write(&inner_ignore, "*\n").unwrap();
+    let ep = eager_polled.ensure_fresh();
+    assert_eq!(ep.removed_keys, ["Button"]);
+    assert_matches_cold(&eager_polled);
+
+    std::fs::write(&inner_ignore, "# unignore\n").unwrap();
+    let ep = eager_polled.ensure_fresh();
+    assert_eq!(ep.updated_keys, ["Button"]);
+    assert_matches_cold(&eager_polled);
+}
+
+#[test]
+fn enum_only_edit_surfaces_in_serialized_delta_and_matches_snapshot_replay() {
+    let (tmp, options) = write_project(&[
+        ("Size.ts", "export enum Size { Small = \"sm\" }\n"),
+        ("Button.tsx", "export function Button(props: { label: string }) { return null; }\n"),
+    ]);
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(tmp.path()).unwrap()).unwrap();
+    let size_file = root.join("Size.ts");
+
+    let session = WatchSession::new(options.clone());
+    let mut client = serde_json::to_value(session.initialize()).unwrap();
+    let polled = fresh_session(&options);
+
+    // Modify existing enum (no component changes).
+    std::fs::write(&size_file, "export enum Size { Large = \"lg\" }\n").unwrap();
+    let update = session.update_file(&size_file);
+    let update_json: serde_json::Value =
+        serde_json::from_str(&crate::pipeline::incremental_update_to_json(&update).unwrap()).unwrap();
+    assert_eq!(update_json["updatedKeys"], serde_json::json!([]));
+    assert_eq!(update_json["removedKeys"], serde_json::json!([]));
+    assert_eq!(
+        update_json["updatedEnums"],
+        serde_json::json!({ "Size": [{ "name": "Large", "value": "lg", "description": "" }] })
+    );
+    assert_eq!(update_json["removedEnums"], serde_json::json!([]));
+    apply_canonical_update(&mut client, &update_json);
+    assert_eq!(client["enums"], serde_json::to_value(session.snapshot()).unwrap()["enums"]);
+    assert_matches_cold(&session);
+
+    // Same delta through ensure_fresh (output_delta path).
+    let polled_update = polled.ensure_fresh();
+    assert_eq!(polled_update.updated_enums, update.updated_enums);
+    assert_eq!(polled_update.removed_enums, update.removed_enums);
+
+    // Add a second enum: only the new enum is in updatedEnums.
+    std::fs::write(&size_file, "export enum Size { Large = \"lg\" }\nexport enum Tone { Info = \"info\" }\n").unwrap();
+    let update = session.update_file(&size_file);
+    let update_json: serde_json::Value =
+        serde_json::from_str(&crate::pipeline::incremental_update_to_json(&update).unwrap()).unwrap();
+    assert_eq!(update_json["updatedEnums"].as_object().unwrap().keys().collect::<Vec<_>>(), ["Tone"]);
+    assert_eq!(update_json["removedEnums"], serde_json::json!([]));
+    apply_canonical_update(&mut client, &update_json);
+    assert_eq!(client["enums"], serde_json::to_value(session.snapshot()).unwrap()["enums"]);
+
+    // Remove Size: reported in removedEnums.
+    std::fs::write(&size_file, "export enum Tone { Info = \"info\" }\n").unwrap();
+    let update = session.update_file(&size_file);
+    let update_json: serde_json::Value =
+        serde_json::from_str(&crate::pipeline::incremental_update_to_json(&update).unwrap()).unwrap();
+    assert_eq!(update_json["updatedEnums"], serde_json::json!({}));
+    assert_eq!(update_json["removedEnums"], serde_json::json!(["Size"]));
+    apply_canonical_update(&mut client, &update_json);
+    assert_eq!(client["enums"], serde_json::to_value(session.snapshot()).unwrap()["enums"]);
     assert_matches_cold(&session);
 }

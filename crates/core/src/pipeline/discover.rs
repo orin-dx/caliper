@@ -84,6 +84,16 @@ pub(super) fn discover_dirs(
             match kind {
                 EntryKind::Dir => {
                     if !excluded(relative.as_std_path(), kind, dir_is_in_node_modules, extra_excludes) {
+                        // A `.gitignore` or `.ignore` inside this directory can ignore itself (e.g. `*`), so the
+                        // walker would never yield it as a file entry even though it read its rules.
+                        for name in [".gitignore", ".ignore"] {
+                            if is_config(name) {
+                                let ignore_file = path.join(name);
+                                if ignore_file.is_file() {
+                                    configs.push(ignore_file);
+                                }
+                            }
+                        }
                         dirs.push(path);
                     }
                 }
