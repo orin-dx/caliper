@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MAQ7FEZKTYF8VD9Q1WBHAV8P",
+  "strategy": "manual-commit",
+  "branch": "fix/semantic-checker",
+  "checkpoints_count": 2,
+  "files_touched": [
+    ".changeset/semantic-config-and-ambient-roots.md",
+    "crates/semantic/src/convert.rs",
+    "crates/semantic/src/declared.rs",
+    "crates/semantic/src/lib.rs",
+    "crates/semantic/src/on_demand.rs",
+    "crates/semantic/src/rpc.rs",
+    "crates/semantic/tests/resolve.rs",
+    "crates/semantic/tests/watch.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 21679,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1819440,
+    "output_tokens": 3458,
+    "api_call_count": 7
+  },
+  "redaction": {
+    "replacements": 1,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
