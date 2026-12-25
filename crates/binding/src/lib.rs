@@ -782,7 +782,7 @@ mod tests {
         close_session(session_id);
         let without_duration = |update: &str| update.split_once(r#","durationMs""#).expect("durationMs").0.to_owned();
         let empty = format!(
-            r#"{{"schemaVersion":{},"revision":1,"updatedComponents":[],"props":{{}},"propSets":{{}},"nameLists":{{}},"updatedKeys":[],"removedKeys":[],"affectedFiles":[],"diagnostics":[],"removedDiagnostics":[]"#,
+            r#"{{"schemaVersion":{},"revision":1,"updatedComponents":[],"props":{{}},"propSets":{{}},"nameLists":{{}},"updatedKeys":[],"removedKeys":[],"updatedEnums":{{}},"removedEnums":[],"affectedFiles":[],"diagnostics":[],"removedDiagnostics":[]"#,
             caliper_docgen_core::types::SCHEMA_VERSION
         );
         assert_eq!((without_duration(&first), without_duration(&second)), (empty.clone(), empty));

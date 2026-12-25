@@ -733,6 +733,7 @@ impl Revision {
             sites: Arc::default(),
             demands: Arc::default(),
             files: Arc::new(src_files.into_iter().collect()),
+            tsconfig_files: Arc::new(super::super::watch::resolved_tsconfig_files(options).into_iter().collect()),
             dts_files_parsed,
             dts_cache_hits,
             duration_ms: start.elapsed().as_millis() as u64,
@@ -872,6 +873,7 @@ impl Revision {
             sites: Arc::default(),
             demands: Arc::default(),
             files: Arc::new(files),
+            tsconfig_files: self.tsconfig_files.clone(),
             dts_files_parsed: self.dts_files_parsed,
             dts_cache_hits: self.dts_cache_hits,
             duration_ms: self.duration_ms,
@@ -934,6 +936,23 @@ impl Revision {
         let memo = published.clean_answers().map(|(id, _)| id);
         touch(memo.chain(published.given_out()), &mut touched, &mut affected_files);
         drop(published);
+        // A rebuild triggered by an ignore-file edit can add or remove components that were never resolved yet.
+        if let Some(next_lazy) = &next.lazy {
+            for (name, prev_group) in &previous.by_name {
+                let changed = next_lazy.by_name.get(name).is_none_or(|next_group| {
+                    prev_group.len() != next_group.len()
+                        || prev_group.iter().zip(next_group).any(|((a, _), (b, _))| a != b)
+                });
+                if changed {
+                    touched.insert(name.clone());
+                }
+            }
+            for name in next_lazy.by_name.keys() {
+                if !previous.by_name.contains_key(name) {
+                    touched.insert(name.clone());
+                }
+            }
+        }
         affected_files.sort();
         affected_files.dedup();
         let update = self.lazy_delta(&next, options, &touched, affected_files, start);
@@ -966,6 +985,8 @@ impl Revision {
             updated_components: Vec::new(),
             updated_keys,
             removed_keys,
+            updated_enums: BTreeMap::new(),
+            removed_enums: Vec::new(),
             affected_files,
             diagnostics: Vec::new(),
             removed_diagnostics: Vec::new(),
