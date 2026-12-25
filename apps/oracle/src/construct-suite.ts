@@ -41,7 +41,7 @@ export interface Facts {
   default: string | null
   required: boolean
   /** react-docgen-typescript's `parent`: the interface its first declaration is a member of, by name and by file
-   * relative to the suite; null for a member of a type literal. */
+   * relative to the suite (pnpm store versions redacted to `[VERSION]`); null for a member of a type literal. */
   parent: { name: string; file: string } | null
   /** The members of the union its declaration writes, in written order (through a non-generic alias it names), each
    * normalized as `checker` is; null when it writes no union. */
@@ -158,7 +158,7 @@ export function factDifferences(prop: any | undefined, golden: Golden, suite: st
   if (prop === undefined) return []
   const { facts } = golden
   const caliperParent = prop.parent
-    ? { name: prop.parent.name, file: relative(suite, onDisk(prop.parent.fileName)) }
+    ? { name: prop.parent.name, file: redactPnpmVersions(relative(suite, onDisk(prop.parent.fileName))) }
     : null
   const same: Record<FactName, boolean> = {
     description: (prop.description ?? '') === facts.description,
@@ -169,6 +169,13 @@ export function factDifferences(prop: any | undefined, golden: Golden, suite: st
     order: facts.order === null || keepsOrder(prop.type, facts.order),
   }
   return FACTS.filter((fact) => !same[fact])
+}
+
+/** Replace pnpm store versions (`.pnpm/@types+react@19.3.4/`) with `[VERSION]`, so dependency bumps don't rewrite
+ * goldens that reference a package under `node_modules/.pnpm`. The version starts at the first `@` after index 0 of
+ * the segment, keeping a scope's leading `@` and redacting peer suffixes (`react-dom@19.3.0_react@19.3.0`) whole. */
+export function redactPnpmVersions(path: string): string {
+  return path.replaceAll(/(\.pnpm\/[^/][^/@]*)@[^/]+/g, '$1@[VERSION]')
 }
 
 /** The real path of a file that exists; any other path as it is, so it differs from the golden's instead of throwing. */

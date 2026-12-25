@@ -14,6 +14,7 @@ import {
   factDifferences,
   factFailures,
   listFixtures,
+  redactPnpmVersions,
   rowKey,
   rowKeysOf,
   rowVerdict,
@@ -150,6 +151,53 @@ describe('the construct suite helpers', () => {
       'parent',
     ])
     expect(factDifferences(undefined, golden, suite)).toStrictEqual([])
+  })
+
+  it('redacts pnpm store versions in parent paths, covering scoped packages, peer suffixes, and non-pnpm paths', () => {
+    expect.hasAssertions()
+    expect(
+      redactPnpmVersions('../../../node_modules/.pnpm/@types+react@19.3.4/node_modules/@types/react/index.d.ts'),
+    ).toBe('../../../node_modules/.pnpm/@types+react@[VERSION]/node_modules/@types/react/index.d.ts')
+    expect(
+      redactPnpmVersions('../../../node_modules/.pnpm/react-dom@19.3.0_react@19.3.0/node_modules/react-dom/index.d.ts'),
+    ).toBe('../../../node_modules/.pnpm/react-dom@[VERSION]/node_modules/react-dom/index.d.ts')
+    expect(
+      redactPnpmVersions(
+        '../../../node_modules/.pnpm/@scope+pkg@1.2.3_react@19.3.4/node_modules/@scope/pkg/index.d.ts',
+      ),
+    ).toBe('../../../node_modules/.pnpm/@scope+pkg@[VERSION]/node_modules/@scope/pkg/index.d.ts')
+    expect(redactPnpmVersions('.pnpm/a@1.0.0/node_modules/.pnpm/b@2.0.0/node_modules/b.d.ts')).toBe(
+      '.pnpm/a@[VERSION]/node_modules/.pnpm/b@[VERSION]/node_modules/b.d.ts',
+    )
+    expect(redactPnpmVersions('.pnpm/@scope+pkg/node_modules/x.d.ts')).toBe('.pnpm/@scope+pkg/node_modules/x.d.ts')
+    expect(redactPnpmVersions('seed/01-string-literal-union.tsx')).toBe('seed/01-string-literal-union.tsx')
+    expect(redactPnpmVersions('../../../node_modules/@types/react/index.d.ts')).toBe(
+      '../../../node_modules/@types/react/index.d.ts',
+    )
+
+    const golden: Golden = {
+      checker: prim('string'),
+      text: '',
+      facts: {
+        ...noFacts,
+        parent: {
+          name: 'ProviderProps',
+          file: '../../../node_modules/.pnpm/@types+react@[VERSION]/node_modules/@types/react/index.d.ts',
+        },
+      },
+    }
+    const prop = {
+      type: { kind: 'string' },
+      description: '',
+      tags: {},
+      defaultValue: null,
+      required: true,
+      parent: {
+        name: 'ProviderProps',
+        fileName: join(suite, '../../../node_modules/.pnpm/@types+react@19.99.0/node_modules/@types/react/index.d.ts'),
+      },
+    }
+    expect(factDifferences(prop, golden, suite)).toStrictEqual([])
   })
 
   it('each member of a union states one written member, so two written members of one name are two places', () => {

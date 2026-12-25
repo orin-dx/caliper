@@ -7,7 +7,7 @@ import { join, relative } from 'node:path'
 import { SyntaxKind } from 'typescript-beta/ast'
 import { API, SymbolFlags } from 'typescript-beta/sync'
 import { exportAt, propsTypeOf } from './checker-components.ts'
-import { listFixtures, PROP, type Facts, type Fixture, type Golden } from './construct-suite.ts'
+import { listFixtures, PROP, redactPnpmVersions, type Facts, type Fixture, type Golden } from './construct-suite.ts'
 import { checkerNormalizer } from './oracle-checker.ts'
 
 const suite = realpathSync(join(import.meta.dirname, '..', 'construct-suite'))
@@ -76,16 +76,17 @@ function factsOf(prop: any, exported: any): Facts {
   for (const tag of checker.getJsDocTagsOfSymbol(prop)) tags[tag.name] = (tag.text ?? '').trim()
   const declaration: any = prop.declarations?.[0]?.resolve()
   const parent = declaration?.parent
+  const parentFile =
+    parent?.kind === SyntaxKind.InterfaceDeclaration
+      ? relative(suite, realpathSync(parent.getSourceFile().fileName))
+      : undefined
   const members = writtenUnion(declaration?.type)
   return {
     description: checker.getDocumentationCommentOfSymbol(prop),
     tags,
     default: codeDefault(exported) ?? tags.default ?? tags.defaultValue ?? null,
     required: (prop.flags & SymbolFlags.Optional) === 0,
-    parent:
-      parent?.kind === SyntaxKind.InterfaceDeclaration
-        ? { name: parent.name.text, file: relative(suite, realpathSync(parent.getSourceFile().fileName)) }
-        : null,
+    parent: parentFile === undefined ? null : { name: parent.name.text, file: redactPnpmVersions(parentFile) },
     order: members && members.map((member) => norm(checker.getTypeFromTypeNode(member))),
   }
 }
