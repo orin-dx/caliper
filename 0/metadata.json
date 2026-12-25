@@ -1,0 +1,84 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MAQ73Z7X8PAYEQ6VFY3RSRFK",
+  "session_id": "fd6a6c55-7f32-46fc-abf0-bc296efc5f1c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T18:24:02.31274Z",
+  "branch": "fix/cli-and-packaging",
+  "checkpoints_count": 2,
+  "save_step_count": 2,
+  "files_touched": [
+    ".changeset/cli-and-packaging-fixes.md",
+    ".github/workflows/callisto-release.yml",
+    "CONTRIBUTING.md",
+    "apps/oracle/tests/packaging.test.ts",
+    "crates/cli/src/commands/check.rs",
+    "crates/cli/src/commands/extract.rs",
+    "crates/cli/src/commands/extract/tests.rs",
+    "crates/cli/src/commands/inspect.rs",
+    "crates/cli/src/commands/watch.rs",
+    "crates/cli/src/output.rs",
+    "crates/cli/tests/commands.rs",
+    "crates/cli/tests/watch_process.rs",
+    "packages/cli/bin/cli.js",
+    "packages/cli/package.json",
+    "packages/napi/index.js",
+    "scripts/check-packaging.mjs",
+    "scripts/napi-loader-version.mjs"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "92a1cde4acbf",
+  "token_usage": {
+    "input_tokens": 228178,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5361558,
+    "output_tokens": 61085,
+    "api_call_count": 47
+  },
+  "session_token_usage": {
+    "input_tokens": 228178,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5361558,
+    "output_tokens": 61085,
+    "api_call_count": 47
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 2
+  },
+  "summary": {
+    "intent": "Implement five assigned integration fixes (INT-01, INT-02, INT-03, INT-04, INT-06) spanning the Rust CLI commands, the Node CLI/napi packaging, release workflow, and packaging checks, as part of a coordinated multi-agent effort.",
+    "outcome": "All five fixes were implemented across CLI Rust commands, JS packaging/loader files, CI workflow, docs, and tests. They were verified with unit tests, tsc --noEmit, oxlint, and oxfmt --check, and reported back to the coordinator via send_message.",
+    "learnings": {
+      "repo": [
+        "The repo is a mixed Rust and TypeScript monorepo: Rust CLI in crates/cli, Node wrappers in packages/cli and packages/napi, an app in apps/oracle, and helper scripts in scripts/.",
+        "Packaging is validated by scripts/check-packaging.mjs and apps/oracle/tests/packaging.test.ts, and the napi loader version is handled by scripts/napi-loader-version.mjs, so packaging changes must keep these in sync.",
+        "Changes are tracked with changesets (.changeset/), and the release workflow is .github/workflows/callisto-release.yml.",
+        "JS/TS quality gates are tsc --noEmit, oxlint, and oxfmt --check."
+      ],
+      "code": [],
+      "workflow": [
+        "Work was coordinated with a coordinator agent, and results were reported back with send_message after verification.",
+        "Heavy read-first exploration (many read_file/run_command calls) preceded any edits, which were then batched and verified incrementally."
+      ]
+    },
+    "friction": [
+      "The transcript contains only tool call names without outputs, so specific blockers or failures cannot be identified."
+    ],
+    "open_items": []
+  }
+}
