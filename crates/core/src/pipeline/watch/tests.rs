@@ -1751,6 +1751,49 @@ fn extended_tsconfig_with_arbitrary_name_invalidates_watch_sessions() {
 }
 
 #[test]
+fn transitive_project_references_and_their_extended_configs_invalidate_watch_sessions() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = Utf8PathBuf::from_path_buf(tmp.path().canonicalize().expect("canonicalize")).expect("utf8");
+    std::fs::create_dir_all(root.join("src/nested")).unwrap();
+    std::fs::create_dir_all(root.join("configs")).unwrap();
+    let leaf = root.join("configs/paths.json");
+    let app_config = root.join("src/nested/tsconfig.app.json");
+    std::fs::write(root.join("tsconfig.json"), r#"{ "files": [], "references": [{ "path": "./src/nested" }] }"#)
+        .unwrap();
+    std::fs::write(
+        root.join("src/nested/tsconfig.json"),
+        r#"{ "files": [], "references": [{ "path": "./tsconfig.app.json" }] }"#,
+    )
+    .unwrap();
+    std::fs::write(&app_config, r#"{ "extends": "../../configs/paths.json", "include": ["./**/*"] }"#).unwrap();
+    std::fs::write(&leaf, r#"{ "compilerOptions": { "baseUrl": "..", "paths": { "@props": ["src/nested/a.ts"] } } }"#)
+        .unwrap();
+    std::fs::write(root.join("src/nested/a.ts"), "export interface Props { a: string }\n").unwrap();
+    std::fs::write(root.join("src/nested/b.ts"), "export interface Props { b: number }\n").unwrap();
+    std::fs::write(
+        root.join("src/nested/Button.tsx"),
+        "import type { Props } from '@props';\nexport function Button(props: Props) { return null; }\n",
+    )
+    .unwrap();
+    let options =
+        PipelineOptions { src_dirs: vec![root.join("src")], cache_dir: Some(root.join("cache")), ..Default::default() };
+
+    let watched = WatchSession::new(options);
+    assert!(watched.is_resolution_config(&app_config));
+    assert!(watched.is_resolution_config(&leaf));
+    assert!(watched.resolution_config_files().contains(&leaf));
+    drop(watched.initialize());
+    assert_eq!(watched.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["a"]);
+
+    std::fs::write(&leaf, r#"{ "compilerOptions": { "baseUrl": "..", "paths": { "@props": ["src/nested/b.ts"] } } }"#)
+        .unwrap();
+    let update = watched.update_file(&leaf);
+    assert_eq!(update.updated_keys, ["Button"]);
+    assert_eq!(watched.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["b"]);
+    assert_matches_cold(&watched);
+}
+
+#[test]
 fn editing_ignore_files_reconciles_discovery_in_eager_and_lazy_sessions() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = Utf8PathBuf::from_path_buf(tmp.path().canonicalize().expect("canonicalize")).expect("utf8");

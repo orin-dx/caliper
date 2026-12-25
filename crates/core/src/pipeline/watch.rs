@@ -598,23 +598,28 @@ impl WatchSession {
     /// or references), jsconfig, `package.json`, lockfile, or ignore file (`.gitignore`, `.ignore`, `.git/info/exclude`).
     pub fn is_resolution_config(&self, path: &Utf8Path) -> bool {
         let path = canonicalize_best_effort(path);
-        if explicit_tsconfig_path(&self.options).as_deref() == Some(path.as_path()) {
+        let revision = self.current.load_full();
+        self.is_resolution_config_for(&path, revision.as_deref())
+    }
+
+    fn is_resolution_config_for(&self, canonical_path: &Utf8Path, revision: Option<&Revision>) -> bool {
+        if explicit_tsconfig_path(&self.options).as_deref() == Some(canonical_path) {
             return true;
         }
         let src_dirs = canonical_src_dirs(&self.options);
-        if is_git_exclude_for(&path, &src_dirs) {
+        if is_git_exclude_for(canonical_path, &src_dirs) {
             return true;
         }
-        if let (Some(name), Some(dir)) = (path.file_name(), path.parent())
+        if let (Some(name), Some(dir)) = (canonical_path.file_name(), canonical_path.parent())
             && is_resolution_config_name(name)
-            && !path.components().any(|part| part.as_str() == "node_modules")
+            && !canonical_path.components().any(|part| part.as_str() == "node_modules")
             && src_dirs.iter().any(|src| src.starts_with(dir) || dir.starts_with(src))
         {
             return true;
         }
-        match self.current.load_full() {
-            Some(revision) => revision.tsconfig_files.contains(&path),
-            None => resolved_tsconfig_files(&self.options).contains(&path),
+        match revision {
+            Some(revision) => revision.tsconfig_files.contains(canonical_path),
+            None => resolved_tsconfig_files(&self.options).contains(&canonical_path.to_owned()),
         }
     }
 
@@ -665,13 +670,12 @@ impl WatchSession {
         // `discover_files` canonicalizes the paths it reports (e.g. macOS's `/var` -> `/private/var`), so a watcher's
         // path must be canonicalized the same way to match.
         let changed = canonicalize_best_effort(changed);
-        let rebuild = self.is_resolution_config(&changed);
         let mut writer = self.writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let current = match self.current.load_full() {
             Some(current) => current,
             None => self.cold(&mut writer, 1),
         };
-        if rebuild {
+        if self.is_resolution_config_for(&changed, Some(&current)) {
             return self.rebuilt(&mut writer, current);
         }
         // Stamped before it is read, so an edit made while it is applied still looks changed to `ensure_fresh`.

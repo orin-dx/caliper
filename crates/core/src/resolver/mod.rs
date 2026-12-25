@@ -766,37 +766,35 @@ pub(crate) fn extended_tsconfig_files(options: &PipelineOptions, seeds: &[Utf8Pa
         return Vec::new();
     }
     let resolver = Resolver::new(resolve_options(options));
+    let mut queue: std::collections::VecDeque<std::path::PathBuf> =
+        seeds.iter().map(|seed| seed.as_std_path().to_path_buf()).collect();
     let mut visited: FxHashSet<std::path::PathBuf> = FxHashSet::default();
     let mut out = Vec::new();
-    for seed in seeds {
-        let Ok(tsconfig) = resolver.resolve_tsconfig(seed.as_std_path()) else { continue };
-        collect_tsconfig_files(&tsconfig, &mut visited, &mut out);
+    while let Some(path) = queue.pop_front() {
+        let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+        if !visited.insert(canonical.clone()) {
+            continue;
+        }
+        // Clear the resolver cache before each config: `oxc_resolver` caches a tsconfig reached through another's
+        // `references` without its own `references_resolved`.
+        resolver.clear_cache();
+        let Ok(tsconfig) = resolver.resolve_tsconfig(&canonical) else { continue };
+        let mut push = |p: &std::path::Path| {
+            if let Ok(utf8) = Utf8PathBuf::from_path_buf(p.to_path_buf()) {
+                out.push(crate::canonical_path::canonicalize(&utf8).unwrap_or(utf8));
+            }
+        };
+        push(&tsconfig.path);
+        for ext in tsconfig.extended_paths() {
+            push(ext);
+        }
+        for reference in &tsconfig.references_resolved {
+            queue.push_back(reference.path.clone());
+        }
     }
     out.sort();
     out.dedup();
     out
-}
-
-fn collect_tsconfig_files(
-    tsconfig: &oxc_resolver::TsConfig,
-    visited: &mut FxHashSet<std::path::PathBuf>,
-    out: &mut Vec<Utf8PathBuf>,
-) {
-    if !visited.insert(tsconfig.path.clone()) {
-        return;
-    }
-    let mut push = |path: &std::path::Path| {
-        if let Ok(utf8) = Utf8PathBuf::from_path_buf(path.to_path_buf()) {
-            out.push(crate::canonical_path::canonicalize(&utf8).unwrap_or(utf8));
-        }
-    };
-    push(&tsconfig.path);
-    for ext in tsconfig.extended_paths() {
-        push(ext);
-    }
-    for reference in &tsconfig.references_resolved {
-        collect_tsconfig_files(reference, visited, out);
-    }
 }
 
 /// The two resolvers of a run, configured the way TypeScript resolves this project's modules (`resolve_options`). Each
