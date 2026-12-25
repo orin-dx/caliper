@@ -291,8 +291,9 @@ jobs:
             --intent "${RUNNER_TEMP}/release-intent/release-intent.json"
 
   build:
-    name: Build ${{ matrix.platform }}
+    name: Build ${{ matrix.id }}
     needs: [release-candidate, plan]
+    if: needs.plan.outputs.has_manifest == 'true'
     timeout-minutes: 45
     runs-on: ${{ matrix.host }}
     permissions:
@@ -301,11 +302,25 @@ jobs:
       fail-fast: true
       matrix:
         # `target` and `asset` must match `targets` and `asset-name` under `[release]` in callisto.toml.
+        # One macOS runner builds both Apple targets so macOS capacity is halved and host proc macros compile once.
         include:
-          - { host: macos-latest, target: aarch64-apple-darwin, platform: darwin-arm64, bin: caliper-docgen, asset: caliper-docgen-aarch64-apple-darwin.tar.gz }
-          - { host: macos-latest, target: x86_64-apple-darwin, platform: darwin-x64, bin: caliper-docgen, asset: caliper-docgen-x86_64-apple-darwin.tar.gz }
-          - { host: ubuntu-latest, target: x86_64-unknown-linux-gnu, platform: linux-x64-gnu, bin: caliper-docgen, asset: caliper-docgen-x86_64-unknown-linux-gnu.tar.gz, zig: true, glibc: '2.28' }
-          - { host: ubuntu-latest, target: aarch64-unknown-linux-gnu, platform: linux-arm64-gnu, bin: caliper-docgen, asset: caliper-docgen-aarch64-unknown-linux-gnu.tar.gz, zig: true, glibc: '2.28' }
+          - id: macos
+            host: macos-latest
+            targets:
+              - { target: aarch64-apple-darwin, platform: darwin-arm64, asset: caliper-docgen-aarch64-apple-darwin.tar.gz }
+              - { target: x86_64-apple-darwin, platform: darwin-x64, asset: caliper-docgen-x86_64-apple-darwin.tar.gz }
+          - id: linux-x64-gnu
+            host: ubuntu-latest
+            zig: true
+            glibc: '2.28'
+            targets:
+              - { target: x86_64-unknown-linux-gnu, platform: linux-x64-gnu, asset: caliper-docgen-x86_64-unknown-linux-gnu.tar.gz }
+          - id: linux-arm64-gnu
+            host: ubuntu-latest
+            zig: true
+            glibc: '2.28'
+            targets:
+              - { target: aarch64-unknown-linux-gnu, platform: linux-arm64-gnu, asset: caliper-docgen-aarch64-unknown-linux-gnu.tar.gz }
     defaults:
       run:
         shell: bash
@@ -319,11 +334,18 @@ jobs:
         with:
           auto-install: true
           cache: false
-      - run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TARGET" --no-self-update
-          rustup default "$RUST_VERSION"
+      - name: Install Rust targets
         env:
-          TARGET: ${{ matrix.target }}
+          TARGETS_JSON: ${{ toJSON(matrix.targets) }}
+        run: |
+          set -euo pipefail
+          targets=()
+          while read -r target; do
+            targets+=("$target")
+          done < <(jq -r '.[].target' <<<"$TARGETS_JSON")
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+          rustup target add "${targets[@]}"
       - if: matrix.zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
@@ -333,78 +355,120 @@ jobs:
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-zigbuild
-      - run: pnpm install --frozen-lockfile --filter caliper-docgen-napi
+      - if: needs.plan.outputs.has_npm == 'true'
+        run: pnpm install --frozen-lockfile --filter caliper-docgen-napi
       - name: Build napi addon
-        if: "!matrix.zig"
+        if: needs.plan.outputs.has_npm == 'true' && !matrix.zig
         working-directory: packages/napi
         env:
-          TARGET: ${{ matrix.target }}
-        run: pnpm napi build --platform --release --target "$TARGET" --manifest-path ../../crates/binding/Cargo.toml --output-dir .
+          TARGETS_JSON: ${{ toJSON(matrix.targets) }}
+        run: |
+          set -euo pipefail
+          while read -r target; do
+            pnpm napi build --platform --release --target "$target" --manifest-path ../../crates/binding/Cargo.toml --output-dir .
+          done < <(jq -r '.[].target' <<<"$TARGETS_JSON")
       # napi-rs reads a `.<version>` suffix on `--target` as part of the ABI and
       # names the file `...linux-x64-gnu.2.28.node`, so the glibc floor is set by
       # cargo-zigbuild directly and the library is placed at napi's own name.
       - name: Build napi addon (glibc floor)
-        if: matrix.zig
+        if: needs.plan.outputs.has_npm == 'true' && matrix.zig
         env:
-          TARGET: ${{ matrix.target }}
-          PLATFORM: ${{ matrix.platform }}
+          TARGETS_JSON: ${{ toJSON(matrix.targets) }}
           GLIBC: ${{ matrix.glibc }}
         run: |
           set -euo pipefail
-          cargo zigbuild --release --locked -p caliper-docgen-napi --target "${TARGET}.${GLIBC}"
-          cp "target/${TARGET}/release/libcaliper_docgen_napi.so" "packages/napi/caliper_docgen_napi.${PLATFORM}.node"
-      - name: Build CLI binary
+          while read -r target platform; do
+            cargo zigbuild --release --locked -p caliper-docgen-napi --target "${target}.${GLIBC}"
+            cp "target/${target}/release/libcaliper_docgen_napi.so" "packages/napi/caliper_docgen_napi.${platform}.node"
+          done < <(jq -r '.[] | "\(.target) \(.platform)"' <<<"$TARGETS_JSON")
+      - name: Build CLI binaries
         env:
-          TARGET: ${{ matrix.target }}
+          TARGETS_JSON: ${{ toJSON(matrix.targets) }}
           ZIG: ${{ matrix.zig }}
           GLIBC: ${{ matrix.glibc }}
-        run: cargo "${ZIG:+zig}build" --release --locked -p caliper-docgen --target "${TARGET}${GLIBC:+.$GLIBC}"
+        run: |
+          set -euo pipefail
+          target_args=()
+          while read -r target; do
+            target_args+=(--target "${target}${GLIBC:+.$GLIBC}")
+          done < <(jq -r '.[].target' <<<"$TARGETS_JSON")
+          # One cargo invocation builds every target on this runner and compiles host proc macros once.
+          cargo "${ZIG:+zig}build" --release --locked -p caliper-docgen "${target_args[@]}"
+          while read -r target platform; do
+            mkdir -p "cli-out/cli-${platform}"
+            cp "target/${target}/release/caliper-docgen" "cli-out/cli-${platform}/caliper-docgen"
+          done < <(jq -r '.[] | "\(.target) \(.platform)"' <<<"$TARGETS_JSON")
       # Fail the job if a Linux binary imports a GLIBC_ symbol newer than the floor.
       - name: Check the glibc floor
         if: matrix.glibc
         env:
-          TARGET: ${{ matrix.target }}
-          PLATFORM: ${{ matrix.platform }}
+          TARGETS_JSON: ${{ toJSON(matrix.targets) }}
           GLIBC: ${{ matrix.glibc }}
+          HAS_NPM: ${{ needs.plan.outputs.has_npm }}
         run: |
           set -euo pipefail
-          for f in "packages/napi/caliper_docgen_napi.${PLATFORM}.node" "target/${TARGET}/release/caliper-docgen"; do
-            newest=$(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
-            echo "$f: newest imported symbol version ${newest:-none}"
-            if [ -n "$newest" ] && [ "$(printf '%s\n' "${newest#GLIBC_}" "$GLIBC" | sort -V | tail -n 1)" != "$GLIBC" ]; then
-              echo "::error::$f needs $newest, above the glibc $GLIBC floor"
-              exit 1
+          while read -r target platform; do
+            files=("target/${target}/release/caliper-docgen")
+            if [[ "$HAS_NPM" == true ]]; then
+              files+=("packages/napi/caliper_docgen_napi.${platform}.node")
             fi
-          done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+            for f in "${files[@]}"; do
+              newest=$(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
+              echo "$f: newest imported symbol version ${newest:-none}"
+              if [ -n "$newest" ] && [ "$(printf '%s\n' "${newest#GLIBC_}" "$GLIBC" | sort -V | tail -n 1)" != "$GLIBC" ]; then
+                echo "::error::$f needs $newest, above the glibc $GLIBC floor"
+                exit 1
+              fi
+            done
+          done < <(jq -r '.[] | "\(.target) \(.platform)"' <<<"$TARGETS_JSON")
+      - if: needs.plan.outputs.has_npm == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: napi-${{ matrix.platform }}
-          path: packages/napi/caliper_docgen_napi.${{ matrix.platform }}.node
+          name: napi-${{ matrix.id }}
+          path: packages/napi/caliper_docgen_napi.*.node
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: needs.plan.outputs.has_npm == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cli-${{ matrix.platform }}
-          path: target/${{ matrix.target }}/release/${{ matrix.bin }}
+          name: cli-${{ matrix.id }}
+          path: cli-out
           if-no-files-found: error
           retention-days: 7
-      # Relative paths throughout.
-      - name: Archive the CLI release asset
+      # Relative paths throughout, with normalized tar/gzip metadata for repeatable release assets.
+      - name: Archive the CLI release assets
         if: needs.plan.outputs.has_artifacts == 'true'
         env:
-          TARGET: ${{ matrix.target }}
-          BIN: ${{ matrix.bin }}
-          ASSET: ${{ matrix.asset }}
+          TARGETS_JSON: ${{ toJSON(matrix.targets) }}
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          tar -C "target/${TARGET}/release" -czf "release-assets/${ASSET}" "$BIN"
-      - name: Upload the release asset
+          epoch=$(git show -s --format=%ct HEAD)
+          while read -r target asset; do
+            python3 - "target/${target}/release/caliper-docgen" "release-assets/${asset}" "caliper-docgen" "$epoch" <<'PY'
+          import gzip, os, sys, tarfile
+
+          src, dst, arcname, mtime = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+          with open(dst, "wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
+              with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as tf:
+                  info = tarfile.TarInfo(name=arcname)
+                  info.size = os.path.getsize(src)
+                  info.mtime = mtime
+                  info.mode = 0o755
+                  info.uid = 0
+                  info.gid = 0
+                  info.uname = ""
+                  info.gname = ""
+                  with open(src, "rb") as f:
+                      tf.addfile(info, f)
+          PY
+          done < <(jq -r '.[] | "\(.target) \(.asset)"' <<<"$TARGETS_JSON")
+      - name: Upload the release assets
         if: needs.plan.outputs.has_artifacts == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-asset-${{ matrix.platform }}
-          path: release-assets/${{ matrix.asset }}
+          name: release-asset-${{ matrix.id }}
+          path: release-assets/*.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -470,6 +534,7 @@ jobs:
         with:
           pattern: cli-*
           path: ${{ runner.temp }}/cli-artifacts
+          merge-multiple: true
       - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
         with:
           auto-install: true
@@ -575,11 +640,12 @@ jobs:
   execute:
     name: Execute approved release
     needs: [release-candidate, plan, build, package-cargo, assemble]
-    # A release with no crate, no asset and no npm package skips `package-cargo` and `assemble` by design;
+    # A release with no crate, no asset and no npm package skips `build`, `package-cargo` and `assemble` by design;
     # a failed or cancelled `build`, `package-cargo` or `assemble` must still block. `!cancelled()`, not `always()`:
     # cancelling the run must stop the one irreversible job.
     if: >-
-      !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' &&
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.plan.outputs.has_manifest != 'true')) &&
       (needs.package-cargo.result == 'success' || (needs.package-cargo.result == 'skipped' && needs.plan.outputs.has_cargo != 'true')) &&
       (needs.assemble.result == 'success' || (needs.assemble.result == 'skipped' && needs.plan.outputs.has_manifest != 'true'))
     timeout-minutes: 60
@@ -639,19 +705,24 @@ jobs:
           fi
       - name: Require registry credentials
         env:
+          HAS_NPM: ${{ needs.plan.outputs.has_npm }}
+          HAS_CARGO: ${{ needs.plan.outputs.has_cargo }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           missing=0
-          for name in NPM_TOKEN CARGO_REGISTRY_TOKEN; do
-            if [[ -z "${!name}" ]]; then
-              echo "::error::secret $name is empty; set it before the release can publish"
-              missing=1
-            fi
-          done
+          if [[ "$HAS_NPM" == true && -z "$NPM_TOKEN" ]]; then
+            echo "::error::secret NPM_TOKEN is empty; set it before the release can publish"
+            missing=1
+          fi
+          if [[ "$HAS_CARGO" == true && -z "$CARGO_REGISTRY_TOKEN" ]]; then
+            echo "::error::secret CARGO_REGISTRY_TOKEN is empty; set it before the release can publish"
+            missing=1
+          fi
           exit "$missing"
       # npm and pnpm both read the user-level .npmrc.
       - name: Authenticate with the npm registry
+        if: needs.plan.outputs.has_npm == 'true'
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
