@@ -385,3 +385,52 @@ fn configured_ambient_declaration_files_are_included_in_on_demand_programs_witho
     assert!(second.diagnostics.is_empty() && second.fallbacks.is_empty(), "{second:?}");
     assert_eq!(prop_names(&second), ["ambient", "updated"]);
 }
+
+#[test]
+fn deleting_a_configured_ambient_declaration_drops_stale_roots_for_layered_generic_queries() {
+    let dir = tempfile::Builder::new().prefix("OnDemandAmbientDelete").tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    let write_settled = |name: &str, text: &str| {
+        let path = root.join(name);
+        std::fs::write(&path, text).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(3600)).unwrap();
+    };
+    write_settled(
+        "Box.tsx",
+        "export function Box<T extends string = 'a'>(props: { value: T } & ExtraProps) { return null; }\n",
+    );
+    write_settled("ambient.d.ts", "interface ExtraProps { ambient?: string }\n");
+    write_settled(
+        "tsconfig.json",
+        r#"{"compilerOptions":{"strict":true,"jsx":"preserve"},"include":["*.tsx","*.d.ts"]}"#,
+    );
+
+    let output = caliper_docgen_core::pipeline::extract(&PipelineOptions {
+        src_dirs: vec![root.clone()],
+        use_cache: false,
+        ..Default::default()
+    });
+    let mut config = OnDemandConfig::new(root.clone());
+    config.tsconfig = Some(root.join("tsconfig.json"));
+    config.request_timeout = Duration::from_secs(60);
+    let checker = OnDemand::new(config);
+
+    let first = ask(&checker, target(&output, "Box"));
+    assert!(first.diagnostics.is_empty() && first.fallbacks.is_empty(), "{first:?}");
+    assert_eq!(prop_names(&first), ["value", "ambient"]);
+
+    std::fs::remove_file(root.join("ambient.d.ts")).unwrap();
+    write_settled("Box.tsx", "export function Box<T extends string = 'a'>(props: { value: T }) { return null; }\n");
+    checker.changed(SourceChange::Files(vec![root.join("ambient.d.ts"), root.join("Box.tsx")]));
+
+    let after = caliper_docgen_core::pipeline::extract(&PipelineOptions {
+        src_dirs: vec![root.clone()],
+        use_cache: false,
+        ..Default::default()
+    });
+    let second = ask(&checker, target(&after, "Box"));
+    assert!(second.diagnostics.is_empty() && second.fallbacks.is_empty(), "{second:?}");
+    assert_eq!(prop_names(&second), ["value"]);
+    assert_eq!(checker.snapshots(), Snapshots { created: 2, updated: 0 });
+}

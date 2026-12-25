@@ -654,8 +654,8 @@ impl Checker {
                 });
                 if declaration_list_changed {
                     self.parsed = None;
-                }
-                if self.live.is_some() {
+                    self.forget().await;
+                } else if self.live.is_some() {
                     self.told.extend(files);
                 }
             }

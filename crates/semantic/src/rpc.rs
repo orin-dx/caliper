@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use camino::Utf8Path;
 use rustc_hash::FxHashSet;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -770,7 +769,7 @@ impl Rpc {
         let rpc = Rpc::bare(client.clone(), deadline);
         let parsed: Value = match rpc.call(&ParseConfigFile { file }).await {
             Ok(answer) => decode(&answer)?,
-            Err(CallError::Rejected(_)) if !Utf8Path::new(file).is_file() => {
+            Err(CallError::Rejected(_)) if !client.resolve_path(file).is_file() => {
                 tracing::debug!(file, "tsconfig is absent on disk; using default compiler options");
                 return Ok(ParsedConfig::default());
             }
@@ -2869,5 +2868,48 @@ release {"snapshot":1}
             serde_json::from_value(json!({ "reference": {}, "name": "___size", "flags": 0 })).unwrap();
 
         assert_eq!(symbol.name, "__size");
+    }
+
+    #[test]
+    fn parse_config_checks_relative_tsconfig_against_project_root() {
+        struct RejectParseConfig;
+        impl Served for RejectParseConfig {
+            fn handle(&self, method: &str, _params: &[u8]) -> Result<String, Failure> {
+                match method {
+                    "initialize" => Ok("null".to_string()),
+                    "parseConfigFile" => {
+                        Err(Failure { message: "parseConfigFile failed".to_string(), panicked: false })
+                    }
+                    other => panic!("unexpected {other}"),
+                }
+            }
+
+            fn discard(&self, _method: &str, _answer: &str) {}
+            fn close(&self) {}
+        }
+
+        let dir = tempfile::Builder::new().prefix("RelativeTsconfig").tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+        let config_path = root.join("custom-relative.json");
+        std::fs::write(&config_path, "{}").unwrap();
+
+        let checker = Backend::spawn_with_root(1, Some(Arc::new(root.clone())), || RejectParseConfig).unwrap();
+        let runtime = multi_thread();
+        let deadline = Duration::from_secs(5);
+        runtime.block_on(async {
+            // File exists under project_root (not CWD): rejection must propagate as an error.
+            let err = Rpc::parse_config(&checker.client(), deadline, Some("custom-relative.json")).await;
+            assert!(
+                matches!(err, Err(CallError::Rejected(_))),
+                "expected rejection for existing tsconfig, got {err:?}"
+            );
+
+            // Once removed from project_root, rejection falls back to defaults even if CWD has a file by that name.
+            std::fs::remove_file(&config_path).unwrap();
+            let parsed = Rpc::parse_config(&checker.client(), deadline, Some("custom-relative.json")).await.unwrap();
+            assert_eq!(parsed.options, default_options());
+            assert!(parsed.ambient_roots.is_empty());
+        });
+        runtime.block_on(checker.shutdown_within(Duration::from_secs(5)));
     }
 }
