@@ -1316,6 +1316,38 @@ mod tests {
         assert_eq!(outcome, fresh);
     }
 
+    /// Rerooting an early session preserves ambient declaration files configured by the tsconfig, matching a fresh run.
+    #[test]
+    fn a_session_opened_early_preserves_configured_ambient_declarations_when_rerooted() {
+        let dir = tempfile::Builder::new().prefix("EarlyAmbient").tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+        std::fs::write(root.join("Button.tsx"), "export function Button(props: GlobalProps) { return null; }\n")
+            .unwrap();
+        std::fs::write(root.join("Card.tsx"), "export function Card(props: { title: string }) { return null; }\n")
+            .unwrap();
+        std::fs::write(root.join("ambient.d.ts"), "interface GlobalProps { ambient: string }\n").unwrap();
+        std::fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"strict":true,"jsx":"preserve"},"include":["*.tsx","*.d.ts"]}"#,
+        )
+        .unwrap();
+        let tsconfig = Some(root.join("tsconfig.json"));
+        let mut request = request_over(&root);
+        request.tsconfig = tsconfig.clone();
+        let fresh = resolve(request.clone());
+        assert!(fresh.diagnostics.is_empty() && fresh.fallbacks.is_empty(), "{fresh:?}");
+
+        let early = start_early(root.clone(), tsconfig, request.request_timeout, &[root.join("Button.tsx")], false);
+        let (outcome, taken) = resolve_taking(request.clone(), None, fitting(early, &request, true));
+
+        assert_eq!(taken, Taken::Rooted);
+        assert_eq!(outcome, fresh);
+        assert_eq!(
+            prop_names(&outcome),
+            vec![("Button".to_string(), vec!["ambient".to_string()]), ("Card".to_string(), vec!["title".to_string()]),]
+        );
+    }
+
     /// What the session was built with cannot be rooted anew: another tsconfig is a session opened again.
     #[test]
     fn a_session_opened_early_for_another_tsconfig_is_opened_again() {

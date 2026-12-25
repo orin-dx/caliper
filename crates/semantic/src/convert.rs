@@ -2898,9 +2898,9 @@ mod tests {
         };
         runtime.block_on(async {
             let client = checker.client();
-            let options = Rpc::prepare(&client, deadline, None).await.unwrap();
+            let config = Rpc::prepare(&client, deadline, None).await.unwrap();
             let rpc = Arc::new(
-                Rpc::open_in_memory(client, deadline, &options, &[(file.clone(), source.into())]).await.unwrap(),
+                Rpc::open_in_memory(client, deadline, &config.options, &[(file.clone(), source.into())]).await.unwrap(),
             );
             let module = rpc.source_file_symbol(&file).await.unwrap().unwrap();
             let exports = rpc.exports_of_module(&module.reference).await.unwrap();
@@ -2943,9 +2943,9 @@ mod tests {
         let deadline = std::time::Duration::from_secs(60);
         runtime.block_on(async {
             let client = checker.client();
-            let options = Rpc::prepare(&client, deadline, None).await.unwrap();
+            let config = Rpc::prepare(&client, deadline, None).await.unwrap();
             let rpc = Arc::new(
-                Rpc::open_in_memory(client, deadline, &options, &[(file.clone(), source.into())]).await.unwrap(),
+                Rpc::open_in_memory(client, deadline, &config.options, &[(file.clone(), source.into())]).await.unwrap(),
             );
             let module = rpc.source_file_symbol(&file).await.unwrap().unwrap();
             let exports = rpc.exports_of_module(&module.reference).await.unwrap();

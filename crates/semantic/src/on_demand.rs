@@ -50,7 +50,7 @@ use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::checker::{Backend, Client};
-use crate::rpc::{CallError, Rpc};
+use crate::rpc::{CallError, ParsedConfig, Rpc, is_declaration_file, program_roots};
 use crate::stamps::{self, Stamp};
 use crate::{SemanticRequest, answer_on, group_by_file, root_files};
 
@@ -374,8 +374,9 @@ fn worker(config: OnDemandConfig, mut queue: UnboundedReceiver<Job>, gauges: Arc
 #[derive(Default)]
 struct Checker {
     backend: Option<Backend>,
-    /// Compiler options read once from the tsconfig for the running checker.
-    options: Option<serde_json::Value>,
+    /// Compiler options and ambient declaration roots read from the tsconfig; cleared on `SourceChange::Everything`
+    /// and re-read on the next use without restarting the backend.
+    parsed: Option<ParsedConfig>,
     restarts: u32,
     /// Requests the running checker has answered.
     served: u32,
@@ -448,7 +449,7 @@ impl Checker {
             if let Some(dead) = self.backend.take() {
                 dead.shutdown_within(config.shutdown_wait).await;
             }
-            self.options = None;
+            self.parsed = None;
             self.live = None;
             self.told.clear();
             self.restarts += 1;
@@ -460,18 +461,26 @@ impl Checker {
             let backend = Backend::start(&config.project_root, 1).map_err(|reason| self.stay_down(reason))?;
             // A checker started after a crash counts its own programs.
             self.served = 0;
-            // Initialize the session and read the compiler options once; every request after builds only its program.
-            let tsconfig = config.tsconfig.as_ref().map(|path| path.as_str());
-            match Rpc::prepare(&backend.client(), config.request_timeout, tsconfig).await {
-                Ok(options) => self.options = Some(options),
-                Err(error) => {
-                    backend.shutdown().await;
-                    return Err(self.stay_down(format!("the checker did not initialize: {error}")));
-                }
+            self.parsed = None;
+            // Initialize the session once; compiler configuration is refreshed via `parseConfigFile` on rebuilds.
+            if let Err(error) = Rpc::initialize(&backend.client(), config.request_timeout).await {
+                backend.shutdown().await;
+                return Err(self.stay_down(format!("the checker did not initialize: {error}")));
             }
             self.backend = Some(backend);
         }
         Ok(())
+    }
+
+    /// Reads and caches the tsconfig configuration on the running backend when absent or cleared after a rebuild.
+    async fn ensure_config(&mut self, config: &OnDemandConfig) -> Result<&ParsedConfig, CallError> {
+        if self.parsed.is_none() {
+            let backend = self.backend.as_ref().ok_or_else(|| CallError::Fatal("the checker is not running".into()))?;
+            let tsconfig = config.tsconfig.as_deref().map(Utf8Path::as_str);
+            let parsed = Rpc::parse_config(&backend.client(), config.request_timeout, tsconfig).await?;
+            self.parsed = Some(parsed);
+        }
+        self.parsed.as_ref().ok_or_else(|| CallError::Fatal("the checker is not initialized".into()))
     }
 
     /// Builds the snapshot the first request starts from (see [`OnDemand::warm_up`]) and keeps it as the live one, its
@@ -481,13 +490,20 @@ impl Checker {
         if self.live.is_some() {
             return;
         }
-        let (Some(backend), Some(options)) = (self.backend.as_ref(), self.options.as_ref()) else { return };
+        let options = match self.ensure_config(config).await {
+            Ok(parsed) => parsed.options.clone(),
+            Err(error) => {
+                tracing::debug!(%error, "could not read tsconfig for warm-up; the first request retries");
+                return;
+            }
+        };
+        let Some(backend) = self.backend.as_ref() else { return };
         let file = config.project_root.join(WARM_FILE).to_string();
         let source = warm_source(&config.project_root);
         let started = std::time::Instant::now();
         let read_from = SystemTime::now();
         let client = backend.client();
-        match Rpc::open_in_memory(client, config.request_timeout, options, &[(file.clone(), source)]).await {
+        match Rpc::open_in_memory(client, config.request_timeout, &options, &[(file.clone(), source)]).await {
             Ok(rpc) => {
                 self.gauges.created.fetch_add(1, Ordering::Relaxed);
                 self.live = Some(Live { rpc: Arc::new(rpc), roots: vec![file], read_from, stamps: None });
@@ -515,17 +531,24 @@ impl Checker {
         if let Err(reason) = self.ensure(config).await {
             return SemanticOutcome::unavailable(reason);
         }
-        let Some(backend) = self.backend.as_ref() else {
+        let Some(client) = self.backend.as_ref().map(Backend::client) else {
             return SemanticOutcome::unavailable("the checker is not running");
         };
-        let client = backend.client();
         let mut request = SemanticRequest::new(config.project_root.clone(), targets);
         request.tsconfig = config.tsconfig.clone();
         request.request_timeout = config.request_timeout;
-        let roots = root_files(&request);
-        if roots.is_empty() {
+        let target_roots = root_files(&request);
+        if target_roots.is_empty() {
             return group_by_file(&request).0;
         }
+        let roots = match self.ensure_config(config).await {
+            Ok(parsed) => program_roots(&target_roots, &parsed.ambient_roots),
+            Err(error) => {
+                self.forget().await;
+                self.served += 1;
+                return SemanticOutcome::request_failed(format!("the checker stopped answering: {error}"));
+            }
+        };
         let answered = match self.snapshot_for(client, config.request_timeout, roots.clone()).await {
             Ok((rpc, warning)) => {
                 // Converted on the checker's thread, where each request is answered in place: the answer waits for
@@ -608,20 +631,38 @@ impl Checker {
             }
             live.rpc.release().await;
         }
-        let options = self.options.as_ref().ok_or_else(|| CallError::Fatal("the checker is not initialized".into()))?;
-        let rpc = Arc::new(Rpc::open_with(client, deadline, options, &roots, false).await?);
+        let parsed = self.parsed.as_ref().ok_or_else(|| CallError::Fatal("the checker is not initialized".into()))?;
+        let rpc = Arc::new(Rpc::open_with(client, deadline, parsed, &roots, false).await?);
         self.gauges.created.fetch_add(1, Ordering::Relaxed);
         self.live = Some(Live { rpc: rpc.clone(), roots, read_from, stamps: None });
         Ok((rpc, warning))
     }
 
     /// Files changed on disk: the kept snapshot reads them again at the next request, or, when anything may have
-    /// changed, is dropped.
+    /// changed, both the parsed tsconfig configuration and the snapshot are dropped.
     async fn told(&mut self, change: SourceChange) {
         match change {
-            SourceChange::Files(files) if self.live.is_some() => self.told.extend(files),
-            SourceChange::Files(_) => {}
-            SourceChange::Everything => self.forget().await,
+            SourceChange::Files(files) => {
+                let declaration_list_changed = files.iter().any(|file| {
+                    is_declaration_file(file.as_str())
+                        && !file.components().any(|part| part.as_str() == "node_modules")
+                        && (!file.is_file()
+                            || self
+                                .parsed
+                                .as_ref()
+                                .is_some_and(|parsed| !parsed.ambient_roots.iter().any(|root| root == file.as_str())))
+                });
+                if declaration_list_changed {
+                    self.parsed = None;
+                }
+                if self.live.is_some() {
+                    self.told.extend(files);
+                }
+            }
+            SourceChange::Everything => {
+                self.parsed = None;
+                self.forget().await;
+            }
         }
     }
 
@@ -671,7 +712,7 @@ impl Checker {
         if let Some(old) = self.backend.take() {
             old.shutdown_within(config.shutdown_wait).await;
         }
-        self.options = None;
+        self.parsed = None;
         self.stay_down(format!(
             "the built-in checker held {mib} MiB, more than its {} MiB bound (`max_rss_mib`), and this process keeps \
              that memory, so components keep their structural answer for the rest of the session",
