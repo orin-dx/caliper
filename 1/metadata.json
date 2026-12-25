@@ -1,0 +1,64 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MAQ649D8K8729EBT15P5R74M",
+  "session_id": "93bdc148-3dc9-4071-8230-3dc98b80d86b",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T18:06:56.915782Z",
+  "branch": "dependabot/npm_and_yarn/routine-npm-6ea4cc3f2e",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "apps/oracle/construct-suite/components/09-context-provider.golden.json",
+    "apps/oracle/construct-suite/components/10-th-td-intersection.golden.json"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "b1c0e7c989a1",
+  "token_usage": {
+    "input_tokens": 138829,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 357036,
+    "output_tokens": 7069,
+    "api_call_count": 6
+  },
+  "session_token_usage": {
+    "input_tokens": 138829,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 357036,
+    "output_tokens": 7069,
+    "api_call_count": 6
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "summary": {
+    "intent": "Update golden test fixtures for the oracle construct-suite, specifically the context-provider and th-td-intersection component goldens.",
+    "outcome": "Two golden JSON files were modified (09-context-provider and 10-th-td-intersection) after reading many files and running a few commands; the transcript lacks detail on the specific changes or whether verification passed.",
+    "learnings": {
+      "repo": [
+        "Oracle construct-suite keeps component golden fixtures at apps/oracle/construct-suite/components/NN-name.golden.json, numbered sequentially."
+      ],
+      "code": [],
+      "workflow": [
+        "The transcript shows only tool names without arguments or outputs, so specific findings cannot be confirmed; extensive file reading preceded a small edit to two goldens."
+      ]
+    },
+    "friction": [
+      "Transcript lacks tool inputs and outputs, so the reasons for the golden changes and command results are unknown."
+    ],
+    "open_items": [
+      "Confirm the regenerated goldens are correct and that the construct-suite tests pass.",
+      "Verify whether other component goldens need similar updates."
+    ]
+  }
+}
