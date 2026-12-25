@@ -1,0 +1,90 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MAQ7990BQD7J78XPRZC2KM93",
+  "session_id": "081e4b9b-60e4-4300-a24e-ae5cada9c504",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T18:27:06.439601Z",
+  "branch": "fix/vite-and-storybook",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".changeset/vite-and-storybook-fixes.md",
+    "packages/storybook/src/session.ts",
+    "packages/storybook/tests/unit/session.test.ts",
+    "packages/vite-plugin/src/docgen-info.ts",
+    "packages/vite-plugin/src/index.ts",
+    "packages/vite-plugin/src/paths.ts",
+    "packages/vite-plugin/tests/integration/plugin.integration.test.ts",
+    "packages/vite-plugin/tests/unit/plugin.test.ts"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "9f3822a80e47",
+  "token_usage": {
+    "input_tokens": 278399,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5519856,
+    "output_tokens": 70655,
+    "api_call_count": 31
+  },
+  "session_token_usage": {
+    "input_tokens": 278399,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5519856,
+    "output_tokens": 70655,
+    "api_call_count": 31
+  },
+  "redaction": {
+    "replacements": 1,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "summary": {
+    "intent": "Fix a set of bugs in the Vite plugin and Storybook session packages of the caliper monorepo, adding regression tests and a changeset.",
+    "outcome": "Edits were made across vite-plugin (docgen-info.ts, index.ts, paths.ts) and storybook (session.ts), with unit and integration regression tests and a changeset added. Cargo fmt, clippy and the caliper-docgen-core test suite were run, but the transcript does not show their results, so the final pass/fail status is unconfirmed.",
+    "learnings": {
+      "repo": [
+        "The monorepo mixes TypeScript packages (packages/vite-plugin, packages/storybook) with a Rust crate (caliper-docgen-core), so changes touching docgen may need both JS tests and cargo checks.",
+        "Changes are tracked with changesets (.changeset/*.md); a single changeset (vite-and-storybook-fixes.md) covered fixes in both packages.",
+        "Rust verification sequence used: cargo fmt --check, cargo clippy, cargo test -p caliper-docgen-core --offline.",
+        "The vite-plugin package keeps tests split into tests/unit and tests/integration directories; the storybook package uses tests/unit."
+      ],
+      "code": [
+        {
+          "path": "packages/vite-plugin/src/paths.ts",
+          "finding": "Path handling was modified as part of the fixes; likely a source of path normalization bugs in the plugin."
+        },
+        {
+          "path": "packages/vite-plugin/src/docgen-info.ts",
+          "finding": "Docgen info generation was changed, and it is covered by new plugin unit and integration tests."
+        },
+        {
+          "path": "packages/storybook/src/session.ts",
+          "finding": "Session logic was fixed and a regression test added in tests/unit/session.test.ts."
+        }
+      ],
+      "workflow": [
+        "Extensive read-only exploration (about 40 file reads) preceded any edits, followed by a batch of edits and then regression tests.",
+        "Waited for cargo check to finish before adding tests, since long-running builds block the follow-up steps.",
+        "Used --offline for cargo test to avoid network dependency."
+      ]
+    },
+    "friction": [
+      "Cargo builds and the full caliper-docgen-core test suite were slow, requiring waits between steps.",
+      "The transcript shows no tool output, so the outcomes of the lint and test runs cannot be verified."
+    ],
+    "open_items": [
+      "Confirm that cargo fmt, clippy and the full test suite passed.",
+      "Confirm the JS/TS tests for vite-plugin and storybook pass, since no run of them is visible.",
+      "The changeset content and version bump levels should be reviewed before release."
+    ]
+  }
+}
