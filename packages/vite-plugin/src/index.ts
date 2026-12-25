@@ -2,9 +2,15 @@ import type { Plugin, ResolvedConfig, ViteDevServer, HotUpdateOptions, Environme
 import * as napi from 'caliper-docgen-napi'
 import type { ExtractionOutput, IncrementalUpdate, RdtComponentDoc } from 'caliper-docgen-napi'
 import { DiagnosticReporter } from './diagnostics.js'
-import { ComponentFiles, docgenAssignments, invalidateDeclaringModules } from './docgen-info.js'
+import {
+  ComponentFiles,
+  docgenAssignments,
+  extractExportBindings,
+  invalidateDeclaringModules,
+  jsonExpression,
+} from './docgen-info.js'
 import { toNapiOptions, type CaliperDocgenOptions } from './options.js'
-import { isAbsolute, toPosix } from './paths.js'
+import { isInsideDir, normalizePath, resolvePath } from './paths.js'
 import { assertSchemaVersion, expandDiagnostics } from './schema.js'
 import { changeFailure, updatePayload } from './update.js'
 import { assertValidOptions } from './validate.js'
@@ -21,7 +27,8 @@ export type { DiagnosticLevel } from './diagnostics.js'
 
 export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
   assertValidOptions(options)
-  let sessionId: number
+  let sessionId: number | undefined
+  let closed = false
   let root: string
   let command: 'build' | 'serve' | undefined
   // `vite build --watch`: Rollup's buildEnd hook fires once per rebuild, not
@@ -45,15 +52,22 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
   const napiOptions = () => toNapiOptions(options, resolvedSrcDirs)
 
   function isSrcFile(file: string): boolean {
-    const posix = toPosix(file)
+    const normalized = resolvePath(root, file)
     return (
-      (posix.endsWith('.tsx') || posix.endsWith('.ts')) && resolvedSrcDirs.some((dir) => posix.startsWith(`${dir}/`))
+      (normalized.endsWith('.tsx') || normalized.endsWith('.ts')) &&
+      resolvedSrcDirs.some((dir) => isInsideDir(normalized, dir))
     )
   }
 
   /** A source file, or a tsconfig, `package.json` or lockfile whose change rebuilds the session. */
   function isTrackedFile(file: string): boolean {
-    return isSrcFile(file) || napi.isResolutionConfig(sessionId, file)
+    return isSrcFile(file) || napi.isResolutionConfig(sessionId!, file)
+  }
+
+  function closeSessionOnce(): void {
+    if (closed || sessionId === undefined) return
+    closed = true
+    napi.closeSession(sessionId)
   }
 
   /** Runs `task` after every earlier one has finished, failed or not. */
@@ -73,7 +87,7 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
 
   /** Applies one file change to the session; `undefined` when it produced no new revision. */
   async function applyChange(file: string): Promise<IncrementalUpdate | undefined> {
-    const json = await napi.extractFileIncremental(file, sessionId, napiOptions())
+    const json = await napi.extractFileIncremental(file, sessionId!, napiOptions())
     const update = assertSchemaVersion(JSON.parse(json) as IncrementalUpdate, 'update')
     if (update.revision <= latestRevision) return undefined
     latestRevision = update.revision
@@ -89,25 +103,15 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
 
     configResolved(config: ResolvedConfig) {
       ;({ root, command } = config)
-      root = toPosix(root)
+      root = normalizePath(root)
       if (config.logger)
         reporter = new DiagnosticReporter(options.logLevel ?? 'warn', config.logger, options.onDiagnostic)
       isWatchBuild = command === 'build' && Boolean(config.build?.watch)
-      // A trailing slash (relative `'src/'`, or an already-absolute dir
-      // ending in `/`) must be stripped here — isSrcFile's `startsWith(`${dir}/`)`
-      // check would otherwise require a double slash no real file path has,
-      // silently excluding every file under that srcDir from HMR.
-      resolvedSrcDirs = options.srcDirs.map((dir) => {
-        const posix = toPosix(dir)
-        const abs = isAbsolute(posix) ? posix : `${root}/${posix}`
-        return abs.endsWith('/') ? abs.slice(0, -1) : abs
-      })
-      // sessionId is foundational to every other hook, so a failure here
-      // can't be swallowed — log for discoverability, then rethrow so Vite's
-      // own config-resolution fails loudly instead of every later hook
-      // failing confusingly against an undefined sessionId.
+      resolvedSrcDirs = options.srcDirs.map((dir) => resolvePath(root, dir))
+      // sessionId is foundational to every other hook, so log and rethrow on createSession failure.
       try {
         sessionId = napi.createSession(napiOptions())
+        closed = false
       } catch (error) {
         console.error('[caliper-docgen] createSession failed:', error)
         throw error
@@ -122,7 +126,7 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
         // Source files no bundle module imports must still trigger a rebuild, since the docs come from them, and so must
         // the configuration that decides how their imports resolve.
         for (const dir of resolvedSrcDirs) this.addWatchFile(dir)
-        for (const file of napi.resolutionConfigFiles(sessionId)) this.addWatchFile(file)
+        for (const file of napi.resolutionConfigFiles(sessionId!)) this.addWatchFile(file)
         const results = await Promise.all(pendingWatchChanges)
         const failures = results.filter(Boolean)
         pendingWatchChanges = []
@@ -132,7 +136,7 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
       // A watch rebuild reuses the session; its changes arrived through watchChange.
       if (extracted) return
       try {
-        const json = await napi.initializeSession(sessionId, napiOptions())
+        const json = await napi.initializeSession(sessionId!, napiOptions())
         const output = assertSchemaVersion(JSON.parse(json) as ExtractionOutput, 'output')
         reporter.report(expandDiagnostics(output.diagnostics, output.nameLists))
         componentFiles.index(output)
@@ -160,16 +164,11 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
     },
 
     configureServer(server: ViteDevServer) {
-      // Vite guarantees configResolved fires before configureServer;
-      // sessionId and resolvedSrcDirs are safe to use here.
-      //
-      // This hook must return its teardown function synchronously — it can't
-      // be `async` or `await` the extraction here without breaking that
-      // contract, so the fire-and-forget .then()/.catch() chain below is
-      // intentional, not an oversight.
+      // Vite guarantees configResolved fires before configureServer; sessionId and resolvedSrcDirs are safe here.
+      // Cold extraction runs in the background so server startup is not blocked; hotUpdate and load await initPromise.
       /* oxlint-disable promise/prefer-await-to-then, promise/always-return, promise/prefer-await-to-callbacks */
       initPromise = napi
-        .initializeSession(sessionId, napiOptions())
+        .initializeSession(sessionId!, napiOptions())
         .then((json) => {
           const output = assertSchemaVersion(JSON.parse(json) as ExtractionOutput, 'output')
           reporter.report(expandDiagnostics(output.diagnostics, output.nameLists))
@@ -184,12 +183,9 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
 
       // A tsconfig, `package.json` or lockfile above the source directories changes how every import resolves; its
       // change reaches hotUpdate like a source file's and rebuilds the session there.
-      server.watcher.add(napi.resolutionConfigFiles(sessionId))
-
-      // buildEnd isn't called in dev mode — this is the only reliable cleanup hook.
-      return () => {
-        napi.closeSession(sessionId)
-      }
+      server.watcher.add(napi.resolutionConfigFiles(sessionId!))
+      // Do NOT return a function here: Vite executes functions returned from configureServer as post-middleware hooks
+      // during createServer() startup, not on shutdown. Server shutdown closes the session in buildEnd().
     },
 
     async hotUpdate(opts: HotUpdateOptions) {
@@ -249,15 +245,24 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
       order: 'post',
       async handler(code: string, id: string) {
         if (!options.injectDocgenInfo) return
-        const [file = id] = id.split('?', 1)
-        if (!isSrcFile(file)) return
+        const [rawFile = id] = id.split('?', 1)
+        if (!isSrcFile(rawFile)) return
+        const file = resolvePath(root, rawFile)
         if (initPromise) await initPromise
         // Changes still being applied land first, so a module transformed after a save carries the saved docs.
         await inOrder(async () => {})
         const keys = componentFiles.keysIn(file)
-        if (keys.length === 0) return
-        const docs = JSON.parse(napi.sessionDocgenInfo(sessionId, keys)) as Record<string, RdtComponentDoc>
-        const assignments = docgenAssignments(docs)
+        if (keys.length === 0 || typeof this.parse !== 'function') return
+        let ast: ReturnType<typeof this.parse>
+        try {
+          ast = this.parse(code)
+        } catch {
+          return
+        }
+        const bindings = extractExportBindings(ast)
+        const exportsByKey = new Map(keys.map((key) => [key, componentFiles.exportsOf(key)]))
+        const docs = JSON.parse(napi.sessionDocgenInfo(sessionId!, keys)) as Record<string, RdtComponentDoc>
+        const assignments = docgenAssignments(docs, exportsByKey, bindings)
         if (!assignments) return
         return { code: `${code}\n${assignments}\n`, map: null }
       },
@@ -273,26 +278,20 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
       if (id !== RESOLVED_VIRTUAL_ID) return
       if (initPromise) await initPromise
       try {
-        return `export default ${await napi.initializeSession(sessionId, napiOptions())}`
+        return `export default ${jsonExpression(await napi.initializeSession(sessionId!, napiOptions()))}`
       } catch (error) {
         this.error(`[caliper-docgen] extraction failed: ${String(error)}`)
       }
     },
 
     buildEnd() {
-      // In `vite build --watch`, this fires once per rebuild (Rollup's own
-      // build-hook contract), not once at process shutdown. Closing here
-      // would make every rebuild after the first auto-vivify a brand new
-      // session on its next buildStart (the Rust binding creates one for
-      // any unrecognized/closed session id) — silently losing all
-      // incremental-cache benefit on every rebuild. closeWatcher below is
-      // the correct once-per-process hook for the watch-build case.
+      // In `vite build --watch`, buildEnd fires once per rebuild; closeWatcher handles process shutdown.
       if (isWatchBuild) return
-      napi.closeSession(sessionId)
+      closeSessionOnce()
     },
 
     closeWatcher() {
-      napi.closeSession(sessionId)
+      closeSessionOnce()
     },
   }
 }

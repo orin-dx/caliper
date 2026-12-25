@@ -53,14 +53,23 @@ describe('DocgenSession.find', () => {
     expect(session.keyOfExport(join(src, 'Menu.tsx'), 'Missing')).toBeUndefined()
   })
 
-  it('follows a barrel to the one component with the exported name, and gives up when two share it', async () => {
+  it('returns undefined for an unindexed file instead of guessing by global display name', async () => {
     const session = await sessionWith({
       Button: entry('Button', join(src, 'Button.tsx')),
       'Tab (a/Tab.tsx)': entry('Tab', join(src, 'a', 'Tab.tsx')),
       'Tab (b/Tab.tsx)': entry('Tab', join(src, 'b', 'Tab.tsx')),
     })
-    expect(session.keyOf(join(src, 'index.ts'), 'Button')).toBe('Button')
+    expect(session.keyOf(join(src, 'index.ts'), 'Button')).toBeUndefined()
     expect(session.keyOf(join(src, 'index.ts'), 'Tab')).toBeUndefined()
+  })
+
+  it('does not match an unrelated local component for an external node_modules import with the same displayName', async () => {
+    const session = await sessionWith({
+      Unrelated: entry('Button', join(src, 'Unrelated.tsx'), ['Unrelated']),
+    })
+    const external = join('/project', 'node_modules', 'external-ui', 'Button.tsx')
+    expect(session.keyOf(external, 'Button')).toBeUndefined()
+    expect(session.resolveExport(external, 'Button', 'Button')).toBeUndefined()
   })
 
   it('answers a default export among several components in the file', async () => {

@@ -203,13 +203,11 @@ export class DocgenSession {
   }
 
   /**
-   * The key of the component `exportName` names in `path`. A path with no components is a barrel that re-exports them,
-   * which `exports` does not record, so it falls back to the one component with that display name.
+   * The key of the component `exportName` names in `path`, or `undefined` when `path` has no matching export in the
+   * session so unindexed or external modules fall back instead of matching an unrelated component by display name.
    */
   keyOf(path: string, exportName: string): string | undefined {
-    const { byFile, byName } = this.lookups()
-    if (byFile.has(resolve(path))) return this.keyOfExport(path, exportName)
-    return exportName === 'default' ? undefined : only(byName.get(exportName))
+    return this.keyOfExport(path, exportName)
   }
 
   /**

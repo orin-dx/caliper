@@ -215,7 +215,8 @@ export function Button({ label, disabled = false }: ButtonProps) {
     })) as any
 
     const code: string = result[0].output[0].code
-    expect(code).toContain('displayName: "Button"')
+    const { default: docs } = await import(`data:text/javascript,${encodeURIComponent(code)}`)
+    expect(docs.components.Button.displayName).toBe('Button')
   })
 
   it('assigns __docgenInfo to each component in a production build with injectDocgenInfo', async () => {
