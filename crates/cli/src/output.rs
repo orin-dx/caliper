@@ -79,6 +79,18 @@ pub fn print_diagnostics(diagnostics: &[caliper_docgen_core::types::Diagnostic])
     write_diagnostics(&mut std::io::stderr().lock(), diagnostics).ok();
 }
 
+/// Writes only `Error`-severity diagnostics to stderr (used under `--quiet` and when `inspect` exits non-zero).
+pub fn print_error_diagnostics(diagnostics: &[caliper_docgen_core::types::Diagnostic]) {
+    let errors: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| matches!(d.severity, caliper_docgen_core::types::DiagnosticSeverity::Error))
+        .cloned()
+        .collect();
+    if !errors.is_empty() {
+        write_diagnostics(&mut std::io::stderr().lock(), &errors).ok();
+    }
+}
+
 fn write_diagnostics(
     w: &mut impl std::io::Write,
     diagnostics: &[caliper_docgen_core::types::Diagnostic],

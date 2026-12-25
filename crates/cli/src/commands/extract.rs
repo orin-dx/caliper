@@ -3,7 +3,7 @@ use std::io::Write;
 use miette::{IntoDiagnostic, Result, WrapErr};
 
 use crate::config::{BuildOptionsArgs, build_options};
-use crate::output::{print_diagnostics, print_summary, write_atomic};
+use crate::output::{print_diagnostics, print_error_diagnostics, print_summary, write_atomic};
 
 /// Returns the process exit code (0 = success, 2 = extraction reported an
 /// error-severity diagnostic) rather than calling `std::process::exit`
@@ -43,6 +43,7 @@ pub fn cmd_extract(args: crate::ExtractArgs, quiet: bool, config_path: Option<&s
         None
     };
 
+    let started_at = std::time::Instant::now();
     let timeout = std::time::Duration::from_millis(args.semantic_timeout_ms);
     let mut started = Prestarted::default();
     let mut output = match options.checker {
@@ -72,6 +73,7 @@ pub fn cmd_extract(args: crate::ExtractArgs, quiet: bool, config_path: Option<&s
         };
         apply_semantic_backend(&options, timeout, resolver, None, Pass::Extract(started), &mut output);
     }
+    output.stats.duration_ms = u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
 
     if let Some(pb) = pb {
         pb.finish_and_clear();
@@ -83,8 +85,10 @@ pub fn cmd_extract(args: crate::ExtractArgs, quiet: bool, config_path: Option<&s
         caliper_docgen_core::pipeline::write_extraction_output_json(&output, &mut stdout).into_diagnostic()?;
         writeln!(stdout).and_then(|()| stdout.flush()).into_diagnostic()?;
     } else {
-        if !quiet {
-            print_summary(&output, quiet);
+        if quiet {
+            print_error_diagnostics(&output.diagnostics);
+        } else {
+            print_summary(&output, false);
             print_diagnostics(&output.diagnostics);
         }
 

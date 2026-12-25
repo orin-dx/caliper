@@ -2,7 +2,7 @@ use miette::Result;
 
 use crate::commands::extract::apply_checker;
 use crate::config::{BuildOptionsArgs, build_options};
-use crate::output::print_component;
+use crate::output::{print_component, print_error_diagnostics};
 
 pub fn cmd_inspect(args: crate::InspectArgs, config_path: Option<&str>) -> Result<i32> {
     let options = build_options(BuildOptionsArgs {
@@ -28,7 +28,11 @@ pub fn cmd_inspect(args: crate::InspectArgs, config_path: Option<&str>) -> Resul
     })?;
 
     print_component(component);
-    Ok(output.exit_code(false))
+    let exit_code = output.exit_code(false);
+    if exit_code != 0 {
+        print_error_diagnostics(&output.diagnostics);
+    }
+    Ok(exit_code)
 }
 
 #[cfg(test)]

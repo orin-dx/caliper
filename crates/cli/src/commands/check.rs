@@ -2,7 +2,7 @@ use miette::{IntoDiagnostic, Result};
 
 use crate::commands::extract::apply_checker;
 use crate::config::{BuildOptionsArgs, build_options};
-use crate::output::{print_diagnostics, print_summary};
+use crate::output::{print_diagnostics, print_error_diagnostics, print_summary};
 
 /// Returns the process exit code (0 = clean, 1 = --strict and warnings found,
 /// 2 = errors found) rather than calling `std::process::exit` directly — see
@@ -19,13 +19,17 @@ pub fn cmd_check(args: crate::CheckArgs, quiet: bool, config_path: Option<&str>)
         no_load_dependencies: args.no_load_dependencies,
         collapse_inherited_props: args.collapse_inherited_props.map(Into::into),
     })?;
+    let started_at = std::time::Instant::now();
     let mut output = caliper_docgen_core::pipeline::extract(&options);
     apply_checker(&options, args.no_checker, None, &mut output);
+    output.stats.duration_ms = u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
 
     if args.json {
         println!("{}", serde_json::to_string(&output.diagnostics).into_diagnostic()?);
-    } else if !quiet {
-        print_summary(&output, quiet);
+    } else if quiet {
+        print_error_diagnostics(&output.diagnostics);
+    } else {
+        print_summary(&output, false);
         print_diagnostics(&output.diagnostics);
     }
 
