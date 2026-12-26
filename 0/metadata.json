@@ -1,0 +1,92 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MASYMY4BPRPJGRCX2AWTAT53",
+  "session_id": "689b887e-917c-4207-89f7-4100bacaea1d",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-26T19:53:43.237324Z",
+  "branch": "fix/local-type-scoping",
+  "checkpoints_count": 2,
+  "files_touched": [
+    ".changeset/lexical-scope-isolation.md",
+    "crates/core/src/extractor/interface.rs",
+    "crates/core/src/extractor/mod.rs",
+    "crates/core/src/extractor/scope_tests.rs",
+    "crates/core/src/extractor/visit.rs",
+    "crates/core/src/extractor/wrapper.rs",
+    "crates/core/src/named_type_index.rs",
+    "crates/core/src/pipeline/mod.rs",
+    "crates/core/src/resolver/alias.rs",
+    "crates/core/src/resolver/callee.rs",
+    "crates/core/src/resolver/import.rs",
+    "crates/core/src/resolver/mod.rs",
+    "crates/core/src/resolver/named.rs",
+    "crates/core/src/resolver/precedence.rs",
+    "crates/core/src/resolver/primitives.rs",
+    "crates/core/src/resolver/substitute.rs",
+    "crates/core/src/resolver/template.rs",
+    "crates/core/src/types/collected.rs",
+    "crates/core/tests/lexical_scope_isolation.rs",
+    "docs/edge-cases.md"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "e182b761a61e",
+  "checkpoint_transcript_start": 867,
+  "transcript_lines_at_start": 867,
+  "token_usage": {
+    "input_tokens": 21206,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1090882,
+    "output_tokens": 2539,
+    "api_call_count": 7
+  },
+  "session_token_usage": {
+    "input_tokens": 2080189,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 74375979,
+    "output_tokens": 166710,
+    "api_call_count": 323
+  },
+  "redaction": {
+    "replacements": 15,
+    "layers": {
+      "betterleaks": 5,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 10,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 9
+  },
+  "summary": {
+    "intent": "Fix a bug in the caliper-docgen-core crate where locally scoped types were not properly isolated by lexical scope (branch fix/local-type-scoping), including tests, docs, and a changeset.",
+    "outcome": "Broad changes were made across the extractor, resolver, and type-index modules, with new scope tests, an integration test, an edge-cases doc update, and a changeset added. The session ended while waiting for the snapshot and unit tests to finish, so the fix is not confirmed as passing.",
+    "learnings": {
+      "repo": [
+        "Core crate is organized into extractor/, resolver/ (alias, callee, import, named, precedence, primitives, substitute, template), pipeline/, types/, and named_type_index.rs; lexical scoping changes touch all of these layers.",
+        "Changes are expected to ship with a changeset file in .changeset/ and edge-case documentation in docs/edge-cases.md.",
+        "The crate uses snapshot tests alongside unit tests, and scope tests live in extractor/scope_tests.rs with an integration test in crates/core/tests/lexical_scope_isolation.rs."
+      ],
+      "code": [],
+      "workflow": [
+        "Long-running snapshot and unit test runs were handled by scheduling a follow-up check rather than blocking.",
+        "Progress was tracked with update_steps calls at the start and during the work."
+      ]
+    },
+    "friction": [
+      "The transcript has no tool outputs, so the results of the test runs and any failures are unknown.",
+      "Test suite run time for caliper-docgen-core snapshot and unit tests required waiting on completion."
+    ],
+    "open_items": [
+      "Confirm that the caliper-docgen-core snapshot and unit tests pass on fix/local-type-scoping.",
+      "Review snapshot diffs for any unintended changes caused by the scope isolation changes.",
+      "The changes touch many resolver and extractor files, so a careful review before merge is warranted."
+    ]
+  }
+}

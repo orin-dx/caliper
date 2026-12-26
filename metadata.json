@@ -1,0 +1,58 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MASYMY4BPRPJGRCX2AWTAT53",
+  "strategy": "manual-commit",
+  "branch": "fix/local-type-scoping",
+  "checkpoints_count": 2,
+  "files_touched": [
+    ".changeset/lexical-scope-isolation.md",
+    "crates/core/src/extractor/interface.rs",
+    "crates/core/src/extractor/mod.rs",
+    "crates/core/src/extractor/scope_tests.rs",
+    "crates/core/src/extractor/visit.rs",
+    "crates/core/src/extractor/wrapper.rs",
+    "crates/core/src/named_type_index.rs",
+    "crates/core/src/pipeline/mod.rs",
+    "crates/core/src/resolver/alias.rs",
+    "crates/core/src/resolver/callee.rs",
+    "crates/core/src/resolver/import.rs",
+    "crates/core/src/resolver/mod.rs",
+    "crates/core/src/resolver/named.rs",
+    "crates/core/src/resolver/precedence.rs",
+    "crates/core/src/resolver/primitives.rs",
+    "crates/core/src/resolver/substitute.rs",
+    "crates/core/src/resolver/template.rs",
+    "crates/core/src/types/collected.rs",
+    "crates/core/tests/lexical_scope_isolation.rs",
+    "docs/edge-cases.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 21206,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1090882,
+    "output_tokens": 2539,
+    "api_call_count": 7
+  },
+  "redaction": {
+    "replacements": 15,
+    "layers": {
+      "betterleaks": 5,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 10,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
