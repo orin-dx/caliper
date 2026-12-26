@@ -1,0 +1,68 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MASYDETJWC5W2MWXDS73EPSR",
+  "session_id": "689b887e-917c-4207-89f7-4100bacaea1d",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-26T19:49:36.451218Z",
+  "branch": "ci/release-single-macos-runner",
+  "checkpoints_count": 2,
+  "files_touched": [
+    ".github/workflows/callisto-release.yml"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "df547e33025d",
+  "checkpoint_transcript_start": 838,
+  "transcript_lines_at_start": 838,
+  "token_usage": {
+    "input_tokens": 171401,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1317023,
+    "output_tokens": 3262,
+    "api_call_count": 10
+  },
+  "session_token_usage": {
+    "input_tokens": 2058983,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 73285097,
+    "output_tokens": 164171,
+    "api_call_count": 316
+  },
+  "redaction": {
+    "replacements": 15,
+    "layers": {
+      "betterleaks": 5,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 10,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 9
+  },
+  "summary": {
+    "intent": "The user asked to continue prior work, which appears to involve the CI/release pipeline for a project called Callisto.",
+    "outcome": "The only recorded change is a modification to .github/workflows/callisto-release.yml. The transcript has no tool output or message content, so whether the change worked or was verified is unknown.",
+    "learnings": {
+      "repo": [
+        "The repo has a GitHub Actions release workflow at .github/workflows/callisto-release.yml."
+      ],
+      "code": [],
+      "workflow": [
+        "The session used run_command and update_steps tools to track progress, and ran many shell commands before and after the workflow edit."
+      ]
+    },
+    "friction": [
+      "The transcript has no tool outputs or conversation text, so blockers and errors cannot be identified."
+    ],
+    "open_items": [
+      "Confirm the callisto-release.yml changes are correct, for example by a test run or dry run of the workflow.",
+      "The state of the work being continued is not visible, so any remaining steps are unknown."
+    ]
+  }
+}
