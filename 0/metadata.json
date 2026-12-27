@@ -1,0 +1,87 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAWA7D28SE0MHHB9FYBXJAC3",
+  "session_id": "689b887e-917c-4207-89f7-4100bacaea1d",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T17:54:32.095171Z",
+  "branch": "fix/local-type-scoping",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/core/src/extractor/interface.rs",
+    "crates/core/src/named_type_index.rs",
+    "crates/core/src/resolver/callee.rs",
+    "crates/core/src/resolver/chain.rs",
+    "crates/core/src/resolver/collected.rs",
+    "crates/core/src/resolver/func.rs",
+    "crates/core/src/resolver/mod.rs",
+    "crates/core/src/resolver/named.rs",
+    "crates/core/src/resolver/precedence.rs",
+    "crates/core/src/resolver/primitives.rs",
+    "crates/core/src/resolver/substitute.rs",
+    "crates/core/src/resolver/template.rs",
+    "crates/core/src/types/collected.rs",
+    "crates/core/tests/lexical_scope_isolation.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "9071003ab669",
+  "previous_checkpoint_id": "01MAW9JYWNS46XKN9ZRYRRYS0G",
+  "checkpoint_transcript_start": 1073,
+  "transcript_lines_at_start": 1073,
+  "token_usage": {
+    "input_tokens": 965595,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 16066999,
+    "output_tokens": 39184,
+    "api_call_count": 40
+  },
+  "session_token_usage": {
+    "input_tokens": 3730420,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 109588245,
+    "output_tokens": 285821,
+    "api_call_count": 433
+  },
+  "redaction": {
+    "replacements": 17,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 10,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 11
+  },
+  "summary": {
+    "intent": "Refactor or extend the Rust core crate's type resolver (resolver/*, named_type_index, extractor/interface, types/collected) and add a lexical scope isolation test, apparently to ensure named types resolve correctly within their lexical scope.",
+    "outcome": "A broad set of edits was made across 14 files in crates/core, including a new test file crates/core/tests/lexical_scope_isolation.rs, with iterative edit-and-run cycles. The transcript contains no tool outputs, so the final pass/fail state of builds and tests cannot be confirmed.",
+    "learnings": {
+      "repo": [
+        "The resolver is split into many submodules under crates/core/src/resolver (callee, chain, collected, func, named, precedence, primitives, substitute, template, mod), so changes to resolution semantics tend to touch several of them together.",
+        "Resolver behavior depends on crates/core/src/named_type_index.rs, crates/core/src/types/collected.rs, and crates/core/src/extractor/interface.rs, so changes to scoping often ripple into extraction and index code.",
+        "Integration-style tests live in crates/core/tests/ (e.g. lexical_scope_isolation.rs)."
+      ],
+      "code": [],
+      "workflow": [
+        "The session followed a read-heavy exploration phase (many read_file calls) before a long series of small edits, each interleaved with run_command invocations, which looks like a compile/test feedback loop.",
+        "An update_steps tool was used near the end to track progress against a plan."
+      ]
+    },
+    "friction": [
+      "The transcript lacks tool inputs and outputs, so specific errors, failures, and blockers cannot be identified.",
+      "The working directory is not a git repository, so there is no diff or history to verify what changed."
+    ],
+    "open_items": [
+      "Confirm that the full build and test suite pass after the multi-file resolver changes.",
+      "Verify the new lexical_scope_isolation test covers the intended isolation cases.",
+      "Initialize version control or otherwise review the changes, since there is no git history in this directory."
+    ]
+  }
+}
