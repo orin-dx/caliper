@@ -1,0 +1,1 @@
+Let's look at all the recent findings and the current ones and understand the patterns. Should we address issus systemically and comprejhensively? Are there semantic model or architecture changes we should make? Understand these deeply and address the issues appropriately please.
