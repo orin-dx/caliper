@@ -138,7 +138,10 @@ pub(super) fn resolve_indexed_access(
     // A substituted argument (`T["_output"]` with `T = Parsed`) is looked up where it was written.
     match (obj, key) {
         (CollectedType::AtFile { file, inner }, _) => {
-            return resolve_indexed_access(inner, key, file, ctx, state, depth);
+            let site = state.enter_declared_in(&DeclarationScope::default());
+            let resolved = resolve_indexed_access(inner, key, file, ctx, state, depth);
+            state.leave_declared_in(site);
+            return resolved;
         }
         (_, CollectedType::AtFile { inner, .. }) => {
             return resolve_indexed_access(obj, inner, consuming_file, ctx, state, depth);
@@ -156,19 +159,16 @@ pub(super) fn resolve_indexed_access(
 
     // The member as its declaration reads, ancestors and type arguments included: React's `CSSProperties` reaches
     // csstype's `Property.ZIndex` when dependencies are loaded.
-    if !key_str.is_empty() {
-        let marked = super::substitute::mark_type_params(state, obj);
-        if let Some((found, scope)) =
-            super::evaluate::member_declared(&marked, key_str, consuming_file, state.declared_in.as_deref(), ctx, 0)
-        {
-            // The member's type is read where its declaration is, not where the access is written.
-            let site = scope.as_ref().map(|scope| state.enter_declared_in(scope));
-            let resolved = resolve_collected_type(&found.0, &found.1, ctx, state, depth + 1);
-            if let Some(site) = site {
-                state.leave_declared_in(site);
-            }
-            return resolved;
-        }
+    let marked = (!key_str.is_empty()).then(|| super::substitute::mark_type_params(state, obj));
+    if let Some(marked_obj) = marked.as_deref()
+        && let Some((found, scope)) =
+            super::evaluate::member_declared(marked_obj, key_str, consuming_file, state.declared_in.as_deref(), ctx, 0)
+    {
+        // The member's type is read where its declaration is, not where the access is written.
+        let site = state.enter_declared_in(&scope);
+        let resolved = resolve_collected_type(&found.0, &found.1, ctx, state, depth + 1);
+        state.leave_declared_in(site);
+        return resolved;
     }
 
     // A shortcut for React's own types when their declarations aren't loaded (precedence).
@@ -234,7 +234,7 @@ pub(super) fn resolve_indexed_access(
     // the property from the type that gave (`getIndexedAccessType`). The members of a named type are its props chain,
     // the one an `extends` of the same type would read: `ComponentPropsWithoutRef<typeof Tooltip>` is `Tooltip`'s props
     // there, so it is here.
-    if let (CollectedType::Named { name, args }, false) = (obj, key_str.is_empty())
+    if let Some(CollectedType::Named { name, args }) = marked.as_deref()
         && let Some(found) = read_from_props_chain(name, args, key_str, consuming_file, ctx, state)
     {
         return found;

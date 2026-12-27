@@ -1390,7 +1390,20 @@ impl CollectedType {
     /// the name it returns. A type parameter or mapped key variable that shadows a name is left alone inside its scope.
     #[must_use]
     pub(crate) fn rename_named(&self, rename: &dyn Fn(&str) -> Option<TypeName>) -> CollectedType {
-        let all = |members: &[CollectedType]| members.iter().map(|m| m.rename_named(rename)).collect::<Vec<_>>();
+        self.rename_named_with(rename, false)
+    }
+
+    /// Same as [`Self::rename_named`], but stops at [`CollectedType::AtFile`] boundaries whose inner types belong to
+    /// another file or module scope.
+    #[must_use]
+    pub(crate) fn rename_named_in_file(&self, rename: &dyn Fn(&str) -> Option<TypeName>) -> CollectedType {
+        self.rename_named_with(rename, true)
+    }
+
+    fn rename_named_with(&self, rename: &dyn Fn(&str) -> Option<TypeName>, stop_at_file: bool) -> CollectedType {
+        let all = |members: &[CollectedType]| {
+            members.iter().map(|m| m.rename_named_with(rename, stop_at_file)).collect::<Vec<_>>()
+        };
         match self {
             CollectedType::Named { name, args } => {
                 CollectedType::Named { name: rename(name).unwrap_or_else(|| name.clone()), args: all(args) }
@@ -1400,17 +1413,28 @@ impl CollectedType {
             CollectedType::Tuple(elements) => CollectedType::Tuple(
                 elements
                     .iter()
-                    .map(|e| CollectedTupleElement { element_type: e.element_type.rename_named(rename), ..e.clone() })
+                    .map(|e| CollectedTupleElement {
+                        element_type: e.element_type.rename_named_with(rename, stop_at_file),
+                        ..e.clone()
+                    })
                     .collect(),
             ),
             CollectedType::TemplateLiteral(parts) => CollectedType::TemplateLiteral(all(parts)),
-            CollectedType::Array(inner) => CollectedType::Array(Box::new(inner.rename_named(rename))),
-            CollectedType::Readonly(inner) => CollectedType::Readonly(Box::new(inner.rename_named(rename))),
-            CollectedType::KeyOf(inner) => CollectedType::KeyOf(Box::new(inner.rename_named(rename))),
-            CollectedType::AtFile { file, inner } => {
-                CollectedType::AtFile { file: file.clone(), inner: Box::new(inner.rename_named(rename)) }
+            CollectedType::Array(inner) => {
+                CollectedType::Array(Box::new(inner.rename_named_with(rename, stop_at_file)))
             }
-            CollectedType::Object(fields) => CollectedType::Object(rename_fields(fields, rename)),
+            CollectedType::Readonly(inner) => {
+                CollectedType::Readonly(Box::new(inner.rename_named_with(rename, stop_at_file)))
+            }
+            CollectedType::KeyOf(inner) => {
+                CollectedType::KeyOf(Box::new(inner.rename_named_with(rename, stop_at_file)))
+            }
+            CollectedType::AtFile { .. } if stop_at_file => self.clone(),
+            CollectedType::AtFile { file, inner } => CollectedType::AtFile {
+                file: file.clone(),
+                inner: Box::new(inner.rename_named_with(rename, stop_at_file)),
+            },
+            CollectedType::Object(fields) => CollectedType::Object(rename_fields(fields, rename, stop_at_file)),
             CollectedType::Callable { signatures, fields } => CollectedType::Callable {
                 signatures: signatures
                     .iter()
@@ -1418,40 +1442,40 @@ impl CollectedType {
                         let scoped =
                             |name: &str| if s.type_params.iter().any(|p| p == name) { None } else { rename(name) };
                         CollectedSignature {
-                            params: s.params.iter().map(|p| p.rename_named(&scoped)).collect(),
-                            return_type: s.return_type.rename_named(&scoped),
+                            params: s.params.iter().map(|p| p.rename_named_with(&scoped, stop_at_file)).collect(),
+                            return_type: s.return_type.rename_named_with(&scoped, stop_at_file),
                             ..s.clone()
                         }
                     })
                     .collect(),
-                fields: rename_fields(fields, rename),
+                fields: rename_fields(fields, rename, stop_at_file),
             },
             CollectedType::IndexedAccess { obj, key } => CollectedType::IndexedAccess {
-                obj: Box::new(obj.rename_named(rename)),
-                key: Box::new(key.rename_named(rename)),
+                obj: Box::new(obj.rename_named_with(rename, stop_at_file)),
+                key: Box::new(key.rename_named_with(rename, stop_at_file)),
             },
             CollectedType::Function { type_params, params, param_names, param_kinds, return_type } => {
                 let scoped = |name: &str| if type_params.iter().any(|p| p == name) { None } else { rename(name) };
                 CollectedType::Function {
                     type_params: type_params.clone(),
-                    params: params.iter().map(|p| p.rename_named(&scoped)).collect(),
+                    params: params.iter().map(|p| p.rename_named_with(&scoped, stop_at_file)).collect(),
                     param_names: param_names.clone(),
                     param_kinds: param_kinds.clone(),
-                    return_type: Box::new(return_type.rename_named(&scoped)),
+                    return_type: Box::new(return_type.rename_named_with(&scoped, stop_at_file)),
                 }
             }
             CollectedType::Conditional { check, extends_type, true_type, false_type } => CollectedType::Conditional {
-                check: Box::new(check.rename_named(rename)),
-                extends_type: Box::new(extends_type.rename_named(rename)),
-                true_type: Box::new(true_type.rename_named(rename)),
-                false_type: Box::new(false_type.rename_named(rename)),
+                check: Box::new(check.rename_named_with(rename, stop_at_file)),
+                extends_type: Box::new(extends_type.rename_named_with(rename, stop_at_file)),
+                true_type: Box::new(true_type.rename_named_with(rename, stop_at_file)),
+                false_type: Box::new(false_type.rename_named_with(rename, stop_at_file)),
             },
             CollectedType::Mapped { param, key_type, value_type, optional } => {
                 let scoped = |name: &str| if param == name { None } else { rename(name) };
                 CollectedType::Mapped {
                     param: param.clone(),
-                    key_type: Box::new(key_type.rename_named(rename)),
-                    value_type: Box::new(value_type.rename_named(&scoped)),
+                    key_type: Box::new(key_type.rename_named_with(rename, stop_at_file)),
+                    value_type: Box::new(value_type.rename_named_with(&scoped, stop_at_file)),
                     optional: *optional,
                 }
             }
@@ -1481,16 +1505,17 @@ impl CollectedType {
 fn rename_fields(
     fields: &[CollectedObjectField],
     rename: &dyn Fn(&str) -> Option<TypeName>,
+    stop_at_file: bool,
 ) -> Vec<CollectedObjectField> {
     fields
         .iter()
         .map(|f| CollectedObjectField {
             name: f.name.clone(),
-            collected_type: f.collected_type.rename_named(rename),
+            collected_type: f.collected_type.rename_named_with(rename, stop_at_file),
             required: f.required,
             description: f.description.clone(),
             readonly: f.readonly,
-            index_key: f.index_key.as_ref().map(|key| Box::new(key.rename_named(rename))),
+            index_key: f.index_key.as_ref().map(|key| Box::new(key.rename_named_with(rename, stop_at_file))),
             tags: f.tags.clone(),
         })
         .collect()

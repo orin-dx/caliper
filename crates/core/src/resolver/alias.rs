@@ -332,7 +332,12 @@ pub(super) fn resolve_base_as_chain(
         // whatever file this call chain has been resolving relative to — e.g. a
         // type argument substituted from the caller's scope into a callee alias
         // declared in a different file. Switch file context and continue.
-        CollectedType::AtFile { file, inner } => resolve_base_as_chain(inner, file, mapping, ctx, state, depth),
+        CollectedType::AtFile { file, inner } => {
+            let site = state.enter_declared_in(&DeclarationScope::default());
+            let chain = resolve_base_as_chain(inner, file, mapping, ctx, state, depth);
+            state.leave_declared_in(site);
+            chain
+        }
         CollectedType::Intersection(members) => {
             resolve_intersection_chain(members, file_path, mapping, ctx, state, depth)
         }
@@ -381,11 +386,9 @@ pub(super) fn resolve_base_as_chain(
             if let Some(((reduced, reduced_file), scope)) =
                 super::evaluate::reduce_declared(&marked, file_path, state.declared_in.as_deref(), ctx, 0)
             {
-                let site = scope.as_ref().map(|scope| state.enter_declared_in(scope));
+                let site = state.enter_declared_in(&scope);
                 let chain = resolve_base_as_chain(&reduced, &reduced_file, mapping, ctx, state, depth + 1);
-                if let Some(site) = site {
-                    state.leave_declared_in(site);
-                }
+                state.leave_declared_in(site);
                 return chain;
             }
             let shared = shared_inline_keys(true_type, false_type, file_path, ctx);
@@ -418,11 +421,9 @@ pub(super) fn resolve_base_as_chain(
             if let Some(((reduced, reduced_file), scope)) =
                 super::evaluate::reduce_declared(&marked, file_path, state.declared_in.as_deref(), ctx, 0)
             {
-                let site = scope.as_ref().map(|scope| state.enter_declared_in(scope));
+                let site = state.enter_declared_in(&scope);
                 let chain = resolve_base_as_chain(&reduced, &reduced_file, mapping, ctx, state, depth + 1);
-                if let Some(site) = site {
-                    state.leave_declared_in(site);
-                }
+                state.leave_declared_in(site);
                 return chain;
             }
             unusable_props_base(base, file_path, state)

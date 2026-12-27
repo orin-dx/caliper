@@ -209,7 +209,10 @@ pub(super) fn resolve_props_chain(
         ) {
             let members = selected
                 .into_iter()
-                .map(|(inner, file)| CollectedType::AtFile { file, inner: Box::new(inner) })
+                .map(|(inner, file, scope)| CollectedType::AtFile {
+                    inner: Box::new(super::evaluate::pin_local_type(&inner, &file, &scope, ctx)),
+                    file,
+                })
                 .collect();
             return resolve_type_alias_chain(
                 &CollectedTypeAlias::Union { members, file_path: consuming_file.to_owned() },

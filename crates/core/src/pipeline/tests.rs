@@ -5247,3 +5247,87 @@ fn discover_warns_on_skipped_symlinked_directory_unless_excluded() {
         diag.file
     );
 }
+
+#[test]
+fn evaluator_preserves_scope_across_at_file_extract_displayed_member_and_indexed_shadowing() {
+    let tmp = TempDir::new().unwrap();
+    install_stub_typescript(tmp.path());
+    write_file(
+        &tmp,
+        "App.tsx",
+        r#"
+import * as React from "react";
+interface Row { moduleTag: "mod" }
+interface Box<T> { value: T }
+interface ModA { kind: "a"; modOnly: string }
+interface ModB { kind: "b"; other: number }
+type ModUnion = ModA | ModB;
+interface Size { a: "mod-size" }
+interface Variant { size: Size["a"] }
+interface Cond { md: string }
+type Wrap<V> = V | Array<V | null> | { [K in keyof Cond]?: Wrap<V> };
+interface Shadowed { id: string }
+interface Wrapper<X> { id: X }
+
+// 1. Indexed access on shadowing type parameter must not fall back to module `Shadowed` via props chain.
+export function IndexedShadow<Shadowed>(props: { a: Shadowed["id"]; b: Wrapper<Shadowed>["id"] }) {
+    return <div />;
+}
+
+// 2. Chained displayed_arg indexed access in a local scope must keep same-file module `Size`, not local `Size`.
+function makeDisplayed() {
+    interface Size { a: "local-size" }
+    interface Props { v: Wrap<Variant["size"]>; local: Size["a"] }
+    return (props: Props) => <div />;
+}
+export const Displayed = makeDisplayed();
+
+// 3. Extract over same-file module union inside a local scope with shadowing `ModA` must pick and resolve module `ModA`.
+function makeExtracted() {
+    interface ModA { kind: "a"; localOnly: number }
+    interface Props extends Extract<ModUnion, { kind?: "a" }> {}
+    return (props: Props) => <div />;
+}
+export const Extracted = makeExtracted();
+
+// 4. Generic factory with local `Row` receiving same-file module `Row` / `{ item: Row }` via `AtFile` must not leak local `Row`.
+function makeFactory<U>() {
+    interface Row { moduleTag: "local" }
+    return (props: { tag: U["item"]["moduleTag"]; boxed: Box<U["item"]>["value"]["moduleTag"] }) => <div />;
+}
+export const FromFactory = makeFactory<{ item: Row }>();
+"#,
+    );
+    let options = PipelineOptions {
+        src_dirs: vec![Utf8PathBuf::from_path_buf(tmp.path().to_owned()).unwrap()],
+        cache_dir: Some(Utf8PathBuf::from_path_buf(tmp.path().join("cache")).unwrap()),
+        ..Default::default()
+    };
+    let output = extract(&options);
+
+    // 1. IndexedShadow
+    let indexed = &output.components["IndexedShadow"].props;
+    assert!(
+        matches!(
+            &indexed["a"].prop_type,
+            PropType::Opaque(d) if matches!(d.reason(), OpaqueReason::IndexedAccess { .. })
+        ),
+        "expected opaque indexed access for Shadowed['id'], got {:?}",
+        indexed["a"].prop_type
+    );
+    assert_eq!(indexed["b"].prop_type, PropType::Named { name: "Shadowed".into(), args: vec![] });
+
+    // 2. Displayed
+    let displayed = &output.components["Displayed"].props;
+    assert_eq!(displayed["v"].prop_type.raw_string(), "Wrap<\"mod-size\">");
+    assert_eq!(displayed["local"].prop_type.raw_string(), "\"local-size\"");
+
+    // 3. Extracted
+    let extracted = &output.components["Extracted"].props;
+    assert_eq!(extracted.keys().collect::<Vec<_>>(), ["kind", "modOnly"]);
+
+    // 4. FromFactory
+    let factory = &output.components["FromFactory"].props;
+    assert_eq!(factory["tag"].prop_type.raw_string(), "\"mod\"");
+    assert_eq!(factory["boxed"].prop_type.raw_string(), "\"mod\"");
+}

@@ -63,7 +63,7 @@ pub(super) fn mark_args<'a>(
         Some(scope) => {
             let pin = |name: &str| ctx.named_types.local_interface_key(file, name, scope).map(CompactString::from);
             if args.iter().any(|arg| arg.referenced_names().iter().any(|name| pin(name).is_some())) {
-                std::borrow::Cow::Owned(args.iter().map(|arg| arg.rename_named(&pin)).collect())
+                std::borrow::Cow::Owned(args.iter().map(|arg| arg.rename_named_in_file(&pin)).collect())
             } else {
                 std::borrow::Cow::Borrowed(args)
             }
@@ -76,7 +76,7 @@ pub(super) fn mark_args<'a>(
         return pinned;
     }
     let mark = |name: &str| bound.contains(name).then(|| mark_placeholder(name));
-    std::borrow::Cow::Owned(args.iter().map(|arg| arg.rename_named(&mark)).collect())
+    std::borrow::Cow::Owned(args.iter().map(|arg| arg.rename_named_in_file(&mark)).collect())
 }
 
 /// `ty` with each reference to a type parameter in scope here marked (`mark_placeholder`), so the evaluator treats
@@ -90,7 +90,7 @@ pub(super) fn mark_type_params<'a>(
         return std::borrow::Cow::Borrowed(ty);
     }
     let mark = |name: &str| bound.contains(name).then(|| mark_placeholder(name));
-    std::borrow::Cow::Owned(ty.rename_named(&mark))
+    std::borrow::Cow::Owned(ty.rename_named_in_file(&mark))
 }
 
 fn bound_type_params(

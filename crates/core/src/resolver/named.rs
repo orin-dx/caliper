@@ -558,7 +558,12 @@ fn displayed_arg(
         // What the member read reads may itself read a member (csstype's `Fallback<T>` gives `T[P] | …`).
         CollectedType::IndexedAccess { .. } => {
             match super::evaluate::displayed_member(arg, file, state.declared_in.as_deref(), ctx) {
-                Some(found) => displayed_arg(&found.0, &found.1, ctx, state, depth + 1),
+                Some((found, scope)) => {
+                    let site = state.enter_declared_in(&scope);
+                    let displayed = displayed_arg(&found.0, &found.1, ctx, state, depth + 1);
+                    state.leave_declared_in(site);
+                    displayed
+                }
                 None => arg.clone(),
             }
         }
@@ -591,10 +596,12 @@ fn displayed_arg(
         CollectedType::Union(members) => {
             CollectedType::Union(members.iter().map(|m| displayed_arg(m, file, ctx, state, depth + 1)).collect())
         }
-        CollectedType::AtFile { file, inner } => CollectedType::AtFile {
-            file: file.clone(),
-            inner: Box::new(displayed_arg(inner, file, ctx, state, depth + 1)),
-        },
+        CollectedType::AtFile { file, inner } => {
+            let site = state.enter_declared_in(&DeclarationScope::default());
+            let displayed = displayed_arg(inner, file, ctx, state, depth + 1);
+            state.leave_declared_in(site);
+            CollectedType::AtFile { file: file.clone(), inner: Box::new(displayed) }
+        }
         _ => arg.clone(),
     }
 }
