@@ -1,0 +1,96 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MATSEF15RGWH4HGZ14Y8X4VV",
+  "session_id": "689b887e-917c-4207-89f7-4100bacaea1d",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T03:42:07.292387Z",
+  "branch": "fix/core-watch-and-cache",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/core/src/pipeline/discover.rs",
+    "crates/core/src/pipeline/watch.rs",
+    "crates/core/src/pipeline/watch/tests.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "716697c51b2f",
+  "previous_checkpoint_id": "",
+  "checkpoint_transcript_start": 886,
+  "transcript_lines_at_start": 886,
+  "token_usage": {
+    "input_tokens": 262317,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 4229832,
+    "output_tokens": 34355,
+    "api_call_count": 22
+  },
+  "session_token_usage": {
+    "input_tokens": 2342506,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 78605811,
+    "output_tokens": 201065,
+    "api_call_count": 345
+  },
+  "redaction": {
+    "replacements": 17,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 10,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 10
+  },
+  "summary": {
+    "intent": "Address the Entire agent review findings on trail #569 (PR #550, fix/core-watch-and-cache) holistically and comprehensively, after a prior pass that fixed earlier findings and opened/rebased several PRs.",
+    "outcome": "The assistant inspected the trail findings and edited crates/core/src/pipeline/discover.rs, watch.rs and watch/tests.rs, then ran follow-up commands (likely verification). The transcript does not show the specific findings, the results of those commands, or whether the changes were committed or pushed.",
+    "learnings": {
+      "repo": [
+        "Caliper is a Rust workspace (crates/core, crates/semantic) plus a packages/vite-plugin; PRs are tracked as Entire trails and reviewed by an Entire agent that reports findings per trail.",
+        "Standard pre-push verification: cargo fmt --check, cargo clippy -p <crate> --all-targets --offline -- -D warnings, cargo test --offline --locked, oxfmt --check, typos, cargo deny check, and a pre-commit hook; workflow changes are also checked with zizmor.",
+        "Commits are GPG-signed and verified via gh api ... --jq .commit.verification.reason.",
+        "CACHE_SCHEMA_VERSION is 46 and SourceData schema changes are avoided where possible.",
+        "PR #553 and #554 both touch crates/core/src/resolver/{alias,callee,mod,named,primitives,substitute}.rs and docs/edge-cases.md, so the second to merge needs a rebase and re-test.",
+        "The release workflow .github/workflows/callisto-release.yml uses RELEASE_PENDING_FROM pointing at 8b119550, which blocks version-packages PR #497 until a decision on the 0.11.0 cutoff is made."
+      ],
+      "code": [
+        {
+          "path": "crates/core/src/resolver/mod.rs",
+          "finding": "extended_tsconfig_files needed a VecDeque worklist with resolver.clear_cache() per unvisited config so transitive project references and their extends targets aren't dropped."
+        },
+        {
+          "path": "crates/core/src/pipeline/watch.rs",
+          "finding": "is_resolution_config must be evaluated inside WatchSession::update_file's self.writer lock against the active Revision to avoid races."
+        },
+        {
+          "path": "crates/semantic/src/rpc.rs",
+          "finding": "Rpc::parse_config should resolve relative tsconfig paths against a stored project_root rather than process CWD."
+        }
+      ],
+      "workflow": [
+        "Rebasing a CI-only branch after an upstream PR merged resolved workflow-file conflicts cleanly.",
+        "Using temporary subagent worktrees for parallel fixes works but they need cleanup afterward.",
+        "Reporting evidence and an explicit 'Not verified' section keeps status honest when CI or reviews are still running."
+      ]
+    },
+    "friction": [
+      "Merge conflict in .github/workflows/callisto-release.yml required rebasing PR #551.",
+      "Overlapping file changes between PRs #553 and #554 will force a rebase of whichever merges second.",
+      "The Entire review findings on trail #569 recurred after an earlier fix pass, requiring another round.",
+      "The transcript for this turn shows tool calls without outputs, so the specific findings and verification results are not recoverable."
+    ],
+    "open_items": [
+      "Decide whether to finish tagging 0.11.0 or retire it and advance the RELEASE_PENDING_FROM cutoff, which blocks PR #497.",
+      "Confirm the latest edits to discover.rs, watch.rs and watch/tests.rs were verified, committed and pushed, and that trail #569 shows no open findings.",
+      "Await final CI and Entire review on PRs #553 and #554, then rebase and re-test whichever merges second.",
+      "Optional unmeasured performance cleanups: polling hash retention in watch.rs, ComponentFiles.keysIn index in packages/vite-plugin/src/docgen-info.ts, and avoiding the clone in initialize_session_index."
+    ]
+  }
+}
