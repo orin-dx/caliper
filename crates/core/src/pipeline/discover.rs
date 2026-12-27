@@ -116,6 +116,28 @@ pub(super) fn discover_dirs(
     (dirs, configs)
 }
 
+/// Whether `path` (canonical) would be yielded as a config by [`discover_dirs`] under `src_dirs` and `extra_excludes`:
+/// inside a source directory, not inside `node_modules`, not excluded by `extra_excludes`, and reached by the
+/// gitignore walk.
+pub(super) fn is_discovered_config_under_src(
+    src_dirs: &[Utf8PathBuf],
+    extra_excludes: &[String],
+    path: &Utf8Path,
+) -> bool {
+    if in_node_modules(path) {
+        return false;
+    }
+    let (extra_excludes, _) = compile_excludes(extra_excludes);
+    src_dirs.iter().any(|dir| {
+        let (root, dir_is_in_node_modules) = source_root(dir);
+        let Ok(relative) = path.strip_prefix(&root) else { return false };
+        let holder = relative.parent().unwrap_or(relative);
+        !excluded(holder.as_std_path(), EntryKind::Dir, dir_is_in_node_modules, &extra_excludes)
+            && !excluded_by_patterns(relative.as_std_path(), EntryKind::File, &extra_excludes)
+            && reached_by_walk(&root, path, dir_is_in_node_modules)
+    })
+}
+
 /// A configured source directory as every discovery question sees it: its canonical path, which the walk starts from,
 /// and whether the directory as configured is inside `node_modules` (a user who points at one means it, so ignore files
 /// and the `node_modules` exclusion do not apply). The flag comes from the configured path, not where a symlink leads.

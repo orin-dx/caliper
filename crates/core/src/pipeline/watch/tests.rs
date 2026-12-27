@@ -1794,6 +1794,120 @@ fn transitive_project_references_and_their_extended_configs_invalidate_watch_ses
 }
 
 #[test]
+fn extended_tsconfig_in_node_modules_gitignored_or_excluded_dir_under_src_is_watched_and_polled() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = Utf8PathBuf::from_path_buf(tmp.path().canonicalize().expect("canonicalize")).expect("utf8");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("node_modules/@scope/tsconfig")).unwrap();
+    std::fs::create_dir_all(root.join("node_modules/unrelated")).unwrap();
+    std::fs::create_dir_all(root.join(".svelte-kit")).unwrap();
+    std::fs::create_dir_all(root.join("excluded-configs")).unwrap();
+    std::fs::write(root.join(".gitignore"), ".svelte-kit/\n").unwrap();
+
+    let nm_base = root.join("node_modules/@scope/tsconfig/tsconfig.base.json");
+    let unrelated_nm = root.join("node_modules/unrelated/tsconfig.json");
+    let ignored_base = root.join(".svelte-kit/tsconfig.json");
+    let excluded_base = root.join("excluded-configs/tsconfig.base.json");
+
+    std::fs::write(&unrelated_nm, "{}").unwrap();
+    std::fs::write(
+        &nm_base,
+        r#"{ "compilerOptions": { "baseUrl": "../../..", "paths": { "@props": ["src/a.ts"] } } }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &ignored_base,
+        r#"{ "extends": "../node_modules/@scope/tsconfig/tsconfig.base.json", "compilerOptions": { "baseUrl": "..", "paths": { "@props": ["src/a.ts"] } } }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &excluded_base,
+        r#"{ "extends": "../.svelte-kit/tsconfig.json", "compilerOptions": { "baseUrl": "..", "paths": { "@props": ["src/a.ts"] } } }"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("tsconfig.json"), r#"{ "extends": "./excluded-configs/tsconfig.base.json" }"#).unwrap();
+
+    std::fs::write(root.join("src/a.ts"), "export interface Props { a: string }\n").unwrap();
+    std::fs::write(root.join("src/b.ts"), "export interface Props { b: number }\n").unwrap();
+    std::fs::write(
+        root.join("src/Button.tsx"),
+        "import type { Props } from '@props';\nexport function Button(props: Props) { return null; }\n",
+    )
+    .unwrap();
+
+    // Project root itself is in `src_dirs`, with `excluded-configs/` in `exclude_patterns`.
+    let options = PipelineOptions {
+        src_dirs: vec![root.clone()],
+        exclude_patterns: vec!["excluded-configs/".to_string()],
+        cache_dir: Some(root.join("cache")),
+        ..Default::default()
+    };
+
+    let watched = WatchSession::new(options.clone());
+    // Before `initialize()`, host watchers must receive all three excluded/ignored/node_modules configs,
+    // while standard-named `root/tsconfig.json` stays watched with `src_dirs` and unrelated `node_modules` is skipped.
+    let pre_init_configs = watched.resolution_config_files();
+    for expected in [&nm_base, &ignored_base, &excluded_base] {
+        assert!(watched.is_resolution_config(expected), "expected is_resolution_config({expected})");
+        assert!(pre_init_configs.contains(expected), "expected resolution_config_files() to contain {expected}");
+    }
+    assert!(!watched.is_resolution_config(&unrelated_nm));
+    assert!(!pre_init_configs.contains(&unrelated_nm));
+    assert!(!pre_init_configs.contains(&root.join("tsconfig.json")));
+
+    drop(watched.initialize());
+    let post_init_configs = watched.resolution_config_files();
+    for expected in [&nm_base, &ignored_base, &excluded_base] {
+        assert!(post_init_configs.contains(expected), "post-init resolution_config_files() missing {expected}");
+    }
+    assert_eq!(watched.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["a"]);
+    let polled = fresh_session(&options);
+
+    // 1. Edit the extended tsconfig in `exclude_patterns`.
+    std::fs::write(
+        &excluded_base,
+        r#"{ "extends": "../.svelte-kit/tsconfig.json", "compilerOptions": { "baseUrl": "..", "paths": { "@props": ["src/b.ts"] } } }"#,
+    )
+    .unwrap();
+    assert_eq!(watched.update_file(&excluded_base).updated_keys, ["Button"]);
+    assert_eq!(polled.ensure_fresh().updated_keys, ["Button"]);
+    assert_eq!(polled.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["b"]);
+
+    // 2. Delegate `paths` to the gitignored `.svelte-kit/tsconfig.json` and edit it.
+    std::fs::write(&excluded_base, r#"{ "extends": "../.svelte-kit/tsconfig.json" }"#).unwrap();
+    assert_eq!(watched.update_file(&excluded_base).updated_keys, ["Button"]);
+    assert_eq!(polled.ensure_fresh().updated_keys, ["Button"]);
+    assert_eq!(polled.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["a"]);
+
+    std::fs::write(
+        &ignored_base,
+        r#"{ "extends": "../node_modules/@scope/tsconfig/tsconfig.base.json", "compilerOptions": { "baseUrl": "..", "paths": { "@props": ["src/b.ts"] } } }"#,
+    )
+    .unwrap();
+    assert_eq!(watched.update_file(&ignored_base).updated_keys, ["Button"]);
+    assert_eq!(polled.ensure_fresh().updated_keys, ["Button"]);
+    assert_eq!(polled.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["b"]);
+
+    // 3. Delegate `paths` to the `node_modules/` extended tsconfig and edit it.
+    std::fs::write(&ignored_base, r#"{ "extends": "../node_modules/@scope/tsconfig/tsconfig.base.json" }"#).unwrap();
+    assert_eq!(watched.update_file(&ignored_base).updated_keys, ["Button"]);
+    assert_eq!(polled.ensure_fresh().updated_keys, ["Button"]);
+    assert_eq!(polled.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["a"]);
+
+    std::fs::write(
+        &nm_base,
+        r#"{ "compilerOptions": { "baseUrl": "../../..", "paths": { "@props": ["src/b.ts"] } } }"#,
+    )
+    .unwrap();
+    assert_eq!(watched.update_file(&nm_base).updated_keys, ["Button"]);
+    assert_eq!(polled.ensure_fresh().updated_keys, ["Button"]);
+    assert_eq!(polled.snapshot().components["Button"].props.keys().collect::<Vec<_>>(), ["b"]);
+    assert_matches_cold(&watched);
+    assert_matches_cold(&polled);
+}
+
+#[test]
 fn editing_ignore_files_reconciles_discovery_in_eager_and_lazy_sessions() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = Utf8PathBuf::from_path_buf(tmp.path().canonicalize().expect("canonicalize")).expect("utf8");

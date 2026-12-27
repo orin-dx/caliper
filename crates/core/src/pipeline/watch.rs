@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 use crate::types::semantic::{Priority, SemanticProvider, SourceChange};
 use crate::types::*;
 
-use super::discover::{discover_dirs, discover_files};
+use super::discover::{discover_dirs, discover_files, is_discovered_config_under_src};
 use super::revision::{ComponentAnswer, ComponentLocation, Revision, empty_output, free_in_background, output_delta};
 use super::{IncrementalUpdate, PipelineOptions};
 
@@ -623,10 +623,17 @@ impl WatchSession {
         }
     }
 
-    /// The resolution and ignore configs outside the source directories (plus any non-standard-named extended tsconfig),
-    /// for a watcher to add to what it watches; standard-named configs inside a source directory are already watched
-    /// with it. See [`Self::is_resolution_config`].
+    /// The resolution and ignore configs outside the source directories, plus any active tsconfig (explicit, extended,
+    /// or referenced) that discovery does not walk with the source directories (non-standard names, or files inside
+    /// `node_modules`, gitignored directories, or `exclude_patterns`), for a watcher to add to what it watches.
+    /// Standard-named configs discovered inside a source directory are already watched with it. See
+    /// [`Self::is_resolution_config`].
     pub fn resolution_config_files(&self) -> Vec<Utf8PathBuf> {
+        let revision = self.current.load_full();
+        self.resolution_config_files_for(revision.as_deref())
+    }
+
+    fn resolution_config_files_for(&self, revision: Option<&Revision>) -> Vec<Utf8PathBuf> {
         let src_dirs = canonical_src_dirs(&self.options);
         let ancestors: Vec<Utf8PathBuf> = src_dirs
             .iter()
@@ -644,7 +651,7 @@ impl WatchSession {
                 files.push(exclude);
             }
         }
-        let extra_tsconfigs: Vec<Utf8PathBuf> = match self.current.load_full() {
+        let extra_tsconfigs: Vec<Utf8PathBuf> = match revision {
             Some(revision) => revision.tsconfig_files.iter().cloned().collect(),
             None => resolved_tsconfig_files(&self.options),
         };
@@ -653,7 +660,7 @@ impl WatchSession {
                 continue;
             }
             let watched_with_src = path.file_name().is_some_and(is_resolution_config_name)
-                && src_dirs.iter().any(|src| path.starts_with(src));
+                && is_discovered_config_under_src(&self.options.src_dirs, &self.options.exclude_patterns, &path);
             if !watched_with_src {
                 files.push(path);
             }
@@ -732,7 +739,7 @@ impl WatchSession {
             let (files, _) = discover_files(&self.options.src_dirs, &self.options.exclude_patterns);
             (dirs.collect(), inner_configs, Some(files))
         };
-        let configs = self.config_stamps(&inner_configs, |path| stamp_like(path, recorded.configs.get(path)));
+        let configs = self.config_stamps(&current, &inner_configs, |path| stamp_like(path, recorded.configs.get(path)));
         if configs != recorded.configs {
             return self.rebuilt(&mut writer, current);
         }
@@ -793,7 +800,7 @@ impl WatchSession {
         }
         let (dirs, inner_configs) =
             discover_dirs(&self.options.src_dirs, &self.options.exclude_patterns, is_resolution_config_name);
-        let configs = self.config_stamps(&inner_configs, |path| stamp_since(path, built_at));
+        let configs = self.config_stamps(revision, &inner_configs, |path| stamp_since(path, built_at));
         Stamps { files, dirs: stamps_of(dirs, built_at), configs, inner_configs }
     }
 
@@ -801,15 +808,20 @@ impl WatchSession {
     /// configured `tsconfig_path` (even if initially missing), and any extended or referenced tsconfigs.
     fn config_stamps(
         &self,
+        revision: &Revision,
         inner_configs: &[Utf8PathBuf],
         stamp: impl Fn(&Utf8Path) -> Stamp + Sync,
     ) -> FxHashMap<Utf8PathBuf, Stamp> {
-        inner_configs
+        let mut paths: Vec<Utf8PathBuf> = inner_configs
             .iter()
             .cloned()
-            .chain(self.resolution_config_files())
+            .chain(self.resolution_config_files_for(Some(revision)))
+            .chain(revision.tsconfig_files.iter().cloned())
             .chain(explicit_tsconfig_path(&self.options))
-            .collect::<Vec<_>>()
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths
             .into_par_iter()
             .map(|path| {
                 let stamp = stamp(&path);
