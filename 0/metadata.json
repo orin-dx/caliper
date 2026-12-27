@@ -1,0 +1,108 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAWCZZPH83RW2YWMS4FY7FQB",
+  "session_id": "689b887e-917c-4207-89f7-4100bacaea1d",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-27T18:43:02.033571Z",
+  "branch": "fix/local-type-scoping",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/core/src/resolver/callee.rs",
+    "crates/core/src/resolver/chain.rs",
+    "crates/core/src/resolver/evaluate.rs",
+    "crates/core/src/resolver/extends.rs",
+    "crates/core/src/resolver/named.rs",
+    "crates/core/src/resolver/primitives.rs",
+    "crates/core/src/resolver/substitute.rs",
+    "crates/core/tests/lexical_scope_isolation.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "81bdde5d0f85",
+  "previous_checkpoint_id": "01MAWBWZFJEPQFDPEHQ834AWCV",
+  "checkpoint_transcript_start": 1307,
+  "transcript_lines_at_start": 1307,
+  "token_usage": {
+    "input_tokens": 152994,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5350576,
+    "output_tokens": 34862,
+    "api_call_count": 49
+  },
+  "session_token_usage": {
+    "input_tokens": 4050243,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 126464748,
+    "output_tokens": 364234,
+    "api_call_count": 525
+  },
+  "redaction": {
+    "replacements": 17,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 10,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 12
+  },
+  "summary": {
+    "intent": "Resolve review findings and systemic defects across several Caliper PRs (#550/#553/#554 and Trails #569/#575/#578) by making lexical scope and file provenance explicit in the resolver, and by unifying config/watch ownership. Then shepherd PRs through CI and Entire review.",
+    "outcome": "Pushed signed commit b662cbcc to fix/local-type-scoping (PR #554), which makes CollectedType::AtFile carry DeclarationScope and removes @scope key mangling. #550 and #553 are at 19/19 CI with 0 open findings, and #554 was at 16/19 CI with 0 failures and its review pending. A follow-up round of edits then touched resolver files and the lexical_scope_isolation tests, with no outcome recorded in the transcript.",
+    "learnings": {
+      "repo": [
+        "Entire findings on the Trails cluster around three systemic patterns: incomplete provenance across file and lexical-scope boundaries, string-mangled @scope keys leaking across lookup and display, and duplicated config/watch ownership with eager cold-path work.",
+        "Option<DeclarationScope> was ambiguous because None meant both module scope and inherit caller scope. Replacing it with a concrete DeclarationScope removed the .or(scope) fallbacks.",
+        "CollectedType::AtFile is resolver-internal and never persisted to cache, so changing its shape does not require bumping CACHE_SCHEMA_VERSION.",
+        "Name-mangling generic args (Foo@f0) in mark_args broke for non-plain-named args such as typeof styles, (typeof SIZES)[number], VariantProps<typeof styles>, ComponentProps<typeof Comp> and Enum.Member. Carrying scope natively in AtFile avoids this.",
+        "Entering AtFile must reset state.declared_in, otherwise the caller's declaration scope leaks into the callee file. This was applied in alias.rs, collected.rs, named.rs and primitives.rs.",
+        "Config-file ownership should be unified through discover::is_discovered_config_under_src so watch invalidation, config_stamps and tsconfig extends traversal agree on gitignored, excluded and node_modules tsconfigs.",
+        "One-shot extract() should skip redundant directory walks, so resolved_tsconfig_files(options) was moved from Revision::resolve_cold to Revision::cold."
+      ],
+      "code": [
+        {
+          "path": "crates/core/src/types/collected.rs",
+          "finding": "AtFile is now { file, scope: DeclarationScope, inner }, and rename_named_in_file stops renames at AtFile boundaries."
+        },
+        {
+          "path": "crates/core/src/resolver/substitute.rs",
+          "finding": "@scope key mangling was removed from mark_args, and build_substitution_in, bind_args_in and bind_declared_in pass caller and declared scopes through uniformly."
+        },
+        {
+          "path": "crates/core/src/resolver/callee.rs",
+          "finding": "pin_local_args was deleted because AtFile now carries scope."
+        },
+        {
+          "path": "crates/core/src/resolver/mod.rs",
+          "finding": "unwrap_at_file_site and first_arg_site were added so VariantProps<typeof styles> and ComponentProps<typeof Comp> resolve in the argument's original file and scope. They are wired into chain.rs, precedence.rs, named.rs and alias.rs."
+        },
+        {
+          "path": "crates/core/tests/lexical_scope_isolation.rs",
+          "finding": "End-to-end regression coverage for Box<(typeof SIZES)[number]>, Variants<typeof styles>, Box<Tone.Ok> and similar. The suite stood at 15/15 before the final round of edits."
+        }
+      ],
+      "workflow": null
+    },
+    "friction": [
+      "The pre-push hook was slow, so the push had to complete in the background.",
+      "Full CI (19 checks, including Test / Rust and Coverage) took several polling cycles, and the Entire review lagged behind CI.",
+      "PR #497 (callisto/version-packages) is CONFLICTING with a failed check, blocked on a 0.11.0 cutoff decision.",
+      "After CI and review polling, further resolver and test edits were needed. The transcript does not say what prompted them, which suggests review findings or failures surfaced."
+    ],
+    "open_items": [
+      "Wait for #554's CI and Entire review on b662cbcc and address any new findings, including the earlier low finding 01MAWAVS42S7R5YPENRZHEA3KY.",
+      "Run full workspace `just ci` on the new fix/local-type-scoping commit, since only targeted local checks were run.",
+      "Rebase whichever of #553 and #554 merges second.",
+      "#550 and #553 are awaiting reviewer approval.",
+      "Decide the 0.11.0 cutoff and resolve the conflicts on #497.",
+      "Commit and push the latest uncommitted edits to callee.rs, chain.rs, evaluate.rs, extends.rs, named.rs, primitives.rs, substitute.rs and lexical_scope_isolation.rs, then re-verify."
+    ]
+  }
+}
