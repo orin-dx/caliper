@@ -557,6 +557,7 @@ impl Revision {
     /// Discover, parse, merge, resolve and assemble every source file.
     pub(crate) fn cold(options: &PipelineOptions, id: u64) -> Revision {
         let mut revision = Revision::resolve_cold(options, id, None);
+        revision.tsconfig_files = Arc::new(super::watch::resolved_tsconfig_files(options).into_iter().collect());
         let (output, keys) = revision.assemble(options, |id| {
             revision.resolved.get(id).map(|r| (r.answer(&revision.sites), r.diagnostics.clone()))
         });
@@ -635,7 +636,6 @@ impl Revision {
         // drops the context on this thread instead.
         drop(std::thread::Builder::new().name("caliper-drop".into()).spawn(move || drop(ctx)));
         let files = Arc::new(src_files.into_iter().collect());
-        let tsconfig_files = Arc::new(super::watch::resolved_tsconfig_files(options).into_iter().collect());
 
         let (dts_files_parsed, dts_cache_hits) = cache.counts();
         // Arc::try_unwrap succeeds because all rayon workers have finished.
@@ -661,7 +661,7 @@ impl Revision {
             sites,
             demands: Arc::new(live),
             files,
-            tsconfig_files,
+            tsconfig_files: Arc::default(),
             dts_files_parsed,
             dts_cache_hits,
             duration_ms: start.elapsed().as_millis() as u64,
