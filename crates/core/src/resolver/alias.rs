@@ -180,18 +180,18 @@ fn react_picked_props(
     state: &mut ResolveState,
     depth: u8,
 ) -> Vec<Arc<ParsedProp>> {
-    let (mut base, mut file) = (base, file_path);
-    while let CollectedType::AtFile { file: inner_file, inner } = base {
-        (base, file) = (inner, inner_file.as_path());
-    }
+    let current_scope = state.current_scope().clone();
+    let (base, file, base_scope) = super::unwrap_at_file_site(base, file_path, &current_scope);
     let CollectedType::Named { name, args } = base else { return Vec::new() };
     // An alias of React's (`ComponentProps<typeof X>`) resolves as a chain of its own, not as an interface to read.
-    if !super::may_be_react_builtin(name, file, ctx) || !super::evaluate::is_react_interface(name, file, ctx) {
+    if !super::may_be_react_builtin(name, file, base_scope, ctx)
+        || !super::evaluate::is_react_interface(name, file, ctx)
+    {
         return Vec::new();
     }
     let mut props = Vec::new();
     for key in picked {
-        let Some(declared) = super::evaluate::react_declared_prop(name, args, key, file, ctx) else {
+        let Some(declared) = super::evaluate::react_declared_prop(name, args, key, file, base_scope, ctx) else {
             state.diagnostics.push(Diagnostic {
                 severity: DiagnosticSeverity::Info,
                 message: format!("'{key}' is picked from '{name}' but React's declaration of it was not found"),
@@ -233,9 +233,17 @@ fn shared_inline_keys(
     left: &CollectedType,
     right: &CollectedType,
     file: &Utf8Path,
+    scope: &DeclarationScope,
     ctx: &ResolutionContext,
 ) -> FxHashSet<String> {
-    fn collect(ty: &CollectedType, file: &Utf8Path, ctx: &ResolutionContext, depth: u8, keys: &mut FxHashSet<String>) {
+    fn collect(
+        ty: &CollectedType,
+        file: &Utf8Path,
+        scope: &DeclarationScope,
+        ctx: &ResolutionContext,
+        depth: u8,
+        keys: &mut FxHashSet<String>,
+    ) {
         if depth > 8 {
             return;
         }
@@ -245,13 +253,15 @@ fn shared_inline_keys(
             }
             CollectedType::Intersection(members) => {
                 for member in members {
-                    collect(member, file, ctx, depth + 1, keys);
+                    collect(member, file, scope, ctx, depth + 1, keys);
                 }
             }
-            CollectedType::AtFile { file, inner } => collect(inner, file, ctx, depth + 1, keys),
+            CollectedType::AtFile { file, scope, inner } => collect(inner, file, scope, ctx, depth + 1, keys),
             CollectedType::Named { name, args } => {
-                if let Some((body, body_file)) = super::evaluate::alias_body(name, args, file, ctx) {
-                    collect(&body, &body_file, ctx, depth + 1, keys);
+                if let Some((body, body_file, body_scope)) =
+                    super::evaluate::alias_body_declared(name, args, file, scope, ctx)
+                {
+                    collect(&body, &body_file, &body_scope, ctx, depth + 1, keys);
                 }
             }
             _ => {}
@@ -259,8 +269,8 @@ fn shared_inline_keys(
     }
     let mut left_keys = FxHashSet::default();
     let mut right_keys = FxHashSet::default();
-    collect(left, file, ctx, 0, &mut left_keys);
-    collect(right, file, ctx, 0, &mut right_keys);
+    collect(left, file, scope, ctx, 0, &mut left_keys);
+    collect(right, file, scope, ctx, 0, &mut right_keys);
     left_keys.retain(|key| right_keys.contains(key));
     left_keys
 }
@@ -277,7 +287,7 @@ pub(super) fn resolve_base_as_chain(
     match base {
         CollectedType::Named { name, args } => {
             if name.strip_prefix("React.").unwrap_or(name) == "PropsWithoutRef"
-                && super::may_be_react_builtin(name, file_path, ctx)
+                && super::may_be_react_builtin(name, file_path, state.current_scope(), ctx)
                 && let Some(alias) = react_props_without_ref_alias(args, file_path)
             {
                 return resolve_type_alias_chain(&alias, file_path, mapping, ctx, state, depth);
@@ -288,41 +298,10 @@ pub(super) fn resolve_base_as_chain(
             // the string-based `resolve_props_chain` path below, so nested generics and
             // `keyof` operands survive structurally instead of being flattened to a
             // single opaque display string first.
-            if super::may_be_utility(name.as_str(), file_path, ctx)
+            if super::may_be_utility(name.as_str(), file_path, state.current_scope(), ctx)
                 && let Some(alias) = super::substitute::synthesize_utility_alias(name.as_str(), args, file_path)
             {
                 return resolve_type_alias_chain(&alias, file_path, mapping, ctx, state, depth);
-            }
-
-            // A user-defined generic alias referenced with structured (possibly
-            // cross-file, possibly nested-generic) arguments — e.g.
-            // `SelectRootBaseProps<T>` used as `Assign<T, U>`'s own `U` argument.
-            // Substituted and resolved directly here so the nested generic survives,
-            // rather than falling through to the string-based path below (which would
-            // flatten it to a single opaque display string before substitution ever ran).
-            let marked = super::substitute::mark_args(ctx, state, file_path, args);
-            if let Some((alias, alias_file, alias_key)) = super::substitute::generic_alias_with_structured_args(
-                name.as_str(),
-                &marked,
-                file_path,
-                ctx,
-                &mut state.diagnostics,
-            ) {
-                let mut attempt = state.branch();
-                // The alias's body is read where the alias is declared, not where it is referenced.
-                drop(super::precedence::enter_alias_site(ctx, &mut attempt, &alias_file, &alias_key));
-                let chain = resolve_type_alias_chain(&alias, file_path, mapping, ctx, &mut attempt, depth + 1);
-                return super::chain::known_fallback_for_alias(
-                    chain,
-                    attempt,
-                    name.as_str(),
-                    args,
-                    file_path,
-                    mapping,
-                    ctx,
-                    state,
-                    depth + 1,
-                );
             }
 
             resolve_props_chain(name.as_str(), args, file_path, mapping, ctx, state, depth + 1)
@@ -332,8 +311,8 @@ pub(super) fn resolve_base_as_chain(
         // whatever file this call chain has been resolving relative to — e.g. a
         // type argument substituted from the caller's scope into a callee alias
         // declared in a different file. Switch file context and continue.
-        CollectedType::AtFile { file, inner } => {
-            let site = state.enter_declared_in(&DeclarationScope::default());
+        CollectedType::AtFile { file, scope, inner } => {
+            let site = state.enter_declared_in(scope);
             let chain = resolve_base_as_chain(inner, file, mapping, ctx, state, depth);
             state.leave_declared_in(site);
             chain
@@ -383,15 +362,15 @@ pub(super) fn resolve_base_as_chain(
         // `SlotRecipeProps<"avatar">`'s branch, `Recipes["avatar"]["__type"]`: evaluated when the operands are known.
         CollectedType::Conditional { true_type, false_type, .. } => {
             let marked = super::substitute::mark_type_params(state, base);
-            if let Some(((reduced, reduced_file), scope)) =
-                super::evaluate::reduce_declared(&marked, file_path, state.declared_in.as_deref(), ctx, 0)
+            if let Some((reduced, reduced_file, scope)) =
+                super::evaluate::reduce_declared(&marked, file_path, state.current_scope(), ctx, 0)
             {
                 let site = state.enter_declared_in(&scope);
                 let chain = resolve_base_as_chain(&reduced, &reduced_file, mapping, ctx, state, depth + 1);
                 state.leave_declared_in(site);
                 return chain;
             }
-            let shared = shared_inline_keys(true_type, false_type, file_path, ctx);
+            let shared = shared_inline_keys(true_type, false_type, file_path, state.current_scope(), ctx);
             if !shared.is_empty() {
                 let branches = [true_type.as_ref().clone(), false_type.as_ref().clone()];
                 let mut chain = resolve_union_alias(&branches, file_path, mapping, ctx, state, depth + 1);
@@ -418,8 +397,8 @@ pub(super) fn resolve_base_as_chain(
         }
         CollectedType::IndexedAccess { .. } => {
             let marked = super::substitute::mark_type_params(state, base);
-            if let Some(((reduced, reduced_file), scope)) =
-                super::evaluate::reduce_declared(&marked, file_path, state.declared_in.as_deref(), ctx, 0)
+            if let Some((reduced, reduced_file, scope)) =
+                super::evaluate::reduce_declared(&marked, file_path, state.current_scope(), ctx, 0)
             {
                 let site = state.enter_declared_in(&scope);
                 let chain = resolve_base_as_chain(&reduced, &reduced_file, mapping, ctx, state, depth + 1);
@@ -430,9 +409,7 @@ pub(super) fn resolve_base_as_chain(
         }
         CollectedType::Mapped { param, key_type, value_type, optional } => {
             let marked_key = super::substitute::mark_type_params(state, key_type);
-            if let Some(keys) =
-                super::evaluate::mapped_keys(&marked_key, file_path, state.declared_in.as_deref(), ctx, 0)
-            {
+            if let Some(keys) = super::evaluate::mapped_keys(&marked_key, file_path, state.current_scope(), ctx, 0) {
                 return resolve_mapped_chain(param, &keys, value_type, *optional, file_path, ctx, state, depth);
             }
             // `{ [K in keyof ComponentPropsWithRef<"div">]: Wrap<ComponentPropsWithRef<"div">[K]> }` (Base UI): the
@@ -1009,7 +986,7 @@ fn resolve_key_set_or_warn(
 /// The name and file of the interface `target` references, through `AtFile`.
 fn react_interface_target<'a>(target: &'a CollectedType, file: &'a Utf8Path) -> Option<(&'a str, &'a Utf8Path)> {
     match target {
-        CollectedType::AtFile { file, inner } => react_interface_target(inner, file),
+        CollectedType::AtFile { file, inner, .. } => react_interface_target(inner, file),
         CollectedType::Named { name, .. } => Some((name.as_str(), file)),
         _ => None,
     }
@@ -1039,12 +1016,18 @@ fn resolve_key_set(
             }
             Some(all)
         }
-        CollectedType::AtFile { file, inner } => resolve_key_set(inner, file, mapping, ctx, state, depth + 1),
+        CollectedType::AtFile { file, scope, inner } => {
+            let site = state.enter_declared_in(scope);
+            let keys = resolve_key_set(inner, file, mapping, ctx, state, depth + 1);
+            state.leave_declared_in(site);
+            keys
+        }
         // `keyof React.HTMLAttributes<T>`: the names React declares on it, which a props walk does not list (the HTML
         // layer holds them).
         CollectedType::KeyOf(target)
             if react_interface_target(target, file).is_some_and(|(name, at)| {
-                super::may_be_react_builtin(name, at, ctx) && super::evaluate::is_react_interface(name, at, ctx)
+                super::may_be_react_builtin(name, at, state.current_scope(), ctx)
+                    && super::evaluate::is_react_interface(name, at, ctx)
             }) =>
         {
             let (name, at) = react_interface_target(target, file)?;
@@ -1075,17 +1058,19 @@ fn resolve_key_set(
         // no keys; its default is unknown to the extractor and is almost always `never`.
         CollectedType::Named { name, args } if args.is_empty() && state.has_type_param(name) => Some(vec![]),
         CollectedType::Named { name, args } => {
-            let (canonical_file, _, matched) =
-                super::precedence::resolve_source_defined_or_known(name, &[], file, ctx, state);
-            let Some(super::precedence::SourceOrKnownMatch::TypeAlias { matched_key, alias }) = matched else {
+            let (canonical_file, _, declared) = super::precedence::find_declaration(name, file, ctx, state);
+            let Some(super::precedence::Declared::TypeAlias { matched_key, alias }) = declared else {
                 return None;
             };
+            let alias = *alias;
+            let caller_scope = state.current_scope().clone();
             let marked = super::substitute::mark_args(ctx, state, file, args);
             let alias = super::substitute::apply_generic_args(
                 alias,
                 (&canonical_file, &matched_key),
                 &marked,
                 file,
+                &caller_scope,
                 ctx,
                 &mut state.diagnostics,
             );

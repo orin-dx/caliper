@@ -6,7 +6,6 @@ use crate::types::*;
 
 use super::ResolutionContext;
 use super::collected::resolve_collected_type;
-use super::import::resolve_to_canonical;
 
 pub(super) fn resolve_template_literal(
     parts: &[CollectedType],
@@ -102,7 +101,7 @@ pub(super) fn try_expand_template_literal(
             CollectedType::Named { name, args }
                 if let [arg] = args.as_slice()
                     && matches!(name.as_str(), "Uppercase" | "Lowercase" | "Capitalize" | "Uncapitalize")
-                    && super::may_be_ts_lib_type(name, consuming_file, ctx) =>
+                    && super::may_be_ts_lib_type(name, consuming_file, state.current_scope(), ctx) =>
             {
                 let values =
                     try_expand_template_literal(std::slice::from_ref(arg), consuming_file, ctx, state, depth + 1)?;
@@ -160,26 +159,25 @@ pub(super) fn resolve_named_to_string_literals(
     state: &mut ResolveState,
     depth: u8,
 ) -> Option<Vec<String>> {
-    let (canonical_file, canonical_name) = resolve_to_canonical(name, consuming_file, ctx, &mut state.diagnostics)
-        .unwrap_or_else(|| (consuming_file.to_owned(), name.to_owned()));
-
-    let scoped_key = format!("{}:{}", canonical_file, canonical_name);
-
-    super::deps::record(&canonical_file);
-    if let Some(alias) = ctx.global.type_aliases.get(&scoped_key) {
-        match alias {
+    let (_, _, declared) = super::precedence::find_declaration(name, consuming_file, ctx, state);
+    match declared {
+        Some(super::precedence::Declared::Interface(_)) => return None,
+        Some(super::precedence::Declared::TypeAlias { alias, .. }) => match alias.as_ref() {
             CollectedTypeAlias::LiteralUnion { members, .. } => {
                 return Some(members.clone());
             }
             CollectedTypeAlias::Union { members, .. } => {
-                let strs: Option<Vec<String>> = members
+                if let Some(strs) = members
                     .iter()
                     .map(|m| if let CollectedType::StringLiteral(s) = m { Some(s.to_string()) } else { None })
-                    .collect();
-                return strs;
+                    .collect::<Option<Vec<String>>>()
+                {
+                    return Some(strs);
+                }
             }
             _ => {}
-        }
+        },
+        None => {}
     }
 
     // Try resolving via resolve_collected_type and extracting literals.

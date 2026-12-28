@@ -149,22 +149,8 @@ pub(super) fn follow_reexports(
     }
 }
 
-/// Look up an interface by canonical `(file, name)`, falling back to a
-/// `React.`-namespace-qualified key. `@types/react` declares everything
-/// inside `declare namespace React { ... }`, so real declarations are keyed
-/// "React.HTMLAttributes" even though nothing imports them that way — a plain
-/// `import type { HTMLAttributes } from "react"` binds the bare name.
-pub(super) fn lookup_interface<'g>(
-    ctx: &'g ResolutionContext,
-    canonical_file: &str,
-    canonical_name: &str,
-) -> Option<&'g CollectedInterface> {
-    super::deps::record(Utf8Path::new(canonical_file));
-    ctx.named_types.lookup_interface(Utf8Path::new(canonical_file), canonical_name)
-}
-
-/// `lookup_interface` for a name written in `scope`: a declaration local to an enclosing function body, block or
-/// `switch` case of the same file comes first.
+/// Module-level (or exact stored key) interface lookup for a name written in `scope`: a declaration local to an
+/// enclosing function body, block or `switch` case of the same file comes first.
 pub(super) fn lookup_interface_from<'g>(
     ctx: &'g ResolutionContext,
     canonical_file: &str,
@@ -175,17 +161,24 @@ pub(super) fn lookup_interface_from<'g>(
     ctx.named_types.lookup_interface_from(Utf8Path::new(canonical_file), canonical_name, scope)
 }
 
-/// Same as `lookup_interface`, for type aliases. Returns the name that
-/// actually matched (bare or `React.`-qualified) alongside the value, since
-/// callers also need it to look up `type_alias_params` under the same
-/// `(file, name)`.
-pub(super) fn lookup_type_alias<'g>(
+/// Module-level (or exact stored key) interface lookup; never falls back to an un-enclosing local declaration.
+pub(super) fn lookup_interface_module<'g>(
+    ctx: &'g ResolutionContext,
+    canonical_file: &str,
+    canonical_name: &str,
+) -> Option<&'g CollectedInterface> {
+    super::deps::record(Utf8Path::new(canonical_file));
+    ctx.named_types.lookup_interface_module(Utf8Path::new(canonical_file), canonical_name)
+}
+
+/// Module-level (or exact stored key) type-alias lookup; never falls back to an un-enclosing local declaration.
+pub(super) fn lookup_type_alias_module<'g>(
     ctx: &'g ResolutionContext,
     canonical_file: &str,
     canonical_name: &str,
 ) -> Option<(CompactString, &'g CollectedTypeAlias)> {
     super::deps::record(Utf8Path::new(canonical_file));
-    ctx.named_types.lookup_type_alias(Utf8Path::new(canonical_file), canonical_name)
+    ctx.named_types.lookup_type_alias_module(Utf8Path::new(canonical_file), canonical_name)
 }
 
 /// Same as `lookup_interface`, but also falls back to TypeScript's own ambient

@@ -74,9 +74,10 @@ fn static_fields(object: &ObjectExpression<'_>) -> Option<Vec<CollectedObjectFie
 }
 
 impl SourceDataCollector<'_> {
-    /// `const NAME = <literal | object literal>` at the top level of a module, as the alias `typeof NAME`.
+    /// `const NAME = <literal | object literal>` in any lexical scope, as the alias `typeof NAME` (suffixed with the
+    /// scope when inside a function body, block or `switch` case so local bindings stay isolated from module scope).
     pub(super) fn record_const_value_type(&mut self, declarator: &VariableDeclarator<'_>) {
-        if self.function_depth > 0 || !self.namespace_stack.is_empty() {
+        if !self.namespace_stack.is_empty() {
             return;
         }
         let (BindingPattern::BindingIdentifier(id), Some(init), None) =
@@ -92,7 +93,8 @@ impl SourceDataCollector<'_> {
             },
             _ => return,
         };
-        let key = self.scoped_key(&format!("typeof {}", id.name));
+        let mut key = self.scoped_key(&format!("typeof {}", id.name));
+        key.extend(self.current_scope().local_key_suffix());
         self.data
             .type_aliases
             .entry(key)

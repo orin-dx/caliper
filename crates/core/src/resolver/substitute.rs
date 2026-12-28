@@ -13,17 +13,16 @@
 //! caller's argument, before normal resolution proceeds. Purely structural —
 //! no type inference, no conditional-type evaluation.
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8Path;
 use compact_str::CompactString;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::types::{
-    CollectedObjectField, CollectedSignature, CollectedTupleElement, CollectedType, CollectedTypeAlias, Diagnostic,
-    DiagnosticCode, DiagnosticSeverity, ResolveState, mark_placeholder, unmarked,
+    CollectedObjectField, CollectedSignature, CollectedTupleElement, CollectedType, CollectedTypeAlias,
+    DeclarationScope, Diagnostic, DiagnosticCode, DiagnosticSeverity, ResolveState, mark_placeholder, unmarked,
 };
 
 use super::ResolutionContext;
-use super::import::resolve_to_canonical;
 
 /// Map from a generic alias's declared parameter name to the caller-supplied
 /// argument, each pre-wrapped in `CollectedType::AtFile` pinned to the file the
@@ -45,35 +44,34 @@ pub(super) fn build_substitution<'a>(
     origin_file: &Utf8Path,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Substitution<'a> {
-    bind_args(params, None, args, origin_file, origin_file, diagnostics)
+    let module = DeclarationScope::default();
+    bind_args_in(params, None, args, origin_file, &module, origin_file, &module, diagnostics)
+}
+
+/// [`build_substitution`] preserving the caller's lexical `origin_scope` on each wrapped argument.
+pub(super) fn build_substitution_in<'a>(
+    params: &'a [compact_str::CompactString],
+    args: &[CollectedType],
+    origin_file: &Utf8Path,
+    origin_scope: &DeclarationScope,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Substitution<'a> {
+    bind_args_in(params, None, args, origin_file, origin_scope, origin_file, origin_scope, diagnostics)
 }
 
 /// `args`, written where `state` is, with each reference to a type parameter in scope here marked
 /// (`mark_placeholder`): a declaration's body that uses them has parameters and declarations of its own, and a marked
-/// name can be none of those, so the argument means the same there as where it was written.
+/// name can be none of those, so the argument means the same there as where it was written. Local declarations keep
+/// their provenance via [`CollectedType::AtFile`]'s `scope` instead of key mangling.
 pub(super) fn mark_args<'a>(
-    ctx: &ResolutionContext,
+    _ctx: &ResolutionContext,
     state: &mut ResolveState,
-    file: &Utf8Path,
+    _file: &Utf8Path,
     args: &'a [CollectedType],
 ) -> std::borrow::Cow<'a, [CollectedType]> {
-    // A declaration local to the scope the arguments are written in is pinned to the name it is stored under, so the
-    // body they are bound into, which is read in the scope its own declaration sits in, still finds that declaration.
-    let pinned: std::borrow::Cow<'a, [CollectedType]> = match state.declared_in.as_deref() {
-        Some(scope) => {
-            let pin = |name: &str| ctx.named_types.local_interface_key(file, name, scope).map(CompactString::from);
-            if args.iter().any(|arg| arg.referenced_names().iter().any(|name| pin(name).is_some())) {
-                std::borrow::Cow::Owned(args.iter().map(|arg| arg.rename_named_in_file(&pin)).collect())
-            } else {
-                std::borrow::Cow::Borrowed(args)
-            }
-        }
-        None => std::borrow::Cow::Borrowed(args),
-    };
-    let args = &*pinned;
     let bound = bound_type_params(state, args.iter().flat_map(CollectedType::referenced_names));
     if bound.is_empty() {
-        return pinned;
+        return std::borrow::Cow::Borrowed(args);
     }
     let mark = |name: &str| bound.contains(name).then(|| mark_placeholder(name));
     std::borrow::Cow::Owned(args.iter().map(|arg| arg.rename_named_in_file(&mark)).collect())
@@ -112,36 +110,40 @@ fn bound_type_params(
     names.into_iter().filter(|name| unmarked(name).len() == name.len() && state.has_type_param(name)).collect()
 }
 
-/// `ty` pinned to the `file` it was written in. A type that is already pinned names its own file, and wrapping it
-/// again would make a recursive alias's arguments (`CssVars<V> = ... | CssVars<V>[]`) a new type at every level, so
-/// the cycle through it would never be found.
-fn pinned_to(file: &Utf8Path, ty: CollectedType) -> CollectedType {
+/// `ty` pinned to the `file` and `scope` it was written in. A type that is already pinned names its own file and scope,
+/// and wrapping it again would make a recursive alias's arguments (`CssVars<V> = ... | CssVars<V>[]`) a new type at
+/// every level, so the cycle through it would never be found.
+fn pinned_to(file: &Utf8Path, scope: &DeclarationScope, ty: CollectedType) -> CollectedType {
     match ty {
         CollectedType::AtFile { .. } => ty,
-        other => CollectedType::AtFile { file: file.to_owned(), inner: Box::new(other) },
+        other => CollectedType::AtFile { file: file.to_owned(), scope: scope.clone(), inner: Box::new(other) },
     }
 }
 
-/// `params` bound to `args`, written in `args_file`, with a parameter the reference omits taking its declared default
-/// (`defaults`, written in `declared_file`), as TypeScript's `fillMissingTypeArguments` does. A default may name an
-/// earlier parameter (`<T, U = T[]>`), so it is bound with the parameters before it. A parameter with neither stays
-/// unbound, with a warning when the reference supplied some arguments but not that one.
-pub(super) fn bind_args<'a>(
+/// `params` bound to `args`, written in `(args_file, args_scope)`, with a parameter the reference omits taking its
+/// declared default (`defaults`, written in `(declared_file, declared_scope)`), as TypeScript's
+/// `fillMissingTypeArguments` does. A default may name an earlier parameter (`<T, U = T[]>`), so it is bound with the
+/// parameters before it. A parameter with neither stays unbound, with a warning when the reference supplied some
+/// arguments but not that one.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bind_args_in<'a>(
     params: &'a [compact_str::CompactString],
     defaults: Option<&[Option<CollectedType>]>,
     args: &[CollectedType],
     args_file: &Utf8Path,
+    args_scope: &DeclarationScope,
     declared_file: &Utf8Path,
+    declared_scope: &DeclarationScope,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Substitution<'a> {
     let mut subst = Substitution::default();
     let mut unfilled: Vec<&str> = Vec::new();
     for (i, param) in params.iter().enumerate() {
         if let Some(arg) = args.get(i) {
-            subst.insert(param.as_str(), pinned_to(args_file, arg.clone()));
+            subst.insert(param.as_str(), pinned_to(args_file, args_scope, arg.clone()));
         } else if let Some(default) = defaults.and_then(|d| d.get(i)).and_then(Option::as_ref) {
             let bound = substitute_type(default, &subst);
-            subst.insert(param.as_str(), pinned_to(declared_file, bound));
+            subst.insert(param.as_str(), pinned_to(declared_file, declared_scope, bound));
         } else {
             unfilled.push(param.as_str());
         }
@@ -170,19 +172,20 @@ pub(super) fn bind_args<'a>(
     subst
 }
 
-/// `bind_args`, with each parameter nothing replaces bound to its own marked placeholder (`mark_placeholder`). A
-/// declaration's body then names its unfilled parameters by a name no declaration and no argument can be, so an argument
-/// that names a module type of the same name is not captured by them.
+/// `bind_args_in`, with each parameter nothing replaces bound to its own marked placeholder (`mark_placeholder`).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn bind_declared<'a>(
+pub(super) fn bind_declared_in<'a>(
     params: &'a [compact_str::CompactString],
     defaults: Option<&[Option<CollectedType>]>,
     args: &[CollectedType],
     args_file: &Utf8Path,
+    args_scope: &DeclarationScope,
     declared_file: &Utf8Path,
+    declared_scope: &DeclarationScope,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Substitution<'a> {
-    let mut subst = bind_args(params, defaults, args, args_file, declared_file, diagnostics);
+    let mut subst =
+        bind_args_in(params, defaults, args, args_file, args_scope, declared_file, declared_scope, diagnostics);
     fill_placeholders(&mut subst, params);
     subst
 }
@@ -203,23 +206,16 @@ pub(super) fn fill_placeholders<'a>(subst: &mut Substitution<'a>, params: &'a [c
     }
 }
 
-/// If `scoped_key` names a generic alias (type parameters were recorded during
-/// extraction — see `extractor/visit.rs`) and the call site supplied concrete
-/// `type_args`, substitute the parameters into the alias body. Non-generic
-/// aliases (the common case — no `type_alias_params` entry) pass through
-/// unchanged, so this is a strict no-op for all existing behavior.
-///
-/// `type_args` arrive as display strings here (the chain-level resolution path
-/// — see `resolve_props_chain`'s `type_args: &[String]`), so they're recovered
-/// into `CollectedType` on a best-effort basis via `raw_arg_to_collected_type`.
-/// When a call site's own argument is itself structured (e.g. a `Named` type's
-/// `args: Vec<CollectedType>`), prefer `generic_alias_with_structured_args`
-/// instead — it skips this string round-trip entirely.
+/// If `declared_at` names a generic alias (type parameters were recorded during extraction — see `extractor/visit.rs`),
+/// substitute `type_args` (and any defaults or unfilled placeholders) into the alias body. Non-generic aliases pass
+/// through unchanged.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_generic_args(
     alias: CollectedTypeAlias,
     declared_at: (&Utf8Path, &str),
     type_args: &[CollectedType],
     consuming_file: &Utf8Path,
+    consuming_scope: &DeclarationScope,
     ctx: &ResolutionContext,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> CollectedTypeAlias {
@@ -234,42 +230,19 @@ pub(super) fn apply_generic_args(
     if type_args.is_empty() && defaults.is_none() {
         return substitute_alias(&alias, &unfilled_substitution(params));
     }
-    let subst = bind_declared(params, defaults, type_args, consuming_file, declared_file, diagnostics);
+    let declared_scope =
+        ctx.named_types.lookup_local_alias_scope(declared_file, declared_name).cloned().unwrap_or_default();
+    let subst = bind_declared_in(
+        params,
+        defaults,
+        type_args,
+        consuming_file,
+        consuming_scope,
+        declared_file,
+        &declared_scope,
+        diagnostics,
+    );
     substitute_alias(&alias, &subst)
-}
-
-/// Same substitution as `apply_generic_args`, but for a `Named` type reference
-/// whose arguments are already structured `CollectedType`s — e.g.
-/// `SelectRootBaseProps<T>` used as an argument to another generic alias
-/// (`Assign<HTMLProps<'div'>, SelectRootBaseProps<T>>`). Resolves `name` to its
-/// canonical declaration first (it may live in a different file), so this
-/// covers the cross-file case too. Returns `None` when `name` isn't a generic
-/// alias (no recorded type parameters) or has no arguments — the caller then
-/// falls back to its ordinary string-based resolution path unchanged.
-pub(super) fn generic_alias_with_structured_args(
-    name: &str,
-    args: &[CollectedType],
-    consuming_file: &Utf8Path,
-    ctx: &ResolutionContext,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Option<(CollectedTypeAlias, Utf8PathBuf, String)> {
-    if args.is_empty() {
-        return None;
-    }
-    let (canonical_file, canonical_name) = resolve_to_canonical(name, consuming_file, ctx, diagnostics)
-        .unwrap_or_else(|| (consuming_file.to_owned(), name.to_owned()));
-
-    let params = ctx.named_types.lookup_type_alias_params(&canonical_file, &canonical_name)?;
-    if params.is_empty() {
-        return None;
-    }
-    let alias = ctx.named_types.lookup_type_alias_exact(&canonical_file, &canonical_name)?;
-    // `args` were written wherever `name` (the reference being resolved) appears,
-    // i.e. `consuming_file` — not `canonical_file` (where the generic alias itself
-    // is declared).
-    let defaults = ctx.named_types.lookup_type_param_defaults(&canonical_file, &canonical_name);
-    let subst = bind_declared(params, defaults, args, consuming_file, &canonical_file, diagnostics);
-    Some((substitute_alias(alias, &subst), canonical_file, canonical_name))
 }
 
 /// Recursively replace parameter references inside a `CollectedType`.
@@ -317,9 +290,11 @@ pub(super) fn substitute_type(ct: &CollectedType, subst: &Substitution) -> Colle
         // pass — `file` is authoritative for `inner` and must not be disturbed, but
         // `inner` itself may still contain further params if it came from an outer
         // generic scope, so keep recursing.
-        CollectedType::AtFile { file, inner } => {
-            CollectedType::AtFile { file: file.clone(), inner: Box::new(substitute_type(inner, subst)) }
-        }
+        CollectedType::AtFile { file, scope, inner } => CollectedType::AtFile {
+            file: file.clone(),
+            scope: scope.clone(),
+            inner: Box::new(substitute_type(inner, subst)),
+        },
         CollectedType::IndexedAccess { obj, key } => CollectedType::IndexedAccess {
             obj: Box::new(substitute_type(obj, subst)),
             key: Box::new(substitute_type(key, subst)),

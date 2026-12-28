@@ -344,13 +344,20 @@ impl<'src> SourceDataCollector<'src> {
     ) -> Option<(TypeName, Vec<CollectedType>)> {
         let prefix = format!("{}:", self.file_path);
         let mut found: Vec<TypeName> = Vec::new();
-        for interface in self.data.interfaces.values().filter(|interface| interface.file_path == self.file_path) {
+        for interface in
+            self.data.interfaces.values().filter(|interface| {
+                interface.file_path == self.file_path && interface.scope.local_key_suffix().is_none()
+            })
+        {
             if interface.extends.iter().any(|extends| extends_gives_tag(extends, tag)) {
                 found.push(interface.name.clone());
             }
         }
         for (key, alias) in &self.data.type_aliases {
             let Some(name) = key.strip_prefix(&prefix) else { continue };
+            if name.contains(crate::types::LOCAL_KEY_MARK) {
+                continue;
+            }
             if alias_gives_tag(alias, tag) {
                 found.push(TypeName::from(name));
             }

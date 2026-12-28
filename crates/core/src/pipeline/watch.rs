@@ -136,6 +136,18 @@ fn stamp_like(path: &Utf8Path, recorded: Option<&Stamp>) -> Stamp {
     Stamp::Present { modified, len: meta.len(), hash }
 }
 
+/// `stamp` as the next comparison should find it recorded. A hash only tells apart edits that leave the modification
+/// time as it was, and an edit to a file older than [`MTIME_GRANULARITY`] at `checked_at`, which is no later than the
+/// stat, always moves it. Kept past that point, the hash would make every later call read the file again for nothing.
+fn settled(stamp: Stamp, checked_at: SystemTime) -> Stamp {
+    match stamp {
+        Stamp::Present { modified, len, hash: Some(_) } if modified + MTIME_GRANULARITY < checked_at => {
+            Stamp::Present { modified, len, hash: None }
+        }
+        stamp => stamp,
+    }
+}
+
 fn content_hash(path: &Utf8Path, is_dir: bool) -> Option<u64> {
     let mut hasher = rustc_hash::FxHasher::default();
     if is_dir {
@@ -211,7 +223,12 @@ fn unchanged(revision: u64) -> IncrementalUpdate {
 }
 
 /// The keys several lazy updates, applied one after another, left changed or gone.
-fn merge_lazy_updates(steps: Vec<IncrementalUpdate>, revision: u64, start: Instant) -> IncrementalUpdate {
+fn merge_lazy_updates(
+    steps: Vec<IncrementalUpdate>,
+    (previous, next): (&ExtractionOutput, &ExtractionOutput),
+    revision: u64,
+    start: Instant,
+) -> IncrementalUpdate {
     let mut updated: std::collections::BTreeSet<String> = Default::default();
     let mut removed: std::collections::BTreeSet<String> = Default::default();
     let mut affected_files: Vec<Utf8PathBuf> = Vec::new();
@@ -232,8 +249,7 @@ fn merge_lazy_updates(steps: Vec<IncrementalUpdate>, revision: u64, start: Insta
         updated_keys: updated.into_iter().collect(),
         removed_keys: removed.into_iter().collect(),
         affected_files,
-        duration_ms: start.elapsed().as_millis() as u64,
-        ..unchanged(revision)
+        ..output_delta(previous, next, revision, start)
     }
 }
 
@@ -722,6 +738,8 @@ impl WatchSession {
             let revision = self.cold(&mut writer, 1);
             return output_delta(&empty_output(), &revision.output, revision.id, start);
         };
+        // Before any stat, so a stamp is only settled by a clock reading no later than its stat.
+        let checked_at = SystemTime::now();
         let recorded = match writer.stamps.take() {
             Some(stamps) => stamps,
             None => self.record(&current, writer.built_at),
@@ -747,12 +765,15 @@ impl WatchSession {
         let mut files = recorded.files;
         let paths: Vec<&Utf8PathBuf> =
             files.keys().chain(discovered.iter().flatten().filter(|path| !files.contains_key(*path))).collect();
-        let mut changed: Vec<(Utf8PathBuf, Stamp)> = paths
-            .into_par_iter()
-            .map(|path| (path, stamp_like(path, files.get(path))))
-            .filter(|(path, now)| files.get(*path) != Some(now))
-            .map(|(path, now)| (path.clone(), now))
-            .collect();
+        let fresh: Vec<(Utf8PathBuf, Stamp)> =
+            paths.into_par_iter().map(|path| (path.clone(), stamp_like(path, files.get(path)))).collect();
+        let mut changed = Vec::new();
+        for (path, now) in fresh {
+            match files.get_mut(&path) {
+                Some(recorded) if *recorded == now => *recorded = settled(now, checked_at),
+                _ => changed.push((path, now)),
+            }
+        }
         changed.sort_by(|a, b| a.0.cmp(&b.0));
         let mut next = current.clone();
         let (mut steps, mut applied) = (Vec::new(), Vec::new());
@@ -764,17 +785,19 @@ impl WatchSession {
                 applied.push(path.clone());
             }
             if next.source_files().contains(&path) {
-                files.insert(path, now);
+                files.insert(path, settled(now, checked_at));
             } else {
                 files.remove(&path);
             }
         }
+        let (mut dirs, mut configs) = (dirs, configs);
+        dirs.values_mut().chain(configs.values_mut()).for_each(|stamp| *stamp = settled(*stamp, checked_at));
         writer.stamps = Some(Stamps { files, dirs, configs, inner_configs });
         if next.id == current.id {
             return unchanged(current.id);
         }
         let update = match next.is_lazy() {
-            true => merge_lazy_updates(steps, next.id, start),
+            true => merge_lazy_updates(steps, (&current.output, &next.output), next.id, start),
             false => output_delta(&current.output, &next.output, next.id, start),
         };
         self.forget_checker_answers(SourceChange::Files(applied));

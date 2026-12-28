@@ -319,6 +319,9 @@ pub(super) fn collect_public_enums(
     for scoped_key in keys {
         // scoped_key = "{file_path}:{name}"; split from the right because a Windows path contains `:` too.
         let Some((file_path_str, name)) = scoped_key.rsplit_once(':') else { continue };
+        if name.contains(crate::types::LOCAL_KEY_MARK) {
+            continue;
+        }
         let file_path = Utf8Path::new(file_path_str);
         let is_exported = global.re_export_map.get(file_path).is_some_and(|exports| {
             exports.iter().any(|e| matches!(e, LexedExport::LocalDeclaration { name: n, .. } if n == name))

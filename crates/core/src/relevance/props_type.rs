@@ -145,7 +145,7 @@ impl PropsType {
             CollectedType::Intersection(parts) | CollectedType::Union(parts) => {
                 parts.iter().for_each(|part| self.part(part, from, lookup));
             }
-            CollectedType::AtFile { file, inner } => self.part(inner, file, lookup),
+            CollectedType::AtFile { file, inner, .. } => self.part(inner, file, lookup),
             CollectedType::Named { name, args } => {
                 self.pick(name, args, from, lookup);
                 self.inherit(name, from, lookup, 0);
@@ -231,7 +231,7 @@ impl PropsType {
                 self.picked.insert(key.to_string());
             }
             // A key set an instantiation substituted, read where it was written.
-            CollectedType::AtFile { file, inner } => self.keys(inner, file, lookup, depth),
+            CollectedType::AtFile { file, inner, .. } => self.keys(inner, file, lookup, depth),
             CollectedType::Union(keys) => keys.iter().for_each(|key| self.keys(key, from, lookup, depth)),
             CollectedType::Named { name, args } if depth < MAX_ALIAS_DEPTH => {
                 let Some((Declaration::Alias(alias), declared)) = lookup(name, args, from) else {
@@ -267,7 +267,7 @@ impl PropsType {
 /// its own file.
 fn written_at<'t>(ty: &'t CollectedType, from: &Utf8Path) -> (&'t CollectedType, Utf8PathBuf) {
     match ty {
-        CollectedType::AtFile { file, inner } => written_at(inner, file),
+        CollectedType::AtFile { file, inner, .. } => written_at(inner, file),
         _ => (ty, from.to_owned()),
     }
 }

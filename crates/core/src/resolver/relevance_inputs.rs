@@ -13,7 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::ResolutionContext;
 use super::import::{
-    follow_reexports, lookup_interface, lookup_type_alias, resolve_import_specifier, resolve_to_canonical,
+    follow_reexports, lookup_interface_module, lookup_type_alias_module, resolve_import_specifier, resolve_to_canonical,
 };
 use super::substitute::apply_generic_args;
 use crate::relevance::call_sites::{self, FileUsages, SiteKey, site_key};
@@ -54,7 +54,7 @@ fn private_sources(entry: &ComponentEntry, ctx: &ResolutionContext) -> BTreeMap<
         if !seen.insert((name, file)) || crate::origin::declaration_origin(file).is_ambient() {
             continue;
         }
-        let interface = lookup_interface(ctx, file, name);
+        let interface = lookup_interface_module(ctx, file, name);
         if interface.is_some_and(|interface| crate::origin::is_ambient_declaration(file, Some(&interface.tags))) {
             private.entry(file.to_owned()).or_default().insert(name.to_owned());
         }
@@ -94,16 +94,24 @@ impl Resolver<'_> {
             let (file, name) = resolve_to_canonical(name, from, ctx, &mut Vec::new())
                 .unwrap_or_else(|| (from.to_owned(), name.to_owned()));
             let alias = || {
-                let (key, alias) = lookup_type_alias(ctx, file.as_str(), &name)?;
+                let (key, alias) = lookup_type_alias_module(ctx, file.as_str(), &name)?;
                 // Instantiated as the resolver reads it, so a generic alias's keys are the ones written at the use.
                 Some(if args.is_empty() {
                     Cow::Borrowed(alias)
                 } else {
                     let declared = (file.as_path(), key.as_str());
-                    Cow::Owned(apply_generic_args(alias.clone(), declared, args, from, ctx, &mut Vec::new()))
+                    Cow::Owned(apply_generic_args(
+                        alias.clone(),
+                        declared,
+                        args,
+                        from,
+                        &crate::types::DeclarationScope::default(),
+                        ctx,
+                        &mut Vec::new(),
+                    ))
                 })
             };
-            lookup_interface(ctx, file.as_str(), &name)
+            lookup_interface_module(ctx, file.as_str(), &name)
                 .map(Declaration::Interface)
                 .or_else(|| alias().map(|alias| Declaration::Alias(Box::new(alias))))
                 .map(|declaration| (declaration, file))

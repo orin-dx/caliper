@@ -487,8 +487,19 @@ impl Revision {
                 false
             }
             Some((source, io_diag)) => {
-                let mut data = crate::extractor::parse_file(changed, &source);
-                let mut diags: Vec<Diagnostic> = io_diag.into_iter().collect();
+                // As in a cold run, a parse that panics leaves the file declaring nothing, with a diagnostic.
+                let parsed = crate::panic_guard::contain_panic(&format!("parse:{changed}"), || {
+                    #[cfg(test)]
+                    if changed.file_name() == Some(super::PARSE_PANIC_TEST_SENTINEL) {
+                        panic!("simulated parse-phase panic (test-only sentinel)");
+                    }
+                    crate::extractor::parse_file(changed, &source)
+                });
+                let (mut data, panic) = match parsed {
+                    Ok(data) => (data, None),
+                    Err(diagnostic) => (SourceData::default(), Some(diagnostic)),
+                };
+                let mut diags: Vec<Diagnostic> = io_diag.into_iter().chain(panic).collect();
                 diags.append(&mut data.diagnostics);
                 if !diags.is_empty() {
                     file_diagnostics.insert(changed.to_owned(), diags);

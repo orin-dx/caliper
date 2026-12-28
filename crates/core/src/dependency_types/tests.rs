@@ -1010,7 +1010,7 @@ fn chained_layer_and_flatten_resolve_like_one_cold_load() {
     let prop_names = |layer: &DependencyLayer| {
         layer
             .named_types
-            .lookup_interface(&dist.join("button.d.ts"), "ButtonProps")
+            .lookup_interface_module(&dist.join("button.d.ts"), "ButtonProps")
             .map(|iface| iface.props.iter().map(|prop| prop.name.clone()).collect::<Vec<_>>())
     };
     assert_eq!(prop_names(&chained), prop_names(&cold));
@@ -1032,7 +1032,7 @@ fn a_file_parsed_as_a_reexport_stub_is_indexed_when_a_later_demand_claims_it() {
     let extended = load(vec![demand(&root, "ui-kit", "ButtonProps")], &options, Some(&first));
     let props = extended
         .named_types
-        .lookup_interface(&button, "ButtonProps")
+        .lookup_interface_module(&button, "ButtonProps")
         .map(|iface| iface.props.iter().map(|prop| prop.name.as_str()).collect::<Vec<_>>());
     assert_eq!(props, Some(vec!["size", "label"]));
     assert_eq!(extended.file_count(), 2, "ButtonProps also reaches Size in tokens.d.ts");

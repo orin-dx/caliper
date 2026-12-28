@@ -248,13 +248,14 @@ impl<'a, 'src> Visit<'a> for SourceDataCollector<'src> {
 
     fn visit_ts_type_alias_declaration(&mut self, node: &TSTypeAliasDeclaration<'a>) {
         let name = node.id.name.as_str();
-        let key = self.scoped_key(name);
+        let scope = self.current_scope();
+        let mut key = self.scoped_key(name);
+        key.extend(scope.local_key_suffix());
 
         let Some(alias) = self.classify_type_alias(name, &node.type_annotation) else {
             return;
         };
         self.data.type_aliases.insert(key.clone(), alias);
-        let scope = self.current_scope();
         self.data.type_alias_scopes.insert(key.clone(), scope);
 
         // Record declared type parameter names (`type Assign<T, U> = ...` → ["T", "U"])
@@ -303,13 +304,10 @@ impl<'a, 'src> Visit<'a> for SourceDataCollector<'src> {
     }
 
     fn visit_ts_enum_declaration(&mut self, node: &TSEnumDeclaration<'a>) {
-        // An enum declared in a function body or a block is not the enum a module's types name: `scoped_key` ignores
-        // those scopes, so its union and entries would merge into, or replace, a module-level enum of the same name.
-        if self.function_depth > 0 || self.block_depth > 0 {
-            return;
-        }
         let enum_name = node.id.name.as_str();
-        let key = self.scoped_key(enum_name);
+        let scope = self.current_scope();
+        let mut key = self.scoped_key(enum_name);
+        key.extend(scope.local_key_suffix());
 
         let values = self.enum_member_values(node);
         let entries: Vec<EnumEntry> = node
@@ -326,7 +324,6 @@ impl<'a, 'src> Visit<'a> for SourceDataCollector<'src> {
 
         self.record_enum_union(&key, &values);
         if !entries.is_empty() {
-            let scope = self.current_scope();
             self.data.enum_declarations.insert(key.clone(), scope);
             self.data.enums.entry(key).or_default().extend(entries);
         }
@@ -542,25 +539,15 @@ impl<'a, 'src> Visit<'a> for SourceDataCollector<'src> {
     }
 
     fn visit_block_statement(&mut self, block: &BlockStatement<'a>) {
-        self.block_depth += 1;
         self.enter_scope(ScopeKind::Block);
         walk::walk_block_statement(self, block);
         self.leave_scope();
-        self.block_depth -= 1;
     }
 
     fn visit_static_block(&mut self, block: &StaticBlock<'a>) {
-        self.block_depth += 1;
         self.enter_scope(ScopeKind::Block);
         walk::walk_static_block(self, block);
         self.leave_scope();
-        self.block_depth -= 1;
-    }
-
-    fn visit_switch_statement(&mut self, switch: &SwitchStatement<'a>) {
-        self.block_depth += 1;
-        walk::walk_switch_statement(self, switch);
-        self.block_depth -= 1;
     }
 
     /// Each `case` or `default` clause is a scope of its own for the declarations directly in it, though in
@@ -596,7 +583,9 @@ impl<'a, 'src> Visit<'a> for SourceDataCollector<'src> {
                 .map(|declaration| declaration.params.iter().map(|p| p.name.name.as_str().into()).collect())
                 .unwrap_or_default();
             let scope = self.current_scope();
-            self.pending_classes.push((self.scoped_key(id.name.as_str()), id.name.as_str().into(), params, scope));
+            let mut key = self.scoped_key(id.name.as_str());
+            key.extend(scope.local_key_suffix());
+            self.pending_classes.push((key, id.name.as_str().into(), params, scope));
         }
         if self.is_tsx && self.function_depth > 0 {
             if let Some(id) = &class.id {

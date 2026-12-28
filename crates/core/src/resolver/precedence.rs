@@ -11,10 +11,11 @@
 use camino::{Utf8Path, Utf8PathBuf};
 
 use crate::known::{KnownPatternResult, resolve_known};
+use crate::named_type_index::LocalDeclaration;
 use crate::types::*;
 
 use super::ResolutionContext;
-use super::import::{lookup_interface, lookup_type_alias, resolve_to_canonical};
+use super::import::{lookup_interface_module, lookup_type_alias_module, resolve_to_canonical};
 
 /// Read the alias `key` of `file` in the scope it is declared in, so the names in its body are looked up from there. An
 /// alias the extractor synthesizes for an inline type has no scope of its own and keeps the one it is read in. Give the
@@ -54,6 +55,43 @@ pub(super) enum Declared<'g> {
     Interface(&'g CollectedInterface),
 }
 
+/// Look up `name` as written in `(consuming_file, scope)`: nearest enclosing local declaration in `consuming_file`
+/// first (shadowing both module-level declarations and imports, as TypeScript does), else module-level or imported
+/// declaration via `resolve_to_canonical`.
+pub(super) fn lookup_declaration_in<'g>(
+    name: &str,
+    consuming_file: &Utf8Path,
+    scope: &DeclarationScope,
+    ctx: &'g ResolutionContext,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> (Utf8PathBuf, String, Option<Declared<'g>>) {
+    super::deps::record(consuming_file);
+    let bare = name.strip_suffix(DECLARATION_MARK).unwrap_or(name);
+    if !scope.is_module()
+        && let Some(local) = ctx.named_types.lookup_local_declaration(consuming_file, bare, scope)
+    {
+        let declared = match local {
+            LocalDeclaration::Interface(iface) => Declared::Interface(iface),
+            LocalDeclaration::TypeAlias(matched_key, alias) => {
+                Declared::TypeAlias { matched_key: matched_key.to_string(), alias: Box::new(alias.clone()) }
+            }
+            // An unfolded local `enum` shadows any outer declaration of the same name without resolving to it.
+            LocalDeclaration::Enum => return (consuming_file.to_owned(), bare.to_owned(), None),
+        };
+        return (consuming_file.to_owned(), bare.to_owned(), Some(declared));
+    }
+    let (canonical_file, canonical_name) = resolve_to_canonical(bare, consuming_file, ctx, diagnostics)
+        .unwrap_or_else(|| (consuming_file.to_owned(), bare.to_owned()));
+
+    if let Some((matched_key, alias)) = lookup_type_alias_module(ctx, canonical_file.as_str(), &canonical_name) {
+        let declared = Declared::TypeAlias { matched_key: matched_key.to_string(), alias: Box::new(alias.clone()) };
+        return (canonical_file, canonical_name, Some(declared));
+    }
+
+    let declared = lookup_interface_module(ctx, canonical_file.as_str(), &canonical_name).map(Declared::Interface);
+    (canonical_file, canonical_name, declared)
+}
+
 /// Resolve `name` to canonical `(file, name)` and find its declaration, the project's or a loaded dependency's. It
 /// takes no arguments, so a caller that expands an alias doesn't resolve the reference's arguments first.
 pub(super) fn find_declaration<'g>(
@@ -62,25 +100,8 @@ pub(super) fn find_declaration<'g>(
     ctx: &'g ResolutionContext,
     state: &mut ResolveState,
 ) -> (Utf8PathBuf, String, Option<Declared<'g>>) {
-    super::deps::record(consuming_file);
-    let imported = resolve_to_canonical(name, consuming_file, ctx, &mut state.diagnostics);
-    // A name no import binds is looked up from where it is written outward: a declaration local to the function,
-    // block or `switch` case that encloses it comes before any other of the name, an alias at module level included.
-    if let (None, Some(scope)) = (&imported, state.declared_in.as_deref())
-        && let Some(local) = ctx.named_types.lookup_local_interface(consuming_file, name, scope)
-    {
-        super::deps::record(consuming_file);
-        return (consuming_file.to_owned(), name.to_owned(), Some(Declared::Interface(local)));
-    }
-    let (canonical_file, canonical_name) = imported.unwrap_or_else(|| (consuming_file.to_owned(), name.to_owned()));
-
-    if let Some((matched_key, alias)) = lookup_type_alias(ctx, canonical_file.as_str(), &canonical_name) {
-        let declared = Declared::TypeAlias { matched_key: matched_key.to_string(), alias: Box::new(alias.clone()) };
-        return (canonical_file, canonical_name, Some(declared));
-    }
-
-    let declared = lookup_interface(ctx, canonical_file.as_str(), &canonical_name).map(Declared::Interface);
-    (canonical_file, canonical_name, declared)
+    let scope = state.current_scope().clone();
+    lookup_declaration_in(name, consuming_file, &scope, ctx, &mut state.diagnostics)
 }
 
 /// Resolve `name` to canonical `(file, name)`, then try — in this fixed
@@ -90,10 +111,11 @@ pub(super) fn find_declaration<'g>(
 /// matched) alongside whichever of the three matched, if any.
 pub(super) fn resolve_source_defined_or_known<'g>(
     name: &str,
-    resolved_args: &[PropType],
+    type_args: &[CollectedType],
     consuming_file: &Utf8Path,
     ctx: &'g ResolutionContext,
     state: &mut ResolveState,
+    resolve_args: impl FnOnce(&mut ResolveState) -> Vec<PropType>,
 ) -> (Utf8PathBuf, String, Option<SourceOrKnownMatch<'g>>) {
     // A declaration, the project's or a loaded dependency's, before a known shortcut (precedence): a shortcut stands in
     // for a declaration that isn't available, or, at the props-chain level, one that evaluates to nothing
@@ -113,8 +135,10 @@ pub(super) fn resolve_source_defined_or_known<'g>(
         None => {}
     }
 
-    let enum_key = |name: &str| ctx.enum_key_for(name, consuming_file);
-    if let Some(result) = resolve_known(name, resolved_args, &ctx.global, &enum_key) {
+    let resolved_args = resolve_args(state);
+    let (arg_file, arg_scope) = super::first_arg_site(type_args, consuming_file, state.current_scope());
+    let enum_key = |name: &str| ctx.enum_key_for_in(name, arg_file, arg_scope);
+    if let Some(result) = resolve_known(name, &resolved_args, &ctx.global, &enum_key) {
         return (canonical_file, canonical_name, Some(SourceOrKnownMatch::Known(result)));
     }
 
@@ -157,7 +181,7 @@ mod tests {
         let mut state = ResolveState::default();
 
         let (_canonical_file, _canonical_name, matched) =
-            resolve_source_defined_or_known("SxProps", &[], &file_path, &ctx, &mut state);
+            resolve_source_defined_or_known("SxProps", &[], &file_path, &ctx, &mut state, |_| Vec::new());
 
         assert!(
             matches!(matched, Some(SourceOrKnownMatch::Interface(_))),

@@ -13,7 +13,7 @@ Add an entry when you find a gap you are not fixing now. Delete it when you fix 
 
 - Mapped types, conditional types and indexed access over an unbound generic, and `@emotion/styled`'s two-argument overload, need real type inference. They degrade to `Opaque` with a diagnostic and, where possible, a `composes` entry. See `type-checker-integration.md`.
 - Tuple element resolution has known gaps. An optional tuple member keeps its marker and label (`[a?: T]`, schema version 5), and its type does not add `undefined`. A factory with a generic type argument (`Field = make<Props<string>>()` for `make<Props>(): React.FC<Props>`) resolves its props here; the scoping interaction a review reported for it is not handled. A fuller scoping attempt is on the `wip/css-tuple-full` branch.
-- Type aliases, enums and classes are keyed by bare name and are not isolated by scope: one declared in a function body, block or `switch` case replaces, or is replaced by, one of the same name elsewhere in the file, and a `switch` case counts as module level for them.
+- A name written inside a function body, block or `switch` case finds the nearest declaration (interface, type alias, enum, class or `const` value) of that name from there outward, then the module's, as TypeScript does, and same-scope declarations of a name merge. A declaration's body is read in the scope that declaration sits in, not the scope that refers to it, and a type argument keeps the scope it was written in.
 
 ## Watch and polling
 

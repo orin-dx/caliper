@@ -39,14 +39,57 @@ pub(crate) struct IndexMaps {
     /// The array-typed consts each file declares, by their literal members (`SourceData::const_arrays`): what
     /// `(typeof X)[number]` reads as the symbol `X` in scope in the file that wrote the type.
     const_arrays: FxHashMap<PathKey, FxHashMap<CompactString, Vec<EnumValue>>>,
+    /// Every file this layer holds any declaration, enum, variant bag or const array for (`layer_for`).
+    files: FxHashSet<PathKey>,
     /// Files declaring `React.`-qualified names (`@types/react`), the only ones a qualified fallback can match.
     react_namespaced: FxHashSet<PathKey>,
-    /// The interfaces declared in a function body, block or `switch` case, by the name a reference writes: each with
-    /// its scope and the name it is stored under in `interfaces`.
+    /// The interfaces (and classes) declared in a function body, block or `switch` case, by the name a reference
+    /// writes: each with its scope and the name it is stored under in `interfaces`.
     local_interfaces: FxHashMap<PathKey, FxHashMap<CompactString, Vec<(DeclarationScope, CompactString)>>>,
-    /// The scope of each type alias declared in a function body, block or `switch` case (`SourceData::type_alias_scopes`).
-    /// An alias at module level or in a namespace has no entry.
+    /// The type aliases (and enum value unions) declared in a function body, block or `switch` case, by the name a
+    /// reference writes: each with its scope and the name it is stored under in `type_aliases`.
+    local_type_aliases: FxHashMap<PathKey, FxHashMap<CompactString, Vec<(DeclarationScope, CompactString)>>>,
+    /// The `enum` declarations in a function body, block or `switch` case, by the name a reference writes: each with
+    /// its scope and the name it is stored under in `enums` / `enum_declarations`.
+    local_enums: FxHashMap<PathKey, FxHashMap<CompactString, Vec<(DeclarationScope, CompactString)>>>,
+    /// Local entries in `global.enums` (`enum` declarations, `as const` objects, and `cva`/`tv`/`defineRecipe` variant
+    /// bags) declared in a function body, block or `switch` case, by written name.
+    local_value_enums: FxHashMap<PathKey, FxHashMap<CompactString, Vec<(DeclarationScope, CompactString)>>>,
+    /// Local entries in `const_arrays` (`as const` arrays and readonly tuple consts) declared in a function body, block
+    /// or `switch` case, by written name.
+    local_const_arrays: FxHashMap<PathKey, FxHashMap<CompactString, Vec<(DeclarationScope, CompactString)>>>,
+    /// The scope of each type alias or enum declared in a function body, block or `switch` case, keyed by stored name.
+    /// A declaration at module level or in a namespace has no entry.
     local_alias_scopes: FxHashMap<PathKey, FxHashMap<CompactString, DeclarationScope>>,
+}
+
+/// The nearest local declaration matching a name from a reference's scope.
+pub(crate) enum LocalDeclaration<'a> {
+    Interface(&'a CollectedInterface),
+    TypeAlias(CompactString, &'a CollectedTypeAlias),
+    /// An `enum` declaration without a folded value union (e.g. unknown member initializer): still shadows outer
+    /// declarations of the same name in type position.
+    Enum,
+}
+
+type LocalScopeMap = FxHashMap<PathKey, FxHashMap<CompactString, Vec<(DeclarationScope, CompactString)>>>;
+
+fn nearest_in_scope<'a>(
+    map: &'a LocalScopeMap,
+    file: &Utf8Path,
+    name: &str,
+    scope: &DeclarationScope,
+) -> Option<(&'a DeclarationScope, &'a str)> {
+    if scope.is_module() {
+        return None;
+    }
+    let (declared_in, stored) = map
+        .get(file.as_str())?
+        .get(name)?
+        .iter()
+        .filter(|(declared_in, _)| declared_in.encloses(scope))
+        .max_by_key(|(declared_in, _)| declared_in.steps().len())?;
+    Some((declared_in, stored.as_str()))
 }
 
 #[derive(Clone, Default)]
@@ -93,6 +136,8 @@ impl NamedTypeIndex {
             &global.type_param_defaults,
         );
         index.insert_alias_scopes(&global.type_alias_scopes);
+        index.insert_enum_scopes(&global.enum_declarations);
+        index.insert_value_enums(&global.enums);
         index.insert_const_arrays(&global.const_arrays);
         index
     }
@@ -116,8 +161,13 @@ impl NamedTypeIndex {
         maps.interface_type_params.remove(file.as_str());
         maps.type_param_defaults.remove(file.as_str());
         maps.const_arrays.remove(file.as_str());
+        maps.files.remove(file.as_str());
         maps.react_namespaced.remove(file.as_str());
         maps.local_interfaces.remove(file.as_str());
+        maps.local_type_aliases.remove(file.as_str());
+        maps.local_enums.remove(file.as_str());
+        maps.local_value_enums.remove(file.as_str());
+        maps.local_const_arrays.remove(file.as_str());
         maps.local_alias_scopes.remove(file.as_str());
     }
 
@@ -134,6 +184,8 @@ impl NamedTypeIndex {
             &data.type_param_defaults,
         );
         self.insert_alias_scopes(&data.type_alias_scopes);
+        self.insert_enum_scopes(&data.enum_declarations);
+        self.insert_value_enums(&data.enums);
         self.insert_const_arrays(&data.const_arrays);
     }
 
@@ -142,7 +194,48 @@ impl NamedTypeIndex {
         for (key, scope) in scopes.iter().filter(|(_, scope)| scope.local_key_suffix().is_some()) {
             let Some((file, name)) = key.rsplit_once(':') else { continue };
             let file = PathKey::from(Utf8Path::new(file));
+            if let Some((written, _)) = name.split_once(LOCAL_KEY_MARK)
+                && maps.type_aliases.get(&file).is_some_and(|per_file| per_file.contains_key(name))
+            {
+                let entries = maps
+                    .local_type_aliases
+                    .entry(file.clone())
+                    .or_default()
+                    .entry(CompactString::from(written))
+                    .or_default();
+                if !entries.iter().any(|(_, stored)| stored == name) {
+                    entries.push((scope.clone(), CompactString::from(name)));
+                }
+            }
             maps.local_alias_scopes.entry(file).or_default().insert(CompactString::from(name), scope.clone());
+        }
+    }
+
+    fn insert_enum_scopes(&mut self, scopes: &FxHashMap<std::string::String, DeclarationScope>) {
+        let maps = std::sync::Arc::make_mut(&mut self.maps);
+        for (key, scope) in scopes.iter().filter(|(_, scope)| scope.local_key_suffix().is_some()) {
+            let Some((file, name)) = key.rsplit_once(':') else { continue };
+            let Some((written, _)) = name.split_once(LOCAL_KEY_MARK) else { continue };
+            let file = PathKey::from(Utf8Path::new(file));
+            maps.files.insert(file.clone());
+            maps.local_enums
+                .entry(file.clone())
+                .or_default()
+                .entry(CompactString::from(written))
+                .or_default()
+                .push((scope.clone(), CompactString::from(name)));
+            if maps.type_aliases.get(&file).is_some_and(|per_file| per_file.contains_key(name)) {
+                let entries = maps
+                    .local_type_aliases
+                    .entry(file.clone())
+                    .or_default()
+                    .entry(CompactString::from(written))
+                    .or_default();
+                if !entries.iter().any(|(_, stored)| stored == name) {
+                    entries.push((scope.clone(), CompactString::from(name)));
+                }
+                maps.local_alias_scopes.entry(file).or_default().insert(CompactString::from(name), scope.clone());
+            }
         }
     }
 
@@ -171,6 +264,7 @@ impl NamedTypeIndex {
         for (key, iface) in interfaces {
             let Some((file, name)) = key.rsplit_once(':') else { continue };
             let file = PathKey::from(Utf8Path::new(file));
+            maps.files.insert(file.clone());
             if name.starts_with("React.") {
                 maps.react_namespaced.insert(file.clone());
             }
@@ -191,8 +285,21 @@ impl NamedTypeIndex {
         for (key, alias) in type_aliases {
             let Some((file, name)) = key.rsplit_once(':') else { continue };
             let file = PathKey::from(Utf8Path::new(file));
+            maps.files.insert(file.clone());
             if name.starts_with("React.") {
                 maps.react_namespaced.insert(file.clone());
+            }
+            if let Some((written, scope)) = DeclarationScope::parse_local_key(name) {
+                let entries = maps
+                    .local_type_aliases
+                    .entry(file.clone())
+                    .or_default()
+                    .entry(CompactString::from(written))
+                    .or_default();
+                if !entries.iter().any(|(_, stored)| stored == name) {
+                    entries.push((scope.clone(), CompactString::from(name)));
+                }
+                maps.local_alias_scopes.entry(file.clone()).or_default().insert(CompactString::from(name), scope);
             }
             maps.type_aliases.entry(file.clone()).or_default().insert(CompactString::from(name), alias.clone());
             if let Some(params) = type_alias_params.get(key) {
@@ -201,11 +308,36 @@ impl NamedTypeIndex {
         }
     }
 
+    fn insert_value_enums(&mut self, enums: &FxHashMap<std::string::String, Vec<crate::types::EnumEntry>>) {
+        let maps = std::sync::Arc::make_mut(&mut self.maps);
+        for key in enums.keys() {
+            let Some((file, name)) = key.rsplit_once(':') else { continue };
+            let Some((written, scope)) = DeclarationScope::parse_local_key(name) else { continue };
+            let file = PathKey::from(Utf8Path::new(file));
+            maps.files.insert(file.clone());
+            maps.local_value_enums
+                .entry(file)
+                .or_default()
+                .entry(CompactString::from(written))
+                .or_default()
+                .push((scope, CompactString::from(name)));
+        }
+    }
+
     fn insert_const_arrays(&mut self, const_arrays: &FxHashMap<std::string::String, Vec<EnumValue>>) {
         let maps = std::sync::Arc::make_mut(&mut self.maps);
         for (key, values) in const_arrays {
             let Some((file, name)) = key.rsplit_once(':') else { continue };
             let file = PathKey::from(Utf8Path::new(file));
+            maps.files.insert(file.clone());
+            if let Some((written, scope)) = DeclarationScope::parse_local_key(name) {
+                maps.local_const_arrays
+                    .entry(file.clone())
+                    .or_default()
+                    .entry(CompactString::from(written))
+                    .or_default()
+                    .push((scope, CompactString::from(name)));
+            }
             maps.const_arrays.entry(file).or_default().insert(CompactString::from(name), values.clone());
         }
     }
@@ -227,7 +359,7 @@ impl NamedTypeIndex {
     fn layer_for(&self, file: &Utf8Path) -> &NamedTypeIndex {
         let mut index = self;
         while let Some(fallback) = &index.fallback {
-            if index.interfaces.contains_key(file.as_str()) || index.type_aliases.contains_key(file.as_str()) {
+            if index.files.contains(file.as_str()) {
                 break;
             }
             index = fallback;
@@ -235,31 +367,14 @@ impl NamedTypeIndex {
         index
     }
 
-    /// Look up an interface by canonical `(file, name)`, falling back to a
-    /// `React.`-namespace-qualified name. `@types/react` declares everything
-    /// inside `declare namespace React { ... }`, so real declarations are
-    /// keyed "React.HTMLAttributes" even though nothing imports them that
-    /// way — a plain `import type { HTMLAttributes } from "react"` binds the
-    /// bare name.
-    ///
-    /// A reference whose scope is unknown finds a declaration local to a function body, block or `switch` case only
-    /// when no module-level one of the name exists and it is the file's only local one: then it is the one declaration
-    /// the name can mean.
-    pub(crate) fn lookup_interface(&self, file: &Utf8Path, name: &str) -> Option<&CollectedInterface> {
+    /// Look up a module-level (or exact stored key, including pinned `Name@scope`) interface at `(file, name)`,
+    /// falling back to a `React.`-namespace-qualified name. Never falls back to an un-enclosing local declaration.
+    pub(crate) fn lookup_interface_module(&self, file: &Utf8Path, name: &str) -> Option<&CollectedInterface> {
         let index = self.layer_for(file);
         let per_file = index.interfaces.get(file.as_str())?;
-        per_file
-            .get(name)
-            .or_else(|| {
-                index
-                    .react_namespaced
-                    .contains(file.as_str())
-                    .then(|| per_file.get(format!("React.{name}").as_str()))?
-            })
-            .or_else(|| match index.local_interfaces.get(file.as_str())?.get(name)?.as_slice() {
-                [(_, stored)] => per_file.get(stored.as_str()),
-                _ => None,
-            })
+        per_file.get(name).or_else(|| {
+            index.react_namespaced.contains(file.as_str()).then(|| per_file.get(format!("React.{name}").as_str()))?
+        })
     }
 
     /// The interface `name` means where it is written in `scope`: the nearest declaration of that name in a scope
@@ -270,7 +385,7 @@ impl NamedTypeIndex {
         name: &str,
         scope: &DeclarationScope,
     ) -> Option<&CollectedInterface> {
-        self.lookup_local_interface(file, name, scope).or_else(|| self.lookup_interface(file, name))
+        self.lookup_local_interface(file, name, scope).or_else(|| self.lookup_interface_module(file, name))
     }
 
     /// `lookup_interface_from` for the declarations local to a scope only.
@@ -284,21 +399,50 @@ impl NamedTypeIndex {
         self.layer_for(file).interfaces.get(file.as_str())?.get(stored)
     }
 
-    /// The name the nearest declaration of `name` that is local to a scope enclosing `scope` is stored under, which
-    /// finds it again through `lookup_interface` wherever the scope it was written in is no longer known.
+    /// The name the nearest interface/class declaration of `name` local to a scope enclosing `scope` is stored under.
     pub(crate) fn local_interface_key(&self, file: &Utf8Path, name: &str, scope: &DeclarationScope) -> Option<&str> {
-        if scope.is_module() {
-            return None;
+        nearest_in_scope(&self.layer_for(file).local_interfaces, file, name, scope).map(|(_, stored)| stored)
+    }
+
+    /// The nearest declaration of `name` local to a scope enclosing `scope` (an interface, class, type alias or enum
+    /// declaration, folded or unfolded). At the same scope depth, a type alias wins over an interface, and either wins
+    /// over an unfolded enum, matching module-level lookup order while still shadowing outer declarations.
+    pub(crate) fn lookup_local_declaration(
+        &self,
+        file: &Utf8Path,
+        name: &str,
+        scope: &DeclarationScope,
+    ) -> Option<LocalDeclaration<'_>> {
+        let index = self.layer_for(file);
+        let alias =
+            nearest_in_scope(&index.local_type_aliases, file, name, scope).map(|(s, k)| (s.steps().len(), 2u8, k));
+        let iface =
+            nearest_in_scope(&index.local_interfaces, file, name, scope).map(|(s, k)| (s.steps().len(), 1u8, k));
+        let enm = nearest_in_scope(&index.local_enums, file, name, scope).map(|(s, k)| (s.steps().len(), 0u8, k));
+        let (_, kind, stored) =
+            [alias, iface, enm].into_iter().flatten().max_by_key(|(depth, rank, _)| (*depth, *rank))?;
+        match kind {
+            2 => {
+                let alias = index.type_aliases.get(file.as_str())?.get(stored)?;
+                Some(LocalDeclaration::TypeAlias(CompactString::from(stored), alias))
+            }
+            1 => {
+                let iface = index.interfaces.get(file.as_str())?.get(stored)?;
+                Some(LocalDeclaration::Interface(iface))
+            }
+            _ => Some(LocalDeclaration::Enum),
         }
-        let (_, stored) = self
-            .layer_for(file)
-            .local_interfaces
-            .get(file.as_str())?
-            .get(name)?
-            .iter()
-            .filter(|(declared_in, _)| declared_in.encloses(scope))
-            .max_by_key(|(declared_in, _)| declared_in.steps().len())?;
-        Some(stored.as_str())
+    }
+
+    /// The stored key of the nearest `enum` declaration of `name` local to a scope enclosing `scope`.
+    pub(crate) fn local_enum_key(&self, file: &Utf8Path, name: &str, scope: &DeclarationScope) -> Option<&str> {
+        nearest_in_scope(&self.layer_for(file).local_enums, file, name, scope).map(|(_, stored)| stored)
+    }
+
+    /// The stored key of the nearest value-namespace enum (`enum`, `as const` object, or `cva`/`tv`/`defineRecipe`
+    /// variant bag) of `name` local to a scope enclosing `scope`.
+    pub(crate) fn local_value_enum_key(&self, file: &Utf8Path, name: &str, scope: &DeclarationScope) -> Option<&str> {
+        nearest_in_scope(&self.layer_for(file).local_value_enums, file, name, scope).map(|(_, stored)| stored)
     }
 
     /// The scope a type alias declared in a function body, block or `switch` case sits in, under the key
@@ -307,10 +451,9 @@ impl NamedTypeIndex {
         self.layer_for(file).local_alias_scopes.get(file.as_str())?.get(key)
     }
 
-    /// Same as `lookup_interface`, for type aliases. Returns the matched name
-    /// (bare or `React.`-qualified) alongside the value, since callers also
-    /// need it to look up `type_alias_params` under the same `(file, name)`.
-    pub(crate) fn lookup_type_alias(
+    /// Look up a module-level (or exact stored key, including pinned `Name@scope`) type alias at `(file, name)`,
+    /// falling back to a `React.`-namespace-qualified name. Never falls back to an un-enclosing local declaration.
+    pub(crate) fn lookup_type_alias_module(
         &self,
         file: &Utf8Path,
         name: &str,
@@ -363,13 +506,23 @@ impl NamedTypeIndex {
         self.react_namespaced.contains(file.as_str())
     }
 
-    /// The members of the array-typed const `name` declared at `file`, in this index or the dependency fallback.
-    pub(crate) fn lookup_const_array(&self, file: &Utf8Path, name: &str) -> Option<&[EnumValue]> {
-        self.const_arrays
-            .get(file.as_str())
-            .and_then(|per_file| per_file.get(name))
-            .map(Vec::as_slice)
-            .or_else(|| self.fallback.as_ref()?.lookup_const_array(file, name))
+    /// The members of the array-typed const `name` declared at `file` from `scope` outward, together with the concrete
+    /// lexical scope of the matched declaration (`DeclarationScope::MODULE` when found at module scope).
+    pub(crate) fn lookup_const_array_from(
+        &self,
+        file: &Utf8Path,
+        name: &str,
+        scope: &DeclarationScope,
+    ) -> Option<(&[EnumValue], DeclarationScope)> {
+        let index = self.layer_for(file);
+        let per_file = index.const_arrays.get(file.as_str())?;
+        if !scope.is_module()
+            && let Some((decl_scope, stored)) = nearest_in_scope(&index.local_const_arrays, file, name, scope)
+            && let Some(values) = per_file.get(stored)
+        {
+            return Some((values.as_slice(), decl_scope.clone()));
+        }
+        per_file.get(name).map(|values| (values.as_slice(), DeclarationScope::MODULE))
     }
 
     /// Whether `name` is actually declared at `file` — mirrors the bare/
@@ -377,7 +530,7 @@ impl NamedTypeIndex {
     /// use, so a barrel-chain hop is considered "found" by the same rule
     /// those lookups do.
     pub(crate) fn is_declared_at(&self, file: &Utf8Path, name: &str) -> bool {
-        self.lookup_interface(file, name).is_some() || self.lookup_type_alias(file, name).is_some()
+        self.lookup_interface_module(file, name).is_some() || self.lookup_type_alias_module(file, name).is_some()
     }
 
     /// The declared defaults of `name`'s type parameters at `file`, when any has one. `name` is the exact key, as
@@ -424,7 +577,7 @@ impl NamedTypeIndex {
         name: &str,
         ambient_global_files: &[Utf8PathBuf],
     ) -> Option<&CollectedInterface> {
-        self.lookup_interface(file, name).or_else(|| {
+        self.lookup_interface_module(file, name).or_else(|| {
             ambient_global_files.iter().find_map(|lib_file| self.interfaces.get(lib_file.as_str())?.get(name))
         })
     }
@@ -504,7 +657,7 @@ mod tests {
 
         let index = NamedTypeIndex::build(&global);
         let file = Utf8PathBuf::from("/project/src/Button.tsx");
-        let found = index.lookup_interface(&file, "ButtonProps");
+        let found = index.lookup_interface_module(&file, "ButtonProps");
         assert!(found.is_some(), "expected to find ButtonProps");
         assert_eq!(found.unwrap().name.as_str(), "ButtonProps");
     }
@@ -518,7 +671,7 @@ mod tests {
         let index = NamedTypeIndex::build(&global);
         let file = Utf8PathBuf::from("/lib/react.d.ts");
         // Looked up by the bare name, exactly as a plain `import type { HTMLAttributes }` would.
-        let found = index.lookup_interface(&file, "HTMLAttributes");
+        let found = index.lookup_interface_module(&file, "HTMLAttributes");
         assert!(found.is_some(), "expected the React.-qualified fallback to match");
     }
 
@@ -530,7 +683,7 @@ mod tests {
 
         let index = NamedTypeIndex::build(&global);
         let other_file = Utf8PathBuf::from("/project/src/Other.tsx");
-        assert!(index.lookup_interface(&other_file, "ButtonProps").is_none());
+        assert!(index.lookup_interface_module(&other_file, "ButtonProps").is_none());
     }
 
     #[test]
