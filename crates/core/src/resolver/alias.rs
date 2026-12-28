@@ -184,7 +184,9 @@ fn react_picked_props(
     let (base, file, base_scope) = super::unwrap_at_file_site(base, file_path, &current_scope);
     let CollectedType::Named { name, args } = base else { return Vec::new() };
     // An alias of React's (`ComponentProps<typeof X>`) resolves as a chain of its own, not as an interface to read.
-    if !super::may_be_react_builtin(name, file, ctx) || !super::evaluate::is_react_interface(name, file, ctx) {
+    if !super::may_be_react_builtin(name, file, base_scope, ctx)
+        || !super::evaluate::is_react_interface(name, file, ctx)
+    {
         return Vec::new();
     }
     let mut props = Vec::new();
@@ -285,7 +287,7 @@ pub(super) fn resolve_base_as_chain(
     match base {
         CollectedType::Named { name, args } => {
             if name.strip_prefix("React.").unwrap_or(name) == "PropsWithoutRef"
-                && super::may_be_react_builtin(name, file_path, ctx)
+                && super::may_be_react_builtin(name, file_path, state.current_scope(), ctx)
                 && let Some(alias) = react_props_without_ref_alias(args, file_path)
             {
                 return resolve_type_alias_chain(&alias, file_path, mapping, ctx, state, depth);
@@ -296,7 +298,7 @@ pub(super) fn resolve_base_as_chain(
             // the string-based `resolve_props_chain` path below, so nested generics and
             // `keyof` operands survive structurally instead of being flattened to a
             // single opaque display string first.
-            if super::may_be_utility(name.as_str(), file_path, ctx)
+            if super::may_be_utility(name.as_str(), file_path, state.current_scope(), ctx)
                 && let Some(alias) = super::substitute::synthesize_utility_alias(name.as_str(), args, file_path)
             {
                 return resolve_type_alias_chain(&alias, file_path, mapping, ctx, state, depth);
@@ -1024,7 +1026,8 @@ fn resolve_key_set(
         // layer holds them).
         CollectedType::KeyOf(target)
             if react_interface_target(target, file).is_some_and(|(name, at)| {
-                super::may_be_react_builtin(name, at, ctx) && super::evaluate::is_react_interface(name, at, ctx)
+                super::may_be_react_builtin(name, at, state.current_scope(), ctx)
+                    && super::evaluate::is_react_interface(name, at, ctx)
             }) =>
         {
             let (name, at) = react_interface_target(target, file)?;

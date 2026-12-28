@@ -3540,3 +3540,60 @@ fn new_module_resolvers_see_the_disk_as_it_is_now() {
     std::fs::remove_dir_all(root.join("node_modules")).unwrap();
     assert!(answer(&ModuleResolvers::new(&options).types_first, &root, "src/main.ts", "kit").starts_with("error"));
 }
+
+// ── Names declared in a function body, block or `switch` case ─────────────
+
+/// The scopes `name` is declared in, as a type alias or an interface.
+fn declaring_scopes(data: &SourceData, name: &str) -> Vec<DeclarationScope> {
+    let named = |key: &str| key.rsplit(':').next().is_some_and(|n| n == name || n.starts_with(&format!("{name}@")));
+    let aliases = data.type_alias_scopes.iter().filter(|(k, _)| named(k)).map(|(_, scope)| scope.clone());
+    let interfaces = data.interfaces.iter().filter(|(k, _)| named(k)).map(|(_, iface)| iface.scope.clone());
+    aliases.chain(interfaces).collect()
+}
+
+#[test]
+fn a_declaration_local_to_a_body_block_or_case_binds_builtin_names_only_where_it_is_in_scope() {
+    let file = Utf8Path::new("/test/local.tsx");
+    let source = r#"
+        function body() { type Ref = { a: string }; interface CSSProperties { b: string } type Partial<T> = { c: T }; }
+        { type Ref = { a: string }; interface CSSProperties { b: string } type Partial<T> = { c: T }; }
+        switch (kind) {
+            case 1: type Ref = { a: string }; interface CSSProperties { b: string } type Partial<T> = { c: T };
+        }
+    "#;
+    let data = crate::extractor::parse_file(file, source);
+    let mut scopes: Vec<DeclarationScope> = Vec::new();
+    for name in ["Ref", "CSSProperties", "Partial"] {
+        let found = declaring_scopes(&data, name);
+        assert_eq!(found.len(), 3, "{name} is declared in a body, a block and a case");
+        for scope in found {
+            if !scopes.contains(&scope) {
+                scopes.push(scope);
+            }
+        }
+    }
+    assert_eq!(scopes.len(), 3);
+    let mut global = GlobalSourceData::default();
+    global.merge(file, data);
+    let ctx = ResolutionContext::new(Arc::new(global), &PipelineOptions::default());
+
+    for scope in &scopes {
+        assert!(!scope.is_module());
+        for name in ["Ref", "CSSProperties", "Partial"] {
+            assert_eq!(name_binding(name, file, scope, &ctx), NameBinding::Local, "{name} at {scope:?}");
+            assert!(!may_be_react_builtin(name, file, scope, &ctx), "{name} at {scope:?}");
+            assert!(!may_be_ts_lib_type(name, file, scope, &ctx), "{name} at {scope:?}");
+            assert!(!may_be_utility(name, file, scope, &ctx), "{name} at {scope:?}");
+            assert!(!declared_by_react(name, name, file, scope, &ctx), "{name} at {scope:?}");
+            assert!(declaration_resolves(name, file, scope, &ctx), "{name} at {scope:?}");
+        }
+    }
+
+    // Read from the module, where none of them is in scope, the names stay React's and TypeScript's.
+    let module = DeclarationScope::module();
+    for name in ["Ref", "CSSProperties", "Partial"] {
+        assert_eq!(name_binding(name, file, module, &ctx), NameBinding::Unbound, "{name} at module scope");
+        assert!(may_be_react_builtin(name, file, module, &ctx), "{name} at module scope");
+        assert!(may_be_ts_lib_type(name, file, module, &ctx), "{name} at module scope");
+    }
+}

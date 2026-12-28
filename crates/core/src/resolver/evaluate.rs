@@ -92,7 +92,7 @@ fn inferred_component_branch(
     let (CollectedType::Named { name, args }, _, _) = unwrap_at_file_site(extends_type, file, scope) else {
         return None;
     };
-    if !super::may_be_react_builtin(name, file, ctx) {
+    if !super::may_be_react_builtin(name, file, scope, ctx) {
         return None;
     }
     let [CollectedType::Raw(infer)] = args.as_slice() else { return None };
@@ -413,7 +413,7 @@ fn object_union_members(
     match arg {
         CollectedType::AtFile { file, scope, inner } => object_union_members(inner, file, scope, ctx, depth + 1),
         CollectedType::Named { name, args }
-            if name == "NonNullable" && args.len() == 1 && super::may_be_ts_lib_type(name, file, ctx) =>
+            if name == "NonNullable" && args.len() == 1 && super::may_be_ts_lib_type(name, file, scope, ctx) =>
         {
             object_union_members(&args[0], file, scope, ctx, depth + 1).map(|members| {
                 members
@@ -489,7 +489,7 @@ fn array_element(
     match arg {
         CollectedType::AtFile { file, scope, inner } => array_element(inner, file, scope, ctx, depth + 1),
         CollectedType::Named { name, args }
-            if name == "NonNullable" && args.len() == 1 && super::may_be_ts_lib_type(name, file, ctx) =>
+            if name == "NonNullable" && args.len() == 1 && super::may_be_ts_lib_type(name, file, scope, ctx) =>
         {
             array_element(&args[0], file, scope, ctx, depth + 1)
         }
@@ -1091,7 +1091,9 @@ fn canonical_unimported(name: &str, file: &Utf8Path, ctx: &ResolutionContext) ->
         Some(member) => (super::react::resolve_react_types_file(file, ctx).into(), member.to_owned()),
         // The global `JSX` namespace (`JSX.IntrinsicElements`, next/image's `ImageProps`) is React's `React.JSX` when
         // nothing in scope binds the name `JSX`.
-        None if name.starts_with("JSX.") && super::may_be_react_builtin("JSX", file, ctx) => {
+        None if name.starts_with("JSX.")
+            && super::may_be_react_builtin("JSX", file, DeclarationScope::module(), ctx) =>
+        {
             (super::react::resolve_react_types_file(file, ctx).into(), name.to_owned())
         }
         None => (file.to_owned(), name.to_owned()),

@@ -154,7 +154,9 @@ pub(super) fn unresolved_type_help(
         // A global is declared by TypeScript's lib files; with none found, installing a package would not help. An unbound
         // name is not known to be a global, and the lib files are missing for more than one reason, so the run's own
         // warning about TypeScript says which.
-        None if ctx.ambient_global_files.is_empty() && name_binding(type_name, file, ctx) == NameBinding::Unbound => {
+        None if ctx.ambient_global_files.is_empty()
+            && name_binding(type_name, file, DeclarationScope::module(), ctx) == NameBinding::Unbound =>
+        {
             format!(
                 "'{type_name}' is not declared or imported in this file. If it is a TypeScript global type, TypeScript's \
                  lib files were not found; the warning about TypeScript for this run says what to install."
@@ -176,10 +178,19 @@ pub(super) enum NameBinding {
     Unbound,
 }
 
-pub(super) fn name_binding(name: &str, file: &Utf8Path, ctx: &ResolutionContext) -> NameBinding {
+/// `scope` is where in `file` the name is read: a declaration local to a function body or block that encloses it binds it.
+pub(super) fn name_binding(
+    name: &str,
+    file: &Utf8Path,
+    scope: &DeclarationScope,
+    ctx: &ResolutionContext,
+) -> NameBinding {
     deps::record(file);
     let head = name.split('.').next().unwrap_or(name);
-    if head == name && ctx.named_types.is_declared_at(file, name) {
+    if head == name
+        && (ctx.named_types.is_declared_at(file, name)
+            || (!scope.is_module() && ctx.named_types.lookup_local_declaration(file, name, scope).is_some()))
+    {
         return NameBinding::Local;
     }
     match ctx.import_map.find_import(file, head) {
@@ -189,8 +200,13 @@ pub(super) fn name_binding(name: &str, file: &Utf8Path, ctx: &ResolutionContext)
 }
 
 /// Whether `name` in `file` can be React's own type: imported from React, or not bound at all.
-pub(super) fn may_be_react_builtin(name: &str, file: &Utf8Path, ctx: &ResolutionContext) -> bool {
-    match name_binding(name, file, ctx) {
+pub(super) fn may_be_react_builtin(
+    name: &str,
+    file: &Utf8Path,
+    scope: &DeclarationScope,
+    ctx: &ResolutionContext,
+) -> bool {
+    match name_binding(name, file, scope, ctx) {
         NameBinding::Local => false,
         NameBinding::Imported(specifier) => crate::react_types::is_react_module(&specifier),
         NameBinding::Unbound => true,
@@ -200,8 +216,14 @@ pub(super) fn may_be_react_builtin(name: &str, file: &Utf8Path, ctx: &Resolution
 /// Whether `name` in `file` is a type React declares (`UIEventHandler`, `Key`, `AriaRole`, …) that no builtin list names:
 /// it is bound to React, or to nothing, and React's own declarations have it. Such a reference is React's type, not an
 /// unresolvable one.
-pub(super) fn declared_by_react(name: &str, canonical_name: &str, file: &Utf8Path, ctx: &ResolutionContext) -> bool {
-    if !may_be_react_builtin(name, file, ctx) {
+pub(super) fn declared_by_react(
+    name: &str,
+    canonical_name: &str,
+    file: &Utf8Path,
+    scope: &DeclarationScope,
+    ctx: &ResolutionContext,
+) -> bool {
+    if !may_be_react_builtin(name, file, scope, ctx) {
         return false;
     }
     let react_file = react::resolve_react_types_file(file, ctx);
@@ -218,7 +240,7 @@ pub(super) fn declared_by_react(name: &str, canonical_name: &str, file: &Utf8Pat
 
 /// Reports that a builtin name bound to something else was given React's meaning because that binding didn't resolve.
 pub(super) fn builtin_fallback_diagnostic(name: &str, file: &Utf8Path, ctx: &ResolutionContext) -> Diagnostic {
-    let bound_to = match name_binding(name, file, ctx) {
+    let bound_to = match name_binding(name, file, DeclarationScope::module(), ctx) {
         NameBinding::Imported(specifier) => format!("imported from '{specifier}'"),
         NameBinding::Local => "declared in this file".to_owned(),
         NameBinding::Unbound => "unbound".to_owned(),
@@ -234,17 +256,25 @@ pub(super) fn builtin_fallback_diagnostic(name: &str, file: &Utf8Path, ctx: &Res
 
 /// Whether `name` in `file` can be the utility `synthesize_utility_alias` would build for it: React's own helpers
 /// (`PropsWithChildren`, `PropsWithRef`) need React's binding, TypeScript's (`Omit`, `Partial`, ...) need none.
-pub(super) fn may_be_utility(name: &str, file: &Utf8Path, ctx: &ResolutionContext) -> bool {
+pub(super) fn may_be_utility(name: &str, file: &Utf8Path, scope: &DeclarationScope, ctx: &ResolutionContext) -> bool {
     let bare = name.strip_prefix("React.").unwrap_or(name);
     if matches!(bare, "PropsWithChildren" | "PropsWithRef") {
-        may_be_react_builtin(name, file, ctx)
+        may_be_react_builtin(name, file, scope, ctx)
     } else {
-        may_be_ts_lib_type(name, file, ctx)
+        may_be_ts_lib_type(name, file, scope, ctx)
     }
 }
 
-/// Whether `name`, as bound in `file`, leads to a declaration the index holds.
-pub(super) fn declaration_resolves(name: &str, file: &Utf8Path, ctx: &ResolutionContext) -> bool {
+/// Whether `name`, as bound at `scope` in `file`, leads to a declaration the index holds.
+pub(super) fn declaration_resolves(
+    name: &str,
+    file: &Utf8Path,
+    scope: &DeclarationScope,
+    ctx: &ResolutionContext,
+) -> bool {
+    if name_binding(name, file, scope, ctx) == NameBinding::Local {
+        return true;
+    }
     let mut ignored = Vec::new();
     import::resolve_to_canonical(name, file, ctx, &mut ignored).is_some_and(|(canonical_file, canonical_name)| {
         ctx.named_types.is_declared_at(&canonical_file, &canonical_name)
@@ -252,8 +282,13 @@ pub(super) fn declaration_resolves(name: &str, file: &Utf8Path, ctx: &Resolution
 }
 
 /// Whether `name` in `file` can be one of TypeScript's lib types, which are globals and never imported.
-pub(super) fn may_be_ts_lib_type(name: &str, file: &Utf8Path, ctx: &ResolutionContext) -> bool {
-    name_binding(name, file, ctx) == NameBinding::Unbound
+pub(super) fn may_be_ts_lib_type(
+    name: &str,
+    file: &Utf8Path,
+    scope: &DeclarationScope,
+    ctx: &ResolutionContext,
+) -> bool {
+    name_binding(name, file, scope, ctx) == NameBinding::Unbound
 }
 
 /// TypeScript's own generic utility types — never prop providers, and expanding

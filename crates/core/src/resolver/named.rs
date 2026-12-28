@@ -119,7 +119,8 @@ fn resolve_named_uncycled(
     let lookup_name = name.strip_prefix("React.").unwrap_or(name.as_str());
     // React's meaning only for React's binding: a project's own `ReactNode` or `Ref` resolves as declared below.
     if react_types::is_react_builtin(lookup_name, &ctx.extra_builtins)
-        && (ctx.extra_builtins.contains(lookup_name) || super::may_be_react_builtin(name, consuming_file, ctx))
+        && (ctx.extra_builtins.contains(lookup_name)
+            || super::may_be_react_builtin(name, consuming_file, state.current_scope(), ctx))
     {
         return react_type_to_prop_type(name.as_str(), args, consuming_file, ctx, state, depth);
     }
@@ -320,7 +321,7 @@ fn resolve_named_uncycled(
     }
 
     // ── 6.8 A type React declares that the builtin list doesn't name ──────────
-    if super::declared_by_react(name, &canonical_name, consuming_file, ctx) {
+    if super::declared_by_react(name, &canonical_name, consuming_file, state.current_scope(), ctx) {
         return react_type_to_prop_type(name.as_str(), args, consuming_file, ctx, state, depth);
     }
 
@@ -531,7 +532,7 @@ fn without_nullish(
     scope: &DeclarationScope,
     ctx: &ResolutionContext,
 ) -> Option<CollectedType> {
-    if name != "NonNullable" || args.len() != 1 || !super::may_be_ts_lib_type(name, file, ctx) {
+    if name != "NonNullable" || args.len() != 1 || !super::may_be_ts_lib_type(name, file, scope, ctx) {
         return None;
     }
     let mut kept = Vec::new();

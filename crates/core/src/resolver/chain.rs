@@ -167,7 +167,7 @@ pub(super) fn resolve_props_chain(
     // Strip "React." namespace prefix before all builtin/utility checks.
     let type_name_bare = type_name.strip_prefix("React.").unwrap_or(type_name);
     if type_name_bare == "PropsWithoutRef"
-        && super::may_be_react_builtin(type_name, consuming_file, ctx)
+        && super::may_be_react_builtin(type_name, consuming_file, state.current_scope(), ctx)
         && let Some(alias) = super::alias::react_props_without_ref_alias(type_args, consuming_file)
     {
         return resolve_type_alias_chain(&alias, consuming_file, mapping, ctx, state, depth);
@@ -178,7 +178,7 @@ pub(super) fn resolve_props_chain(
     // `type X = Pick<T, K>`, on the structured arguments, instead of the step-1 silent no-op.
     // A project's own `Partial` or `Required`, or one imported from a package, is that declaration (step 2), not
     // TypeScript's global.
-    let ts_lib = super::may_be_ts_lib_type(type_name, consuming_file, ctx);
+    let ts_lib = super::may_be_ts_lib_type(type_name, consuming_file, state.current_scope(), ctx);
     if ts_lib && type_name_bare == "Extract" && type_args.len() == 2 {
         if let Some(selected) = super::evaluate::extracted_object_members(
             &type_args[0],
@@ -213,7 +213,7 @@ pub(super) fn resolve_props_chain(
             });
         }
     }
-    if super::may_be_utility(type_name, consuming_file, ctx)
+    if super::may_be_utility(type_name, consuming_file, state.current_scope(), ctx)
         && let Some(alias) = super::substitute::synthesize_utility_alias(type_name_bare, type_args, consuming_file)
     {
         return resolve_type_alias_chain(&alias, consuming_file, mapping, ctx, state, depth);
@@ -228,7 +228,7 @@ pub(super) fn resolve_props_chain(
     {
         let component_props =
             matches!(type_name_bare, "ComponentProps" | "ComponentPropsWithoutRef" | "ComponentPropsWithRef");
-        if component_props && super::may_be_react_builtin(type_name, consuming_file, ctx) {
+        if component_props && super::may_be_react_builtin(type_name, consuming_file, state.current_scope(), ctx) {
             return super::extends::component_props_of(component, arg_file, mapping, ctx, state, depth);
         }
     }
@@ -319,7 +319,8 @@ pub(super) fn resolve_props_chain(
     // ── Step 2.4: React's attribute interfaces that name no element ──────────
     // `AriaAttributes` and `RefAttributes<T>` are props, read from React's own declaration under the mode: `full` lists
     // them, `curated` keeps the notable ones, `none` leaves them out. `HTMLProps<T>` is the element's HTML layer below.
-    if react_types::is_attribute_builtin(type_name_bare) && super::may_be_react_builtin(type_name, consuming_file, ctx)
+    if react_types::is_attribute_builtin(type_name_bare)
+        && super::may_be_react_builtin(type_name, consuming_file, state.current_scope(), ctx)
     {
         let mut chain = ResolvedChain::empty_with_compose(type_name.to_owned());
         let attributes = |full: bool, state: &mut ResolveState| {
@@ -338,9 +339,11 @@ pub(super) fn resolve_props_chain(
     // prop providers — add to composes and stop.
     // A builtin name bound elsewhere reaches here only when that binding didn't resolve (a re-export of React's type, a
     // package not installed); React's meaning is then a reported guess.
-    let element_props = type_name_bare == "HTMLProps" && super::may_be_react_builtin(type_name, consuming_file, ctx);
+    let element_props = type_name_bare == "HTMLProps"
+        && super::may_be_react_builtin(type_name, consuming_file, state.current_scope(), ctx);
     if react_types::is_react_builtin(type_name_bare, &ctx.extra_builtins) && !element_props {
-        if !ctx.extra_builtins.contains(type_name_bare) && !super::may_be_react_builtin(type_name, consuming_file, ctx)
+        if !ctx.extra_builtins.contains(type_name_bare)
+            && !super::may_be_react_builtin(type_name, consuming_file, state.current_scope(), ctx)
         {
             state.diagnostics.push(super::builtin_fallback_diagnostic(type_name, consuming_file, ctx));
         }
@@ -350,7 +353,7 @@ pub(super) fn resolve_props_chain(
     // HTML attribute interfaces (`InputHTMLAttributes`, ...) are terminal in curated mode, like the builtins above: the
     // element's notable attributes come from the inheritance layer, not from expanding the interface.
     if react_types::html_element_for(type_name_bare).is_some()
-        || super::declared_by_react(type_name, &canonical_name, consuming_file, ctx)
+        || super::declared_by_react(type_name, &canonical_name, consuming_file, state.current_scope(), ctx)
     {
         // The element's attributes are still the props' (`Omit<HTMLAttributes<HTMLDivElement>, "title">`), so the
         // layer records them for the mode to list; `Omit` and `Pick` narrow it.
