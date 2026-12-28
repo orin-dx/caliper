@@ -19,7 +19,14 @@ use crate::types::{Diagnostic, DiagnosticCode, DiagnosticSeverity, ExtractionOut
 /// What the checker has said about the components of one session, by output key.
 #[derive(Debug, Default)]
 pub struct CheckerAnswers {
-    held: Mutex<BTreeMap<String, ComponentAnswer>>,
+    held: Mutex<Held>,
+}
+
+/// The answers, and how many times they were dropped: an answer asked for before a drop is not stored after it.
+#[derive(Debug, Default)]
+struct Held {
+    forgotten: u64,
+    answers: BTreeMap<String, ComponentAnswer>,
 }
 
 /// What asking the checker for some components came to.
@@ -32,24 +39,26 @@ pub struct Refined {
 }
 
 impl CheckerAnswers {
-    fn held(&self) -> MutexGuard<'_, BTreeMap<String, ComponentAnswer>> {
+    fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Drops every answer: a change may have reached any component's checker program.
     pub fn forget(&self) {
-        self.held().clear();
+        let mut held = self.held();
+        held.answers.clear();
+        held.forgotten += 1;
     }
 
     /// The components of `output` the checker has not answered for.
     pub fn unanswered(&self, output: &ExtractionOutput) -> Vec<String> {
         let held = self.held();
-        output.components.keys().filter(|key| !held.contains_key(*key)).cloned().collect()
+        output.components.keys().filter(|key| !held.answers.contains_key(*key)).cloned().collect()
     }
 
     /// The component under `key` as the checker answered it.
     pub fn entry(&self, key: &str) -> Option<crate::types::ComponentEntry> {
-        self.held().get(key).map(|answer| answer.entry.clone())
+        self.held().answers.get(key).map(|answer| answer.entry.clone())
     }
 
     /// Asks the checker for `keys` and waits for it up to the session's wait. An answer that is the structural one
@@ -60,19 +69,21 @@ impl CheckerAnswers {
             return Refined::default();
         }
         let revision = session.revision();
+        let forgotten = self.held().forgotten;
         let answered = session.components(keys);
-        if session.revision() != revision {
+        let mut held = self.held();
+        // A change applied while the checker answered also dropped the answers, and these were asked before it.
+        if session.revision() != revision || held.forgotten != forgotten {
             return Refined::default();
         }
         let mut refined = Refined::default();
-        let mut held = self.held();
         for (key, answer) in keys.iter().zip(answered) {
             let Some(answer) = answer.filter(|answer| !awaits_checker(answer)) else { continue };
             refined.diagnostics.extend(
                 answer.diagnostics.iter().filter(|diagnostic| diagnostic.severity != DiagnosticSeverity::Info).cloned(),
             );
             refined.keys.push(key.clone());
-            held.insert(key.clone(), answer);
+            held.answers.insert(key.clone(), answer);
         }
         refined
     }
@@ -82,7 +93,7 @@ impl CheckerAnswers {
     pub fn over<'a>(&self, output: &'a ExtractionOutput) -> Cow<'a, ExtractionOutput> {
         let held = self.held();
         let answered: Vec<(&String, &ComponentAnswer)> =
-            held.iter().filter(|(key, _)| output.components.contains_key(*key)).collect();
+            held.answers.iter().filter(|(key, _)| output.components.contains_key(*key)).collect();
         if answered.is_empty() {
             return Cow::Borrowed(output);
         }
@@ -93,7 +104,7 @@ impl CheckerAnswers {
             if diagnostic.affects.is_empty() || diagnostic.code.superseded_by_checker() != Superseded::Yes {
                 return true;
             }
-            diagnostic.affects.retain(|key| !held.contains_key(key));
+            diagnostic.affects.retain(|key| !held.answers.contains_key(key));
             !diagnostic.affects.is_empty()
         });
         // The checker's per-component notes, grouped as the whole-project merge groups them: one "N component(s) ..."

@@ -103,7 +103,12 @@ fn follow_with_checker(
         }
         publish(&checked.output(session), out, exit_code);
     };
+    let revision = session.revision();
     ask(first);
+    // A newer change asks for everything again, so the rest of this one's answers would be dropped.
+    if session.revision() != revision {
+        return;
+    }
     let rest: Vec<String> = session.component_keys().into_iter().filter(|key| !first.contains(key)).collect();
     ask(&rest);
 }
@@ -323,9 +328,10 @@ fn write_snapshot(path: &str, snapshot: &ExtractionOutput) -> Option<Diagnostic>
 }
 
 /// One file-change event: applies `path` to the session, prints the delta, tracks the exit code and rewrites `--out`.
-/// An event that produced no new revision (a non-source file, an excluded story) changes nothing. The structural output
-/// is published first; with the checker on, the components the change re-resolved are asked of it next, and its answers
-/// are published as a second output.
+/// An event that produced no new revision (a non-source file, an excluded story) changes nothing and returns `None`.
+/// Otherwise the structural output is published and the components the change re-resolved are returned: the caller
+/// asks the checker for them with [`follow_with_checker`], off the thread that applies changes, so the next change is
+/// never held up by the checker.
 fn handle_change(
     session: &WatchSession,
     checked: &Checked,
@@ -333,13 +339,13 @@ fn handle_change(
     quiet: bool,
     out: Option<&str>,
     exit_code: &AtomicI32,
-) {
-    let Ok(path) = camino::Utf8PathBuf::from_path_buf(path.to_owned()) else { return };
+) -> Option<Vec<String>> {
+    let path = camino::Utf8PathBuf::from_path_buf(path.to_owned()).ok()?;
 
     let before = session.revision();
     let update = session.update_file(&path);
     if update.revision == before {
-        return;
+        return None;
     }
     checked.answers.forget();
 
@@ -359,8 +365,7 @@ fn handle_change(
     // The cumulative snapshot, not this event's delta: a clean update to one file must not reset the exit code while
     // an earlier file in the session still has an unresolved error.
     publish(&checked.output(session), out, exit_code);
-
-    follow_with_checker(session, checked, &update.updated_keys, quiet, out, exit_code);
+    Some(update.updated_keys)
 }
 
 /// The source directories, and the tsconfigs, `package.json` files and lockfiles above them: editing one rebuilds the
@@ -396,7 +401,16 @@ pub fn cmd_watch(args: crate::WatchArgs, quiet: bool, config: ConfigSource<'_>) 
             }
             for event in action.events.iter().filter(|event| !is_read(event)) {
                 for (path, _) in event.paths() {
-                    handle_change(&session, &checked, path, quiet, args.out.as_deref(), &handler_exit_code);
+                    let Some(asked) =
+                        handle_change(&session, &checked, path, quiet, args.out.as_deref(), &handler_exit_code)
+                    else {
+                        continue;
+                    };
+                    let (session, checked, out, exit_code) =
+                        (session.clone(), checked.clone(), args.out.clone(), handler_exit_code.clone());
+                    std::thread::spawn(move || {
+                        follow_with_checker(&session, &checked, &asked, quiet, out.as_deref(), &exit_code);
+                    });
                 }
             }
             action
@@ -645,6 +659,47 @@ mod tests {
         let set = held_now["components"]["A"]["props"][0].as_str().unwrap().to_owned();
         let prop = held_now["props"][held_now["propSets"][&set]["v"].as_str().unwrap()].clone();
         assert_eq!(prop["type"]["fields"][0]["propType"]["kind"], "string", "A: {props}");
+    }
+
+    /// Drops the answers the moment the checker is asked, as a change applied while it answers does.
+    struct Forgetting {
+        inner: Arc<caliper_docgen_semantic::OnDemand>,
+        answers: Arc<CheckerAnswers>,
+    }
+
+    impl caliper_docgen_core::types::semantic::SemanticProvider for Forgetting {
+        fn request(
+            &self,
+            targets: Vec<caliper_docgen_core::types::semantic::SemanticTarget>,
+        ) -> std::sync::mpsc::Receiver<caliper_docgen_core::types::semantic::SemanticOutcome> {
+            self.answers.forget();
+            self.inner.request(targets)
+        }
+
+        fn request_at(
+            &self,
+            targets: Vec<caliper_docgen_core::types::semantic::SemanticTarget>,
+            priority: caliper_docgen_core::types::semantic::SharedPriority,
+            delivery: caliper_docgen_core::types::semantic::Delivery,
+        ) {
+            self.answers.forget();
+            self.inner.request_at(targets, priority, delivery);
+        }
+    }
+
+    #[test]
+    fn an_answer_asked_for_before_a_change_is_not_kept_after_it() {
+        let root = TempDir::new().unwrap();
+        let options = checked_project(&root);
+        let answers = Arc::new(CheckerAnswers::default());
+        let provider = Forgetting { inner: warm_checker(&options).unwrap(), answers: answers.clone() };
+        let session = WatchSession::new(options).with_semantic(Arc::new(provider), CHECKER_WAIT);
+        let first = session.initialize();
+
+        let refined = answers.refine(&session, &session.component_keys());
+
+        assert_eq!(refined.keys, Vec::<String>::new());
+        assert_eq!(answers.unanswered(&first), ["Other", "Plain", "Widget"]);
     }
 
     #[test]
