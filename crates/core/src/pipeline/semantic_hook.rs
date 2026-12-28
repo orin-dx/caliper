@@ -102,7 +102,10 @@ impl Pending {
 struct AnswerCache {
     /// Raised by every [`SemanticHook::invalidate`]; an answer asked for under an earlier one is not stored.
     generation: u64,
-    answers: FxHashMap<(String, u64), Answered>,
+    /// At most [`MAX_ANSWERS`], each with the tick of the request it last served ([`AnswerCache::recall`]).
+    answers: FxHashMap<(String, u64), (u64, Answered)>,
+    /// The last tick given.
+    tick: u64,
     /// Requests in flight under the current generation, by the same key as `answers`.
     pending: FxHashMap<(String, u64), Arc<Pending>>,
     /// The requests the checker last answered with nothing ([`Settled::Degraded`]), when, and what it said. Not an
@@ -117,6 +120,10 @@ struct AnswerCache {
     /// The one copy of each prop the kept answers hold, for this generation.
     props: PropInterner,
 }
+
+/// The most answers [`AnswerCache::answers`] keeps. A session lasts hours and a request is for a component of one file
+/// version, so without it every component ever shown stays, with everything its props hold, until a file changes.
+const MAX_ANSWERS: usize = 1024;
 
 /// The size of [`AnswerCache::degraded`] at which its expired refusals are first dropped. A key asked once and never
 /// again would otherwise stay for the session.
@@ -137,14 +144,42 @@ impl AnswerCache {
 }
 
 impl AnswerCache {
-    /// `component` with each prop the one copy the kept answers share. A design system's components repeat the same
-    /// props (Chakra's about a thousand style props each), and an answer kept with its own copies held about 6.7 MiB
-    /// per Chakra component, so a session that answered a few hundred stories held gigabytes.
-    fn shared(&self, component: Arc<SemanticComponent>) -> Arc<SemanticComponent> {
-        let SemanticComponent { key, props, composes, whole } = Arc::unwrap_or_clone(component);
-        let props = props.into_iter().map(|prop| self.props.share_arc(prop)).collect();
-        Arc::new(SemanticComponent { key, props, composes, whole })
+    /// The kept answer for `key`, now the most recently used.
+    fn recall(&mut self, key: &(String, u64)) -> Option<Answered> {
+        let (used, answered) = self.answers.get_mut(key)?;
+        self.tick += 1;
+        *used = self.tick;
+        Some(answered.clone())
     }
+
+    /// Keep `answered` for `key`. At [`MAX_ANSWERS`] the least recently used quarter goes first, so the scan is paid
+    /// once per quarter of the answers, and the props only they held go with them: the interner is built again from
+    /// the answers that stay.
+    fn keep(&mut self, key: (String, u64), answered: &mut Answered) {
+        if self.answers.len() >= MAX_ANSWERS && !self.answers.contains_key(&key) {
+            let mut used: Vec<u64> = self.answers.values().map(|(used, _)| *used).collect();
+            let (_, oldest_kept, _) = used.select_nth_unstable(MAX_ANSWERS / 4);
+            let oldest_kept = *oldest_kept;
+            self.answers.retain(|_, (used, _)| *used >= oldest_kept);
+            let props = PropInterner::default();
+            for (_, kept) in self.answers.values_mut() {
+                kept.component = kept.component.take().map(|component| shared(&props, component));
+            }
+            self.props = props;
+        }
+        answered.component = answered.component.take().map(|component| shared(&self.props, component));
+        self.tick += 1;
+        self.answers.insert(key, (self.tick, answered.clone()));
+    }
+}
+
+/// `component` with each prop the one copy the kept answers share. A design system's components repeat the same
+/// props (Chakra's about a thousand style props each), and an answer kept with its own copies held about 6.7 MiB
+/// per Chakra component, so a session that answered a few hundred stories held gigabytes.
+fn shared(interner: &PropInterner, component: Arc<SemanticComponent>) -> Arc<SemanticComponent> {
+    let SemanticComponent { key, props, composes, whole } = Arc::unwrap_or_clone(component);
+    let props = props.into_iter().map(|prop| interner.share_arc(prop)).collect();
+    Arc::new(SemanticComponent { key, props, composes, whole })
 }
 
 type Answers = Mutex<AnswerCache>;
@@ -324,8 +359,8 @@ impl SemanticHook {
         let mut cache = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
         let generation = cache.generation;
         if let Some(key) = key {
-            if let Some(cached) = cache.answers.get(key) {
-                return (Found::Cached(cached.clone()), generation);
+            if let Some(cached) = cache.recall(key) {
+                return (Found::Cached(cached), generation);
             }
             // A request already made is joined whatever happened since: an outage or a refusal stops new requests,
             // not one the checker may still answer.
@@ -382,10 +417,7 @@ impl SemanticHook {
             if cache.generation == generation {
                 match (&mut settled, key) {
                     (Settled::Unavailable(said), _) => cache.outage = Some((now(), said.clone())),
-                    (Settled::Answered(answered), Some(key)) => {
-                        answered.component = answered.component.take().map(|component| cache.shared(component));
-                        cache.answers.insert(key, answered.clone());
-                    }
+                    (Settled::Answered(answered), Some(key)) => cache.keep(key, answered),
                     (Settled::Degraded(said), Some(key)) => cache.hold_degraded(key, now(), said.clone()),
                     (Settled::Stopped, Some(key)) => cache.hold_degraded(key, now(), vec![stopped_warning(&asked)]),
                     // Not an answer, nor one the checker failed to give, or one for a file with no key to keep it by.
@@ -556,8 +588,8 @@ mod tests {
     #[test]
     fn kept_answers_share_one_copy_of_an_equal_prop_until_the_cache_is_invalidated() {
         let mut cache = AnswerCache::default();
-        let first = cache.shared(component("A", &["color", "size"]));
-        let second = cache.shared(component("B", &["color", "label"]));
+        let first = shared(&cache.props, component("A", &["color", "size"]));
+        let second = shared(&cache.props, component("B", &["color", "label"]));
 
         assert!(Arc::ptr_eq(&first.props[0], &second.props[0]), "both answers hold the one `color`");
         assert!(!Arc::ptr_eq(&first.props[1], &second.props[1]));
@@ -566,7 +598,7 @@ mod tests {
 
         // What `invalidate` does to the cache: a later answer no longer reaches the props of the dropped ones.
         cache.props = PropInterner::default();
-        let third = cache.shared(component("C", &["color"]));
+        let third = shared(&cache.props, component("C", &["color"]));
         assert!(!Arc::ptr_eq(&first.props[0], &third.props[0]));
     }
 
@@ -740,6 +772,77 @@ mod tests {
         }
         assert_eq!(cache.degraded.len(), DEGRADED_HELD, "at twice the size the expired ones went, the fresh stayed");
         assert!((0..DEGRADED_HELD).all(|n| cache.degraded.contains_key(&key(3 * DEGRADED_HELD + n))));
+    }
+
+    /// A checker that answers every request at once with one prop of its own, named for the component, and keeps a weak
+    /// handle to each, to see which the cache lets go of.
+    #[derive(Default)]
+    struct Answering {
+        asked: Mutex<Vec<String>>,
+        props: Mutex<Vec<(String, std::sync::Weak<SemanticProp>)>>,
+    }
+
+    impl Answering {
+        fn asked_for(&self, key: &str) -> usize {
+            self.asked.lock().unwrap().iter().filter(|asked| *asked == key).count()
+        }
+
+        /// Whether the answer for `key` is still held anywhere: only the cache holds it once the request is done.
+        fn holds(&self, key: &str) -> bool {
+            self.props.lock().unwrap().iter().any(|(held, prop)| held == key && prop.strong_count() > 0)
+        }
+    }
+
+    impl SemanticProvider for Answering {
+        fn request(&self, _targets: Vec<SemanticTarget>) -> std::sync::mpsc::Receiver<SemanticOutcome> {
+            std::sync::mpsc::channel().1
+        }
+
+        fn request_at(&self, targets: Vec<SemanticTarget>, _priority: SharedPriority, delivery: Delivery) {
+            let key = targets.into_iter().next().unwrap().key;
+            self.asked.lock().unwrap().push(key.clone());
+            let answered = component(&key, &[&format!("prop_of_{key}")]);
+            self.props.lock().unwrap().push((key, Arc::downgrade(&answered.props[0])));
+            delivery.deliver(Some(SemanticOutcome { components: vec![(*answered).clone()], ..Default::default() }));
+        }
+    }
+
+    /// A session that asks about components for hours keeps a bounded number of answers, the least recently used going
+    /// first, and lets go of what they held: a component asked again and again stays, and what was dropped is asked again.
+    #[test]
+    fn kept_answers_are_bounded_and_the_least_recently_used_go_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = camino::Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+        std::fs::write(root.join("Button.tsx"), BUTTON).unwrap();
+        let options = crate::pipeline::PipelineOptions { src_dirs: vec![root], ..Default::default() };
+        let structural = crate::pipeline::WatchSession::lazy(options.clone());
+        drop(structural.initialize());
+        let answer = structural.component("Button").unwrap();
+        let cx = CollapseContext::of(&options);
+        let checker = Arc::new(Answering::default());
+        let hook = SemanticHook::new(checker.clone(), Duration::from_secs(60));
+        let ask = |key: &str| {
+            let asked = ComponentAnswer { key: key.to_owned(), ..answer.clone() };
+            drop(hook.refine(asked, options.html_attributes, cx, Priority::Interactive));
+        };
+        let kept = || hook.answers.lock().unwrap().answers.len();
+
+        ask("Hot");
+        for n in 0..3 * MAX_ANSWERS {
+            ask(&format!("C{n}"));
+            if n % 16 == 0 {
+                ask("Hot");
+            }
+            assert!(kept() <= MAX_ANSWERS, "{} answers kept after {} components", kept(), n + 1);
+        }
+
+        assert_eq!(checker.asked_for("Hot"), 1, "a component in use stays");
+        assert!(checker.holds("Hot"));
+        assert!(!checker.holds("C0"), "what the dropped answers held was let go with them");
+        assert!(checker.holds(&format!("C{}", 3 * MAX_ANSWERS - 1)), "the newest stays");
+        ask("C0");
+        assert_eq!(checker.asked_for("C0"), 2, "a dropped answer is asked again");
+        assert!(kept() > MAX_ANSWERS / 2, "a prune leaves most of the answers: {}", kept());
     }
 
     /// A batch of 300 components while the backend cannot serve any request asks it once. While each request times out
