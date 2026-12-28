@@ -62,7 +62,9 @@ use crate::types::{Diagnostic, DiagnosticCode, DiagnosticSeverity, SourceData};
 /// 44: a JSX element's children pass `children`: a `Named("children")` attribute after its others.
 /// 45 → 46: an enum member whose value the extractor does not know is `EnumValue::Unknown` (`null`), not its own name,
 ///     and more initializers are folded.
-const CACHE_SCHEMA_VERSION: u32 = 46;
+/// 47: a mapped type's `as` clause is `Exclude`/`Extract` of its keys or `Raw`, a function local to a body records no
+///     result, and a synthesized props alias never reuses a name.
+const CACHE_SCHEMA_VERSION: u32 = 47;
 
 const DATA_FILE: &str = "dts.msgpack";
 

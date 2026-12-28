@@ -686,20 +686,21 @@ pub(super) fn resolve_union_alias(
     // The layers and notable props the members inherit: the merged props type has them too (a union of props
     // interfaces that each extend React's attributes).
     let mut inherited = InheritedUnion::default();
-    // Collect all member chains for named types (only Named can be discriminated).
+    // Collect all member chains for named types (only Named can be discriminated), each resolved as written: with its
+    // type arguments and in the file and scope an `AtFile` wrapper pins it to.
     let named_members: Vec<(&str, Vec<Arc<ParsedProp>>)> = members
         .iter()
         .filter_map(|m| {
-            if let CollectedType::Named { name, .. } = m {
-                let mut branch_state = state.branch();
-                let chain =
-                    resolve_props_chain(name.as_str(), &[], file_path, mapping, ctx, &mut branch_state, depth + 1);
-                state.absorb(branch_state);
-                inherited.add(&chain);
-                Some((name.as_str(), chain.props))
-            } else {
-                None
-            }
+            let CollectedType::Named { name, .. } =
+                super::unwrap_at_file_site(m, file_path, DeclarationScope::module()).0
+            else {
+                return None;
+            };
+            let mut branch_state = state.branch();
+            let chain = resolve_base_as_chain(m, file_path, mapping, ctx, &mut branch_state, depth);
+            state.absorb(branch_state);
+            inherited.add(&chain);
+            Some((name.as_str(), chain.props))
         })
         .collect();
 
@@ -767,7 +768,10 @@ pub(super) fn resolve_union_alias(
     // Also merge non-Named members (inline objects, intersections, nested unions, etc.)
     // that were excluded from the discriminant analysis above.
     for member in members {
-        if !matches!(member, CollectedType::Named { .. }) {
+        if !matches!(
+            super::unwrap_at_file_site(member, file_path, DeclarationScope::module()).0,
+            CollectedType::Named { .. }
+        ) {
             let sub_chain = resolve_base_as_chain(member, file_path, mapping, ctx, state, depth);
             inherited.add(&sub_chain);
             total_variants += 1;

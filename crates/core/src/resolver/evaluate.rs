@@ -121,6 +121,19 @@ pub(super) fn mapped_keys(
     }
     match constraint {
         CollectedType::AtFile { file, scope, inner } => mapped_keys(inner, file, scope, ctx, depth + 1),
+        // `Exclude<keyof P, "a">` and `Extract<…>`, which a key-filtering `as` clause is read as: the keys the filter's
+        // literals keep.
+        CollectedType::Named { name, args }
+            if matches!(name.as_str(), "Exclude" | "Extract")
+                && args.len() == 2
+                && super::may_be_ts_lib_type(name, file, scope, ctx) =>
+        {
+            let keys = mapped_keys(&args[0], file, scope, ctx, depth + 1)?;
+            let filter: Vec<_> =
+                mapped_keys(&args[1], file, scope, ctx, depth + 1)?.into_iter().map(|key| key.name).collect();
+            let extract = name == "Extract";
+            Some(keys.into_iter().filter(|key| filter.contains(&key.name) == extract).collect())
+        }
         // `Record<Breakpoint, V>`: an alias for a union of literals, here or in another file.
         CollectedType::Named { name, args } => {
             let (body, body_file, body_scope) = alias_body_declared(name, args, file, scope, ctx)?;

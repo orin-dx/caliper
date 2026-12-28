@@ -70,6 +70,9 @@ pub(crate) struct ResolveState {
     /// declaration is read: a declaration local to that function (`function make<T>() { interface Props { value: T } … }`)
     /// names them, and `enter_scope` replaces `scope` only.
     pub(crate) closure: TypeScope,
+    /// The factory body `closure` is declared over: its parameters bind a name read there or in a scope within it, not
+    /// one read in a declaration outside it (a module-level interface the factory's props extend).
+    pub(crate) closure_in: Option<Arc<DeclarationScope>>,
     /// Where the declaration being read sits when it is local to a function body, block or `switch` case: a bare
     /// reference finds the nearest declaration of its name from there outward. `None` at module level.
     pub(crate) declared_in: Option<Arc<DeclarationScope>>,
@@ -191,6 +194,7 @@ impl ResolveState {
             shared_diagnostics: Vec::new(),
             scope: self.scope.clone(),
             closure: self.closure.clone(),
+            closure_in: self.closure_in.clone(),
             declared_in: self.declared_in.clone(),
             named_unevaluated: false,
             expand_all: self.expand_all,
@@ -206,6 +210,7 @@ impl ResolveState {
         ResolveState {
             scope: self.scope.clone(),
             closure: self.closure.clone(),
+            closure_in: self.closure_in.clone(),
             declared_in: self.declared_in.clone(),
             expand_all: self.expand_all,
             omitted: self.omitted.clone(),
@@ -288,7 +293,9 @@ impl ResolveState {
 
     /// Whether `name` is bound by the scope or the closure.
     pub(crate) fn binds(&self, name: &str) -> bool {
-        self.scope.contains(name) || self.closure.contains(name)
+        self.scope.contains(name)
+            || (self.closure.contains(name)
+                && self.closure_in.as_deref().is_some_and(|factory| factory.encloses(self.current_scope())))
     }
 
     /// Whether nothing is in scope.

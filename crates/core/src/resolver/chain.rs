@@ -233,10 +233,28 @@ pub(super) fn resolve_props_chain(
         }
     }
 
-    // ── Step 1: TypeScript built-in utility types — silent no-op ─────────────
-    // Not prop providers; suppress false "unresolvable" warnings.
+    // ── Step 1: TypeScript built-in utility types the steps above did not apply ──
+    // `NonNullable<P>` has the props of `P`'s members other than `null` and `undefined`. The others cannot be evaluated
+    // here, and are named as what the props come from.
     if ts_lib && super::is_ts_utility_type(type_name_bare) {
-        return ResolvedChain::empty();
+        if let Some(base) =
+            super::named::without_nullish(type_name, type_args, consuming_file, state.current_scope(), ctx)
+            && !matches!(base, CollectedType::Never)
+        {
+            return super::alias::resolve_base_as_chain(&base, consuming_file, mapping, ctx, state, depth);
+        }
+        let written = CollectedType::Named { name: type_name.into(), args: type_args.to_vec() }.to_raw_string();
+        state.diagnostics.push(Diagnostic {
+            severity: DiagnosticSeverity::Warning,
+            message: format!("Cannot evaluate the props of '{written}' in '{consuming_file}'"),
+            file: Some(consuming_file.to_string()),
+            line: None,
+            column: None,
+            help: Some("Declare the props as an interface or object type.".into()),
+            code: DiagnosticCode::OpaqueType,
+            affects: Vec::new(),
+        });
+        return ResolvedChain::empty_with_compose(written);
     }
 
     // ── Step 2: Try the project's own source before a known-pattern shortcut ─
