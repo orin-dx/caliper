@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ71JGTSZKAZVB3FN37431E",
+  "strategy": "manual-commit",
+  "branch": "wt-601",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "packages/storybook/src/story.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0,
+    "subagent_tokens": {
+      "input_tokens": 50,
+      "cache_creation_tokens": 99396,
+      "cache_read_tokens": 2985547,
+      "output_tokens": 14832,
+      "api_call_count": 25
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 95,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 93,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "257f947dc7f6447b2d6b3bdd6cfe4dfb62b9968b"
+  ]
+}
