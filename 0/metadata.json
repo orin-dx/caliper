@@ -1,0 +1,72 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ606KWDRZ1EFA3QCZ6TP6Z",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T20:38:19.944127Z",
+  "branch": "fix/pipeline-lazy-watch-parity",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".changeset/lazy-session-reports-run-wide-output.md",
+    "crates/core/src/pipeline/revision.rs",
+    "crates/core/src/pipeline/revision/lazy.rs",
+    "crates/core/src/pipeline/watch.rs",
+    "crates/core/src/pipeline/watch/tests.rs",
+    "crates/core/src/resolver/deps.rs",
+    "crates/core/tests/lazy_eager_siblings.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "8cda4e61860d",
+  "previous_checkpoint_id": "01MAZ5TMMMWSGAXR9AE1YT50EZ",
+  "checkpoint_transcript_start": 646,
+  "transcript_lines_at_start": 646,
+  "compact_transcript_start": 36,
+  "token_usage": {
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0,
+    "subagent_tokens": {
+      "input_tokens": 72,
+      "cache_creation_tokens": 122040,
+      "cache_read_tokens": 3770727,
+      "output_tokens": 18045,
+      "api_call_count": 35
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 54,
+    "cache_creation_tokens": 113309,
+    "cache_read_tokens": 2442306,
+    "output_tokens": 16811,
+    "api_call_count": 27,
+    "subagent_tokens": {
+      "input_tokens": 360,
+      "cache_creation_tokens": 538140,
+      "cache_read_tokens": 18620146,
+      "output_tokens": 110991,
+      "api_call_count": 178
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 53,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 53,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 3
+  }
+}
