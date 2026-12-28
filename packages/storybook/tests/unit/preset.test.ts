@@ -276,4 +276,26 @@ describe('preset', () => {
   it('turns on the docgen server', async () => {
     expect(await isDocgenProviderEnabled()).toBe(true)
   })
+
+  it('defaults semanticWaitMs to 30s during static production builds unless overridden or checker is off', async () => {
+    const [prod] = await experimental_docgenProvider([], { srcDirs: ['src'], configType: 'PRODUCTION' })
+    expect(prod?.options).toMatchObject({ semanticWaitMs: 30_000 })
+
+    const [prodOverride] = await experimental_docgenProvider([], {
+      srcDirs: ['src'],
+      configType: 'PRODUCTION',
+      semanticWaitMs: 500,
+    })
+    expect(prodOverride?.options).toMatchObject({ semanticWaitMs: 500 })
+
+    const [prodNoChecker] = await experimental_docgenProvider([], {
+      srcDirs: ['src'],
+      configType: 'PRODUCTION',
+      checker: false,
+    })
+    expect(prodNoChecker?.options).toHaveProperty('semanticWaitMs', undefined)
+
+    const [dev] = await experimental_docgenProvider([], { srcDirs: ['src'], configType: 'DEVELOPMENT' })
+    expect(dev?.options).toHaveProperty('semanticWaitMs', undefined)
+  })
 })

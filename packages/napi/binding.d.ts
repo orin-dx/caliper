@@ -142,25 +142,26 @@ export declare function sessionCheckerSettled(sessionId: number, keys: Array<str
  * the structural ones because the checker had not answered in time, so asking again once `sessionCheckerSettled`
  * resolves `true` gets its props; `revision` is the session's revision of the files the answer was made at, which
  * only rises. A key the session has no component under is left out. A lazy session resolves each requested component
- * now (in parallel). Errors for an unknown or closed session.
+ * now (in parallel). Errors for an unknown or closed session. Runs off the calling thread.
  */
-export declare function sessionComponentAnswers(sessionId: number, keys: Array<string>): string
+export declare function sessionComponentAnswers(sessionId: number, keys: Array<string>): Promise<string>
 
 /**
  * One component as TOON, the compact text an agent reads (`render_component_slice_toon` in the core crate): its prop table
  * with each prop's declaring type, why a prop's type is partly a guess, its inherited layers, and the warnings and
  * errors that say its props may be incomplete. For an in-process host that answers one question about one component
  * and has no use for a project's whole output. `null` when the session has no component under `key`; errors for an
- * unknown or closed session. A lazy session resolves the component now.
+ * unknown or closed session. A lazy session resolves the component now. Runs off the calling thread.
  */
-export declare function sessionComponentToon(sessionId: number, key: string): string | null
+export declare function sessionComponentToon(sessionId: number, key: string): Promise<string | null>
 
 /**
  * The session's components with these keys as react-docgen-typescript documents them (`__docgenInfo`, which
  * Storybook converts to argTypes), as a JSON object keyed by component key. A key the session doesn't have is left
- * out; so is every key before the session is initialized. Errors for an unknown or closed session.
+ * out; so is every key before the session is initialized. Errors for an unknown or closed session. Runs off the
+ * calling thread.
  */
-export declare function sessionDocgenInfo(sessionId: number, keys: Array<string>): string
+export declare function sessionDocgenInfo(sessionId: number, keys: Array<string>): Promise<string>
 
 /**
  * Resolves the components under `keys` in the background, without returning them: a request for one later is

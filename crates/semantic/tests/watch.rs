@@ -26,17 +26,20 @@ struct Project {
 }
 
 impl Project {
-    /// `Button.tsx`, which takes its props from `shared.ts`, and `Card.tsx`, all written an hour ago: a stamp taken
-    /// within two seconds of an edit cannot tell it from the next, and a checker reads such a file again unasked.
+    /// `Button.tsx`, which takes its props from `shared.ts`, `Card.tsx` and the `tsconfig.json`, all written an hour ago:
+    /// a stamp taken within two seconds of an edit cannot tell it from the next, and a checker reads such a file again
+    /// unasked. A copied `tsconfig.json` would keep its fresh mtime on Linux and make the first `ensure_fresh` rebuild.
     fn new() -> Self {
         let dir = tempfile::Builder::new().prefix("Watch").tempdir().unwrap();
         let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
         let fixture = Utf8PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project/tsconfig.json");
-        std::fs::copy(fixture, root.join("tsconfig.json")).unwrap();
         let project = Self { _dir: dir, root };
-        for (name, text) in
-            [("Button.tsx", BUTTON.to_string()), ("Card.tsx", CARD.to_string()), ("shared.ts", shared(0))]
-        {
+        for (name, text) in [
+            ("tsconfig.json", std::fs::read_to_string(fixture).unwrap()),
+            ("Button.tsx", BUTTON.to_string()),
+            ("Card.tsx", CARD.to_string()),
+            ("shared.ts", shared(0)),
+        ] {
             project.write_settled(name, &text);
         }
         project
@@ -433,4 +436,57 @@ fn deleting_a_configured_ambient_declaration_drops_stale_roots_for_layered_gener
     assert!(second.diagnostics.is_empty() && second.fallbacks.is_empty(), "{second:?}");
     assert_eq!(prop_names(&second), ["value"]);
     assert_eq!(checker.snapshots(), Snapshots { created: 2, updated: 0 });
+}
+
+/// Real `OnDemand` + `WatchSession::ensure_fresh`: navigating A -> B -> A hits the kept snapshot without re-rooting,
+/// and disk edits caught by `ensure_fresh` update the kept snapshot cleanly with exact props and zero warnings.
+#[test]
+fn ensure_fresh_synchronizes_a_real_on_demand_checker_without_warnings() {
+    let project = Project::new();
+    let checker = project.checker();
+    let watched = session(&project, checker.clone());
+
+    let props_of = |answer: &ComponentAnswer| -> Vec<String> { answer.entry.props.keys().cloned().collect() };
+
+    let button_v0 = watched.component("Button").unwrap();
+    assert!(by_checker(&button_v0), "{:?}", button_v0.diagnostics);
+    assert_eq!(props_of(&button_v0), ["label", "shared0"]);
+    assert_eq!(checker.snapshots(), Snapshots { created: 1, updated: 0 });
+
+    let card_v0 = watched.component("Card").unwrap();
+    assert!(by_checker(&card_v0), "{:?}", card_v0.diagnostics);
+    assert_eq!(props_of(&card_v0), ["title"]);
+    assert_eq!(checker.snapshots(), Snapshots { created: 1, updated: 1 });
+
+    // Prime `ensure_fresh` baseline stamps, then verify no-op poll keeps revision and snapshot intact.
+    assert_eq!(watched.ensure_fresh().updated_keys, Vec::<String>::new());
+
+    // Edit `shared.ts` directly on disk without calling `update_file`; `ensure_fresh` detects and forwards it.
+    project.write_settled("shared.ts", &shared(1));
+    let update = watched.ensure_fresh();
+    assert_eq!(update.updated_keys, ["Button"]);
+
+    let button_v1 = watched.component("Button").unwrap();
+    assert!(by_checker(&button_v1), "{:?}", button_v1.diagnostics);
+    assert!(
+        button_v1.diagnostics.iter().all(|d| d.severity != DiagnosticSeverity::Warning),
+        "ensure_fresh must inform OnDemand so no untold-edit warning fires: {:?}",
+        button_v1.diagnostics
+    );
+    assert_eq!(props_of(&button_v1), ["label", "shared1"]);
+    assert_eq!(checker.snapshots().created, 1, "kept snapshot updated in place: {:?}", checker.snapshots());
+
+    // Edit `Card.tsx` directly on disk; `ensure_fresh` propagates the edit and yields the exact updated props.
+    project.write_settled(
+        "Card.tsx",
+        "export function Card(props: { title: string; subtitle?: string }) { return null; }\n",
+    );
+    let card_update = watched.ensure_fresh();
+    assert_eq!(card_update.updated_keys, ["Card"]);
+
+    let card_v1 = watched.component("Card").unwrap();
+    assert!(by_checker(&card_v1), "{:?}", card_v1.diagnostics);
+    assert!(card_v1.diagnostics.iter().all(|d| d.severity != DiagnosticSeverity::Warning), "{:?}", card_v1.diagnostics);
+    assert_eq!(props_of(&card_v1), ["subtitle", "title"]);
+    assert_eq!(checker.snapshots().created, 1, "{:?}", checker.snapshots());
 }

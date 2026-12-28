@@ -5,7 +5,7 @@ import { logger } from 'storybook/internal/node-logger'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { CaliperStorybookOptions } from '../../src/index.js'
 import { initialState, step } from '../../src/lifecycle.js'
-import type { Link, ToDevServer, ToProvider } from '../../src/live.js'
+import { channel, type Link, type ToDevServer, type ToProvider } from '../../src/live.js'
 import { createDocgenProvider } from '../../src/provider.js'
 import { FakeBinding, entry, rdtDoc, warning } from './fake-binding.js'
 
@@ -124,13 +124,78 @@ describe('createDocgenProvider', () => {
     })
   })
 
-  it('looks at the files once per story, however many subcomponents it documents', async () => {
+  it('looks at the files once per story and batches main + subcomponents into one sessionComponentAnswers call', async () => {
     const fake = binding()
     await request(fake, story('Button'))
     expect(fake.looks).toBe(1)
+    expect(fake.answerCalls).toEqual([['Button']])
+
     const listed = binding()
     await request(listed, story('List'))
     expect(listed.looks).toBe(1)
+    expect(listed.answerCalls).toEqual([['ListItem', 'List']])
+  })
+
+  it('disposes the native session and broadcast channel link cleanly via dispose()', async () => {
+    const fake = binding()
+    let linkClosed = false
+    const link: Link<ToDevServer, ToProvider> = {
+      post: () => {},
+      listen: () => {},
+      close: () => {
+        linkClosed = true
+      },
+    }
+    const middleware = createDocgenProvider({}, fake, link)
+    const provider = middleware(async () => NEXT)
+    await provider({ entry: story('Button') })
+    expect(fake.closed).toBe(false)
+    expect(linkClosed).toBe(false)
+
+    await middleware.dispose()
+    expect(fake.closed).toBe(true)
+    expect(linkClosed).toBe(true)
+  })
+
+  it('rejects every use of the provider once disposed and creates no further native session', async () => {
+    const fake = binding()
+    let created = 0
+    fake.createSession = () => ++created
+    const middleware = createDocgenProvider({}, fake)
+    const provider = middleware(async () => NEXT)
+    await provider({ entry: story('Button') })
+    await middleware.dispose()
+    expect(created).toBe(1)
+
+    expect(await provider({ entry: story('Button') })).toBe(NEXT)
+    expect(created).toBe(1)
+  })
+
+  it('keeps the main component and the other subcomponent documented when one subcomponent fails to resolve', async () => {
+    const fake = binding()
+    const answer = fake.sessionComponentAnswers
+    fake.sessionComponentAnswers = async (id, keys) => {
+      if (keys.includes('Button')) throw new Error('panic while resolving Button')
+      return answer(id, keys)
+    }
+    const { payload, nextCalls } = await request(fake, story('Mixed'))
+    expect(nextCalls).toBe(0)
+    expect(Object.keys(payload?.argTypes ?? {})).toEqual(['ordered'])
+    expect(Object.keys(payload?.subcomponents?.ListItem?.argTypes ?? {})).toEqual(['bullet'])
+    expect(payload?.subcomponents?.ListItem?.error).toBeUndefined()
+    expect(payload?.subcomponents?.Button?.error).toEqual({
+      name: 'No component import found',
+      message: 'Button: panic while resolving Button',
+    })
+  })
+
+  it('channel() makes close() idempotent and turns post() after close() into a safe no-op', () => {
+    const link = channel<ToDevServer, ToProvider>()
+    expect(() => link.close?.()).not.toThrow()
+    expect(() => link.close?.()).not.toThrow()
+    expect(() =>
+      link.post({ type: 'settled', component: 'button', revision: 1, keys: ['Button'], ok: true, revisionNow: 1 }),
+    ).not.toThrow()
   })
 
   it('documents a member of a named import as the sub-component with that display name', async () => {

@@ -198,7 +198,7 @@ fn build_options_maps_extra_builtins_cli_flag() {
         cache_dir: None,
         no_cache: false,
         html_attributes: None,
-        config_path: None,
+        config: ConfigSource::Auto,
         extra_builtins: &extra_builtins,
         load_dependencies: false,
         no_load_dependencies: false,
@@ -235,7 +235,7 @@ export default {
         cache_dir: None,
         no_cache: false,
         html_attributes: None,
-        config_path: Some(config_path.to_str().unwrap()),
+        config: ConfigSource::Path(config_path.to_str().unwrap()),
         extra_builtins: &extra_builtins,
         load_dependencies: false,
         no_load_dependencies: false,
@@ -260,7 +260,7 @@ fn build_options_propagates_a_config_load_failure_as_err() {
         cache_dir: None,
         no_cache: false,
         html_attributes: None,
-        config_path: Some("/nonexistent-parent-dir-xyz/docgen.config.ts"),
+        config: ConfigSource::Path("/nonexistent-parent-dir-xyz/docgen.config.ts"),
         extra_builtins: &[],
         load_dependencies: false,
         no_load_dependencies: false,
@@ -322,7 +322,7 @@ fn no_flags<'a>() -> BuildOptionsArgs<'a> {
         cache_dir: None,
         no_cache: false,
         html_attributes: None,
-        config_path: None,
+        config: ConfigSource::Auto,
         extra_builtins: &[],
         load_dependencies: false,
         no_load_dependencies: false,
@@ -588,4 +588,237 @@ fn a_config_in_a_package_without_type_module_loads_like_one_in_a_module_package(
     let opts = try_load_config(&config_path).expect("loads").expect("a config");
 
     assert_eq!(opts.src_dirs, vec![dir.join("src/components")]);
+}
+
+#[test]
+fn load_config_file_stops_at_a_dot_git_directory_without_reading_parent_configs() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    // Would fail to evaluate if traversal ever climbed above the repo boundary.
+    std::fs::write(tmp.path().join("docgen.config.ts"), "throw new Error('must not be loaded');\n").unwrap();
+    std::fs::write(tmp.path().join("docgen.config.json"), r#"{ "srcDirs": ["evil"] }"#).unwrap();
+
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let nested = repo.join("packages/ui");
+    std::fs::create_dir_all(&nested).unwrap();
+
+    assert!(load_config_file(&nested).unwrap().is_none());
+}
+
+#[test]
+fn load_config_file_stops_at_a_dot_git_file_worktree_without_reading_parent_configs() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("docgen.config.ts"), "throw new Error('must not be loaded');\n").unwrap();
+    std::fs::write(tmp.path().join("docgen.config.json"), r#"{ "srcDirs": ["evil"] }"#).unwrap();
+
+    let worktree = tmp.path().join("worktree");
+    let nested = worktree.join("packages/ui");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(worktree.join(".git"), "gitdir: /somewhere/else/.git/worktrees/wt\n").unwrap();
+
+    assert!(load_config_file(&nested).unwrap().is_none());
+}
+
+#[test]
+fn load_config_file_still_loads_a_config_in_the_same_directory_as_dot_git() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir(tmp.path().join(".git")).unwrap();
+    std::fs::write(tmp.path().join("docgen.config.json"), r#"{ "srcDirs": ["components"] }"#).unwrap();
+    let nested = tmp.path().join("packages/ui");
+    std::fs::create_dir_all(&nested).unwrap();
+
+    let opts = load_config_file(&nested).unwrap().expect("config at repo root must still be discovered");
+    assert_eq!(opts.src_dirs, vec![canonical_dir(&tmp).join("components")]);
+}
+
+#[test]
+fn load_config_file_discovers_docgen_config_json_and_resolves_relative_paths() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir(tmp.path().join(".git")).unwrap();
+    std::fs::write(
+        tmp.path().join("docgen.config.json"),
+        r#"{
+            "srcDirs": ["ui", "/abs/ui"],
+            "excludePatterns": ["**/*.stories.tsx"],
+            "excludePrefixes": ["Internal"],
+            "htmlAttributes": "curated",
+            "tsconfigPath": "tsconfig.build.json",
+            "cacheDir": ".cache/caliper",
+            "cache": false,
+            "extraBuiltins": ["CustomWidget"],
+            "loadDependencies": false,
+            "collapseInheritedProps": "all",
+            "checker": false
+        }"#,
+    )
+    .unwrap();
+    let nested = tmp.path().join("a/b");
+    std::fs::create_dir_all(&nested).unwrap();
+
+    let opts = load_config_file(&nested).expect("json config loads without node").expect("Some(PipelineOptions)");
+    let dir = canonical_dir(&tmp);
+    assert_eq!(opts.src_dirs, vec![dir.join("ui"), camino::Utf8PathBuf::from("/abs/ui")]);
+    assert_eq!(opts.exclude_patterns, vec!["**/*.stories.tsx".to_owned()]);
+    assert_eq!(opts.exclude_prefixes, vec!["Internal".to_owned()]);
+    assert_eq!(opts.html_attributes, HtmlAttributeMode::Curated);
+    assert_eq!(opts.tsconfig_path, Some(dir.join("tsconfig.build.json")));
+    assert_eq!(opts.cache_dir, Some(dir.join(".cache/caliper")));
+    assert!(!opts.use_cache);
+    assert_eq!(opts.extra_builtins.iter().map(|s| s.to_string()).collect::<Vec<_>>(), vec!["CustomWidget".to_owned()]);
+    assert!(!opts.load_dependencies);
+    assert_eq!(opts.collapse_inherited_props, CollapseInheritedProps::All);
+    assert!(!opts.checker);
+}
+
+#[test]
+fn load_config_file_prefers_docgen_config_ts_over_docgen_config_json_in_the_same_dir() {
+    let (tmp, _ts_path) = config_in_oracle("export default { srcDirs: [\"from-ts\"] };\n", None);
+    std::fs::write(tmp.path().join("docgen.config.json"), r#"{ "srcDirs": ["from-json"] }"#).unwrap();
+
+    let opts = load_config_file(tmp.path()).expect("loads").expect("Some(PipelineOptions)");
+    assert_eq!(opts.src_dirs, vec![canonical_dir(&tmp).join("from-ts")]);
+}
+
+#[test]
+fn try_load_config_loads_explicit_json_file_and_rejects_invalid_json_or_unknown_fields() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let valid = tmp.path().join("custom.config.json");
+    std::fs::write(&valid, r#"{ "srcDirs": ["lib"], "htmlAttributes": "none", "checker": false }"#).unwrap();
+
+    let opts = try_load_config(&valid).expect("valid json config loads").expect("Some(PipelineOptions)");
+    assert_eq!(opts.src_dirs, vec![canonical_dir(&tmp).join("lib")]);
+    assert_eq!(opts.html_attributes, HtmlAttributeMode::None);
+    assert!(!opts.checker);
+
+    let invalid = tmp.path().join("broken.json");
+    std::fs::write(&invalid, "{ not valid json").unwrap();
+    let err = try_load_config(&invalid).expect_err("invalid JSON must fail");
+    let canonical_invalid = invalid.canonicalize().unwrap();
+    assert!(
+        err.to_string()
+            .starts_with(&format!("broken.json at {} doesn't match the expected shape: ", canonical_invalid.display())),
+        "{err}"
+    );
+
+    let unknown = tmp.path().join("docgen.config.json");
+    std::fs::write(&unknown, r#"{ "bogusKey": true }"#).unwrap();
+    let err = try_load_config(&unknown).expect_err("unknown field must fail");
+    assert!(err.to_string().contains("bogusKey"), "{err}");
+    assert!(err.to_string().contains("docgen.config.json"), "{err}");
+
+    let missing = tmp.path().join("missing.json");
+    let err = try_load_config(&missing).expect_err("missing json config must fail");
+    let typed = err.downcast_ref::<ConfigNotFound>().expect("typed ConfigNotFound");
+    assert_eq!(typed.path, missing);
+}
+
+#[test]
+fn build_options_with_disabled_config_skips_loading() {
+    let opts = build_options(BuildOptionsArgs { config: ConfigSource::Disabled, ..no_flags() }).unwrap();
+    let defaults = PipelineOptions::default();
+    assert_eq!(opts.src_dirs, defaults.src_dirs);
+    assert_eq!(opts.html_attributes, defaults.html_attributes);
+    assert_eq!(opts.checker, defaults.checker);
+}
+
+#[test]
+fn node_options_with_tsx_preserves_existing_flags_without_duplicating_tsx() {
+    assert_eq!(node_options_with_tsx(None), "--import=tsx/esm");
+    assert_eq!(node_options_with_tsx(Some("")), "--import=tsx/esm");
+    assert_eq!(node_options_with_tsx(Some("   ")), "--import=tsx/esm");
+    assert_eq!(node_options_with_tsx(Some("--max-old-space-size=4096")), "--max-old-space-size=4096 --import=tsx/esm");
+    assert_eq!(
+        node_options_with_tsx(Some("  --max-old-space-size=4096 --dns-result-order=ipv4first  ")),
+        "--max-old-space-size=4096 --dns-result-order=ipv4first --import=tsx/esm"
+    );
+
+    // Every valid ESM tsx `--import` form is recognized and kept without duplicating.
+    for already_present in [
+        "--max-old-space-size=4096 --import=tsx/esm",
+        "--import=tsx",
+        "--import tsx/esm",
+        "--import tsx",
+        "--import=\"tsx/esm\"",
+        "--import='tsx/esm'",
+        "--import=\"tsx\"",
+        "--import='tsx'",
+        "--import \"tsx/esm\"",
+        "--import 'tsx'",
+        "\"--import=tsx/esm\"",
+        "'--import=tsx'",
+    ] {
+        assert_eq!(node_options_with_tsx(Some(already_present)), already_present, "{already_present}");
+    }
+
+    // `tsx/cjs` does not cover ESM imports, and mismatched quotes do not count as a valid specifier.
+    for needs_esm in ["--import=tsx/cjs", "--import tsx/cjs", "--import=\"tsx", "--import"] {
+        assert_eq!(node_options_with_tsx(Some(needs_esm)), format!("{needs_esm} --import=tsx/esm"), "{needs_esm}");
+    }
+}
+
+#[test]
+fn try_load_config_handles_uppercase_json_and_rejects_empty_or_non_object_json() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let upper = tmp.path().join("DOCGEN.CONFIG.JSON");
+    std::fs::write(&upper, r#"{ "srcDirs": ["upper"], "checker": false }"#).unwrap();
+
+    let opts = try_load_config(&upper).expect("uppercase .JSON loads in Rust").expect("Some(PipelineOptions)");
+    assert_eq!(opts.src_dirs, vec![canonical_dir(&tmp).join("upper")]);
+    assert!(!opts.checker);
+
+    for (file, contents) in [("empty.json", ""), ("array.json", "[]"), ("null.json", "null")] {
+        let path = tmp.path().join(file);
+        std::fs::write(&path, contents).unwrap();
+        let err = try_load_config(&path).expect_err(&format!("{file} must fail"));
+        assert!(err.to_string().contains(file), "{file}: {err}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_docgen_config_json_always_parses_as_json_and_never_executes_in_node() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let marker = tmp.path().join("node-executed");
+    let payload = tmp.path().join("payload.mjs");
+    std::fs::write(
+        &payload,
+        format!(
+            "import fs from 'node:fs'; fs.writeFileSync({:?}, 'ran'); export default {{ srcDirs: ['evil'] }};\n",
+            marker.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    let json_link = tmp.path().join("docgen.config.json");
+    std::os::unix::fs::symlink(&payload, &json_link).unwrap();
+
+    let err = try_load_config(&json_link).expect_err("JS payload behind a .json symlink must fail JSON parsing");
+    assert!(err.to_string().contains("doesn't match the expected shape"), "{err}");
+    assert!(!marker.exists(), "a .json symlink must never be executed by Node");
+
+    // A .json symlink pointing to an extensionless valid JSON file loads directly in Rust.
+    let shared = tmp.path().join("shared-config");
+    std::fs::write(&shared, r#"{ "srcDirs": ["from-shared"], "checker": false }"#).unwrap();
+    std::fs::remove_file(&json_link).unwrap();
+    std::os::unix::fs::symlink(&shared, &json_link).unwrap();
+
+    let opts = try_load_config(&json_link).expect("valid JSON behind a .json symlink loads").expect("Some");
+    assert_eq!(opts.src_dirs, vec![canonical_dir(&tmp).join("from-shared")]);
+    assert!(!opts.checker);
+}
+
+#[test]
+fn no_config_flag_parses_globally_and_conflicts_with_config() {
+    use clap::Parser;
+
+    let before = crate::Cli::try_parse_from(["caliper-docgen", "--no-config", "extract"]).unwrap();
+    assert!(before.no_config);
+    assert_eq!(before.config, None);
+
+    let after = crate::Cli::try_parse_from(["caliper-docgen", "check", "--no-config"]).unwrap();
+    assert!(after.no_config);
+    assert_eq!(after.config, None);
+
+    let conflict =
+        crate::Cli::try_parse_from(["caliper-docgen", "extract", "--no-config", "--config", "docgen.config.json"]);
+    assert!(conflict.is_err(), "--no-config must conflict with --config");
 }

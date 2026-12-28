@@ -49,9 +49,20 @@
  * one that already completed returns that newest payload instead (the store only moves forward) and is not announced.
  * One payload per component is held, the same the service holds.
  */
+/** Maximum number of component completion entries retained so long-lived sessions stay bounded. */
+export const MAX_COMPLETIONS = 2048
+
+/** Maximum number of tracked browser clients; oldest inactive tab ids are evicted since closed tabs send no event. */
+export const MAX_CLIENTS = 64
+
 export class Completions<Payload> {
   private latest = 0
   private readonly newest = new Map<string, { version: number; payload: Payload }>()
+  private readonly maxEntries: number
+
+  constructor(maxEntries = MAX_COMPLETIONS) {
+    this.maxEntries = maxEntries
+  }
 
   /** The version of a request starting now. */
   start(): number {
@@ -62,8 +73,18 @@ export class Completions<Payload> {
   /** What the service should store for `component`'s request of `version`, and whether to announce it as an answer. */
   complete(id: string, version: number, payload: Payload): { payload: Payload; announce: boolean } {
     const newest = this.newest.get(id)
-    if (newest && newest.version > version) return { payload: newest.payload, announce: false }
+    if (newest && newest.version > version) {
+      this.newest.delete(id)
+      this.newest.set(id, newest)
+      return { payload: newest.payload, announce: false }
+    }
+    this.newest.delete(id)
     this.newest.set(id, { version, payload })
+    while (this.newest.size > this.maxEntries) {
+      const oldest = this.newest.keys().next().value
+      if (oldest === undefined) break
+      this.newest.delete(oldest)
+    }
     return { payload, announce: true }
   }
 }
@@ -207,8 +228,14 @@ export function step(state: State, event: Event): Effect[] {
     }
     case 'selected': {
       const before = state.clients.get(event.client)
-      if (before === event.component) break
+      state.clients.delete(event.client)
       state.clients.set(event.client, event.component)
+      while (state.clients.size > MAX_CLIENTS) {
+        const oldest = state.clients.keys().next().value
+        if (oldest === undefined) break
+        state.clients.delete(oldest)
+      }
+      if (before === event.component) break
       if (state.components.get(event.component)?.due) refresh(state, event.component, effects)
       effects.push({ type: 'prefetchAfter', component: event.component })
       break

@@ -10,9 +10,11 @@ use super::{
 
 #[test]
 fn write_atomic_rejects_a_path_with_no_file_name() {
-    let err = write_atomic("/", "{}").expect_err("the filesystem root has no file name to write");
-    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
-    assert_eq!(err.to_string(), "'/' has no file name component");
+    for (path, expected) in [("/", "'/' has no file name component"), ("", "'' has no file name component")] {
+        let err = write_atomic(path, "{}").expect_err("path with no file name must fail");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(err.to_string(), expected);
+    }
 }
 
 fn output_with(diagnostics: Vec<Diagnostic>) -> ExtractionOutput {
@@ -164,44 +166,101 @@ fn write_atomic_writes_a_device_in_place_instead_of_renaming_over_it() {
     assert!(kind.is_char_device(), "/dev/null must still be the device, got {kind:?}");
 }
 
+fn dir_entries(dir: &std::path::Path) -> Vec<String> {
+    let mut entries: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
+    entries
+}
+
 #[test]
 fn write_atomic_cleans_up_temp_file_when_rename_fails() {
-    let dir = std::env::temp_dir().join(format!("rdt-out-atomic-rename-fail-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create test dir");
-    // A directory can't be the rename target of a regular file — forces
-    // the rename step (not the write-to-tmp step) to fail.
-    let target_as_dir = dir.join("out.json");
+    let dir = tempfile::TempDir::new().unwrap();
+    // A directory can't be the rename target of a regular file — forces the persist/rename step to fail.
+    let target_as_dir = dir.path().join("out.json");
     std::fs::create_dir_all(&target_as_dir).expect("create target-as-dir");
 
     let result = write_atomic(target_as_dir.to_str().expect("utf8 path"), "{\"a\":1}");
     assert!(result.is_err(), "renaming onto an existing directory should fail");
-
-    let tmp_path = dir.join(".out.json.tmp");
-    assert!(!tmp_path.exists(), "temp file should be cleaned up after a failed rename, found {tmp_path:?}");
-
-    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(dir_entries(dir.path()), ["out.json"], "temp file must be cleaned up after a failed rename");
 }
 
 #[test]
-fn write_atomic_writes_via_temp_then_rename() {
-    // Strengthened: proves the temp-file-then-rename mechanism actually
-    // ran (a bare std::fs::write would pass the content-round-trips
-    // assertion alone, defeating the purpose of this test) by observing
-    // the .tmp file exist mid-write, before the rename step lands.
-    let dir = std::env::temp_dir().join(format!("rdt-out-atomic-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create test dir");
-    let target = dir.join("out.json");
-    let tmp_path = dir.join(".out.json.tmp");
+fn write_atomic_creates_and_replaces_target_with_no_leftover_temp_files() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let target = dir.path().join("out.json");
+    let target_str = target.to_str().expect("utf8 path");
 
-    assert!(!tmp_path.exists(), "sanity check: no stale .tmp file before the write");
-    write_atomic(target.to_str().expect("utf8 path"), "{\"a\":1}").expect("write should succeed");
+    write_atomic(target_str, "{\"version\":1}").expect("initial write should succeed");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "{\"version\":1}");
+    assert_eq!(dir_entries(dir.path()), ["out.json"]);
 
-    assert!(target.exists(), "expected the target file to exist after a successful write");
-    assert!(!tmp_path.exists(), "expected the .tmp file to be gone (renamed away) after a successful write");
+    write_atomic(target_str, "{\"version\":2}").expect("replacement write should succeed");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "{\"version\":2}");
+    assert_eq!(dir_entries(dir.path()), ["out.json"]);
+}
 
-    let contents = std::fs::read_to_string(&target).expect("read back written file");
-    assert_eq!(contents, "{\"a\":1}");
-    std::fs::remove_dir_all(&dir).ok();
+#[cfg(unix)]
+#[test]
+fn write_atomic_does_not_follow_a_preexisting_dot_tmp_symlink() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let sentinel = dir.path().join("sentinel.txt");
+    std::fs::write(&sentinel, "original sentinel content").unwrap();
+
+    let decoy_tmp = dir.path().join(".out.json.tmp");
+    std::os::unix::fs::symlink(&sentinel, &decoy_tmp).unwrap();
+
+    let target = dir.path().join("out.json");
+    write_atomic(target.to_str().expect("utf8 path"), "{\"fresh\":true}").expect("write should succeed");
+
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "{\"fresh\":true}");
+    assert_eq!(
+        std::fs::read_to_string(&sentinel).unwrap(),
+        "original sentinel content",
+        "pre-existing .tmp symlink target must never be modified"
+    );
+    assert!(
+        std::fs::symlink_metadata(&decoy_tmp).unwrap().file_type().is_symlink(),
+        "pre-existing .tmp symlink must not be followed or replaced"
+    );
+    assert_eq!(dir_entries(dir.path()), [".out.json.tmp", "out.json", "sentinel.txt"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn write_atomic_preserves_existing_file_permissions_on_unix() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let target = dir.path().join("out.json");
+    std::fs::write(&target, "{\"v\":1}").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    write_atomic(target.to_str().expect("utf8 path"), "{\"v\":2}").expect("replacement write should succeed");
+
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "{\"v\":2}");
+    let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o644, "replacing an existing file must preserve its permissions, got {mode:#o}");
+    assert_eq!(dir_entries(dir.path()), ["out.json"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn write_atomic_succeeds_through_a_symlinked_parent_directory() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let real_dir = dir.path().join("real");
+    std::fs::create_dir(&real_dir).unwrap();
+    let link_dir = dir.path().join("link");
+    std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+
+    let target = link_dir.join("out.json");
+    write_atomic(target.to_str().expect("utf8 path"), "{\"via\":\"symlink-dir\"}")
+        .expect("write through symlinked parent dir should succeed");
+
+    assert_eq!(std::fs::read_to_string(real_dir.join("out.json")).unwrap(), "{\"via\":\"symlink-dir\"}");
+    assert_eq!(dir_entries(&real_dir), ["out.json"]);
 }
 
 fn diag(severity: DiagnosticSeverity, code: DiagnosticCode, message: &str, file: Option<&str>) -> Diagnostic {

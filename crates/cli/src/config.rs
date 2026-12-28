@@ -2,11 +2,10 @@ use caliper_docgen_core::pipeline::{CollapseInheritedProps, HtmlAttributeMode, P
 use miette::{IntoDiagnostic, Result, WrapErr};
 use serde::Deserialize;
 
-/// The JSON-facing shape of `docgen.config.ts`'s default export.
+/// The JSON-facing shape of `docgen.config.ts`'s default export and `docgen.config.json`.
 ///
 /// `deny_unknown_fields` means a config naming an option this tool does not have (or a typo'd key) gets a clear error
-/// naming the field, not a silently-ignored setting — same reasoning as this module's existing "found but
-/// unsupported" hard error above.
+/// naming the field, not a silently-ignored setting.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DocgenConfigSchema {
@@ -86,7 +85,7 @@ impl DocgenConfigSchema {
 /// The `--config` path names no file.
 #[derive(Debug, miette::Diagnostic)]
 #[diagnostic(help(
-    "Check the path passed to --config, or drop the flag to look for docgen.config.ts upward from here."
+    "Check the path passed to --config, or drop the flag to look for docgen.config.ts or docgen.config.json upward from here."
 ))]
 pub struct ConfigNotFound {
     pub path: std::path::PathBuf,
@@ -100,60 +99,154 @@ impl std::fmt::Display for ConfigNotFound {
 
 impl std::error::Error for ConfigNotFound {}
 
-/// Find and load docgen.config.ts, walking up from start_dir to workspace root.
+/// How configuration is loaded for a CLI invocation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ConfigSource<'a> {
+    /// Auto-discover `docgen.config.ts` or `docgen.config.json` walking upward from the working directory.
+    #[default]
+    Auto,
+    /// Load the explicit config file passed to `--config`.
+    Path(&'a str),
+    /// Skip config discovery and loading (`--no-config`).
+    Disabled,
+}
+
+/// Directory markers that bound upward config discovery so traversal never climbs past a repository or workspace root.
+const BOUNDARY_MARKERS: [&str; 4] = [".git", "pnpm-workspace.yaml", "turbo.json", ".moon/workspace.yml"];
+
+/// Find and load a config file walking up from `start_dir` to the nearest repository or workspace root.
 ///
-/// Returns `Ok(None)` when no config file exists anywhere between `start_dir` and the
-/// workspace root — callers fall back to [`PipelineOptions::default`]. Returns `Err` when
-/// a config file IS found but can't be honored; see [`try_load_config`].
+/// Checks `docgen.config.ts` before `docgen.config.json` in each directory so a TypeScript config takes precedence when
+/// both exist side by side. Stops after checking a directory that contains `.git` (file or directory) or a workspace
+/// root marker. Returns `Ok(None)` when no config file is found — callers fall back to [`PipelineOptions::default`].
+/// Returns `Err` when a config file IS found but can't be honored; see [`try_load_config`].
 pub fn load_config_file(start_dir: &std::path::Path) -> Result<Option<PipelineOptions>> {
     let mut dir = start_dir;
     loop {
-        let candidate = dir.join("docgen.config.ts");
-        if candidate.exists() {
-            return try_load_config(&candidate);
-        }
-        // Stop at workspace root signals
-        for signal in &["pnpm-workspace.yaml", "turbo.json", ".moon/workspace.yml"] {
-            if dir.join(signal).exists() {
-                return Ok(None);
+        for name in ["docgen.config.ts", "docgen.config.json"] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return try_load_config(&candidate);
             }
+        }
+        // Stop at repository (.git file or directory) and workspace root signals.
+        if BOUNDARY_MARKERS.iter().any(|signal| dir.join(signal).symlink_metadata().is_ok()) {
+            return Ok(None);
         }
         let Some(parent) = dir.parent() else { return Ok(None) };
         dir = parent;
     }
 }
 
-/// Execute `docgen.config.ts` at `path` and map its default export onto
-/// [`PipelineOptions`].
+fn strip_matching_quotes(value: &str) -> &str {
+    value
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| value.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(value)
+}
+
+fn is_tsx_esm_specifier(value: &str) -> bool {
+    matches!(strip_matching_quotes(value), "tsx" | "tsx/esm")
+}
+
+fn has_tsx_esm_import(options: &str) -> bool {
+    let mut tokens = options.split_whitespace();
+    while let Some(token) = tokens.next() {
+        let unquoted = strip_matching_quotes(token);
+        if let Some(value) = unquoted.strip_prefix("--import=") {
+            if is_tsx_esm_specifier(value) {
+                return true;
+            }
+        } else if unquoted == "--import"
+            && let Some(next) = tokens.next()
+            && is_tsx_esm_specifier(next)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Builds the `NODE_OPTIONS` value for the config subprocess, preserving any flags the caller already set.
+fn node_options_with_tsx(existing: Option<&str>) -> String {
+    const TSX_IMPORT: &str = "--import=tsx/esm";
+    match existing.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(prev) if has_tsx_esm_import(prev) => prev.to_owned(),
+        Some(prev) => format!("{prev} {TSX_IMPORT}"),
+        None => TSX_IMPORT.to_owned(),
+    }
+}
+
+fn is_json_config(path: &std::path::Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+}
+
+fn parse_config_bytes(path: &std::path::Path, bytes: &[u8]) -> Result<PipelineOptions> {
+    let label = path.file_name().and_then(|name| name.to_str()).unwrap_or("docgen.config");
+    let schema: DocgenConfigSchema = serde_json::from_slice(bytes).map_err(|e| {
+        miette::miette!(
+            help = format!("Check {label}'s fields against the supported schema ({}).", CONFIG_KEYS.join(", ")),
+            "{label} at {} doesn't match the expected shape: {}",
+            path.display(),
+            e,
+        )
+    })?;
+
+    let names_src_dirs = schema.src_dirs.is_some();
+    let mut opts =
+        schema.into_pipeline_options().map_err(|e| miette::miette!("{label} at {}: {}", path.display(), e))?;
+    // A path the config names is relative to the config, not to wherever the CLI runs from.
+    if let Some(dir) = path.parent().and_then(camino::Utf8Path::from_path) {
+        for src_dir in opts.src_dirs.iter_mut().filter(|src_dir| names_src_dirs && src_dir.is_relative()) {
+            *src_dir = dir.join(&*src_dir);
+        }
+        if let Some(tsconfig) = opts.tsconfig_path.as_mut().filter(|tsconfig| tsconfig.is_relative()) {
+            *tsconfig = dir.join(&*tsconfig);
+        }
+        if let Some(cache_dir) = opts.cache_dir.as_mut().filter(|cache_dir| cache_dir.is_relative()) {
+            *cache_dir = dir.join(&*cache_dir);
+        }
+    }
+    Ok(opts)
+}
+
+/// Load a `docgen.config.json` (parsed directly in Rust without Node) or evaluate a `docgen.config.ts` via Node+tsx and
+/// map its fields onto [`PipelineOptions`].
 ///
-/// A config file that fails to evaluate, or evaluates to something that doesn't
-/// match [`DocgenConfigSchema`] (a typo'd key, wrong value type, or a field this
-/// module doesn't support yet), is a hard error rather than silently falling back
-/// to defaults — AGENTS.md non-negotiable #6: never fail silently. A
-/// config a user explicitly wrote getting quietly ignored is a plausible-looking
-/// but wrong result forever.
+/// A config file that fails to read/evaluate, or doesn't match [`DocgenConfigSchema`] (a typo'd key, wrong value type,
+/// or a field this module doesn't support yet), is a hard error rather than silently falling back to defaults —
+/// AGENTS.md non-negotiable #6: never fail silently.
 pub fn try_load_config(path: &std::path::Path) -> Result<Option<PipelineOptions>> {
     use std::io::Write;
 
-    // Canonicalize before passing to node — command.current_dir(dir) below
-    // changes the working directory to the config's parent, and a *relative*
-    // __DOCGEN_CONFIG_PATH would then resolve against that new cwd instead of
-    // the cwd this path was originally relative to (e.g. `--config
-    // plain/docgen.config.ts` would fail with ERR_MODULE_NOT_FOUND even though
-    // the file exists). A path that does not exist is reported first, naming
-    // the path the user actually typed.
+    // Canonicalize before passing to node — command.current_dir(dir) below changes the working directory to the
+    // config's parent, and a *relative* __DOCGEN_CONFIG_PATH would then resolve against that new cwd instead of the
+    // cwd this path was originally relative to. A path that does not exist is reported first, naming the path the user
+    // actually typed.
     if !path.exists() {
         return Err(ConfigNotFound { path: path.to_path_buf() }.into());
     }
-    let path = &path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    // Check both the original path and its canonical target so a `docgen.config.json` symlink pointing to a non-`.json`
+    // file (e.g. `.mjs` or extensionless) is still parsed as JSON in Rust and never executed by Node.
+    let is_json = is_json_config(path) || is_json_config(&canonical);
+    let path = &canonical;
 
-    // Pass the config path via environment variable to avoid any path content
-    // being interpreted as JavaScript (command injection via crafted filenames).
+    if is_json {
+        let bytes = std::fs::read(path)
+            .into_diagnostic()
+            .wrap_err_with(|| format!("Failed to read config file {}", path.display()))?;
+        return parse_config_bytes(path, &bytes).map(Some);
+    }
+
+    // Pass the config path via environment variable to avoid any path content being interpreted as JavaScript (command
+    // injection via crafted filenames).
     //
-    // The config is the default export, or the module itself without one. A function is called and a promise
-    // awaited, so `export default defineConfig(() => ...)` and `export default fetchConfig()` work. In a package
-    // without `"type": "module"` tsx compiles the file to CommonJS, and importing that wraps the exports in a
-    // `default` of their own, which `__esModule` marks for unwrapping.
+    // The config is the default export, or the module itself without one. A function is called and a promise awaited,
+    // so `export default defineConfig(() => ...)` and `export default fetchConfig()` work. In a package without
+    // `"type": "module"` tsx compiles the file to CommonJS, and importing that wraps the exports in a `default` of
+    // their own, which `__esModule` marks for unwrapping.
     let script = "import { pathToFileURL } from 'node:url';\
         const p = process.env.__DOCGEN_CONFIG_PATH;\
         const m = await import(pathToFileURL(p).href);\
@@ -168,19 +261,19 @@ pub fn try_load_config(path: &std::path::Path) -> Result<Option<PipelineOptions>
         }\
         process.stdout.write(JSON.stringify(config));";
 
+    let node_options = node_options_with_tsx(std::env::var("NODE_OPTIONS").ok().as_deref());
     let mut command = std::process::Command::new("node");
     command
         .args(["--input-type=module"])
-        .env("NODE_OPTIONS", "--import=tsx/esm")
+        .env("NODE_OPTIONS", node_options)
         .env("__DOCGEN_CONFIG_PATH", path)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    // Resolve `tsx` (and anything the config file itself imports) relative to the
-    // config file's own directory, not wherever the CLI happened to be invoked
-    // from — matters for `--config ../other-project/docgen.config.ts` pointing
-    // outside the current project, and for a project whose `tsx` devDependency
-    // isn't hoisted to whatever the caller's own cwd happens to be.
+    // Resolve `tsx` (and anything the config file itself imports) relative to the config file's own directory, not
+    // wherever the CLI happened to be invoked from — matters for `--config ../other-project/docgen.config.ts` pointing
+    // outside the current project, and for a project whose `tsx` devDependency isn't hoisted to whatever the caller's
+    // own cwd happens to be.
     if let Some(dir) = path.parent() {
         command.current_dir(dir);
     }
@@ -208,34 +301,7 @@ pub fn try_load_config(path: &std::path::Path) -> Result<Option<PipelineOptions>
         ));
     }
 
-    let schema: DocgenConfigSchema = serde_json::from_slice(&output.stdout).map_err(|e| {
-        miette::miette!(
-            help = format!(
-                "Check docgen.config.ts's exported fields against the supported schema ({}).",
-                CONFIG_KEYS.join(", ")
-            ),
-            "docgen.config.ts at {} doesn't match the expected shape: {}",
-            path.display(),
-            e,
-        )
-    })?;
-
-    let names_src_dirs = schema.src_dirs.is_some();
-    let mut opts =
-        schema.into_pipeline_options().map_err(|e| miette::miette!("docgen.config.ts at {}: {}", path.display(), e))?;
-    // A path the config names is relative to the config, not to wherever the CLI runs from.
-    if let Some(dir) = path.parent().and_then(camino::Utf8Path::from_path) {
-        for src_dir in opts.src_dirs.iter_mut().filter(|src_dir| names_src_dirs && src_dir.is_relative()) {
-            *src_dir = dir.join(&*src_dir);
-        }
-        if let Some(tsconfig) = opts.tsconfig_path.as_mut().filter(|tsconfig| tsconfig.is_relative()) {
-            *tsconfig = dir.join(&*tsconfig);
-        }
-        if let Some(cache_dir) = opts.cache_dir.as_mut().filter(|cache_dir| cache_dir.is_relative()) {
-            *cache_dir = dir.join(&*cache_dir);
-        }
-    }
-    Ok(Some(opts))
+    parse_config_bytes(path, &output.stdout).map(Some)
 }
 
 /// CLI-flag overrides for [`build_options`], bundled to stay under this crate's
@@ -246,7 +312,7 @@ pub struct BuildOptionsArgs<'a> {
     /// `--no-cache`: turns the on-disk caches off over the config; absent leaves the config's choice.
     pub no_cache: bool,
     pub html_attributes: Option<&'a str>,
-    pub config_path: Option<&'a str>,
+    pub config: ConfigSource<'a>,
     pub extra_builtins: &'a [String],
     /// `--load-dependencies`: turns loading on over the config; absent leaves the config's choice.
     pub load_dependencies: bool,
@@ -258,9 +324,10 @@ pub struct BuildOptionsArgs<'a> {
 
 pub fn build_options(args: BuildOptionsArgs) -> Result<PipelineOptions> {
     let cwd = std::env::current_dir().unwrap_or_default();
-    let config_override = match args.config_path {
-        Some(p) => try_load_config(std::path::Path::new(p))?,
-        None => load_config_file(&cwd)?,
+    let config_override = match args.config {
+        ConfigSource::Path(p) => try_load_config(std::path::Path::new(p))?,
+        ConfigSource::Auto => load_config_file(&cwd)?,
+        ConfigSource::Disabled => None,
     };
 
     let mut opts = config_override.unwrap_or_default();

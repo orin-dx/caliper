@@ -215,7 +215,7 @@ Component props and enums are serialized as `BTreeMap<String, …>` rather than 
 | Feature | Status |
 | --- | --- |
 | Preset system (`caliper-docgen-presets`) | Designed; no Rust changes needed — config-side only. |
-| Conditional types (`T extends U ? X : Y`) | Emitted as `opaque` — needs a real type checker, see `docs/type-checker-integration.md`. |
-| Mapped types with computed keys | Emitted as `opaque`. |
+| Conditional types (`T extends U ? X : Y`) over unbound generics (`--no-checker`) | Resolved by the default built-in TypeScript checker; emitted as `opaque` in structural-only (`--no-checker`) mode (see `docs/type-checker-integration.md`). |
+| Mapped types with computed keys (`--no-checker`) | Resolved by the default built-in TypeScript checker; emitted as `opaque` in structural-only (`--no-checker`) mode. |
 
 Config file loading is fully implemented. Imports resolve across packages when the imported file is under a source directory, and the declarations of installed packages that project types name are loaded by default (`--no-load-dependencies` turns that off). See `docs/STATUS.md` if you're checking whether an older doc's claim about either is still true.

@@ -58,6 +58,17 @@ fn check_on_a_clean_tree_prints_no_diagnostics_and_exits_0() {
     assert_eq!(stdout_of(&structural), "[]\n");
 }
 
+fn parse_inspect_table(stdout: &str) -> Vec<Vec<&str>> {
+    stdout
+        .lines()
+        .filter(|line| line.contains(['|', '│']) && line.chars().any(char::is_alphanumeric))
+        .map(|line| {
+            let cells: Vec<&str> = line.split(['|', '│']).map(str::trim).collect();
+            cells[1..cells.len() - 1].to_vec()
+        })
+        .collect()
+}
+
 #[test]
 fn inspect_prints_the_component_and_its_props_table() {
     let dir = widget_dir();
@@ -65,8 +76,10 @@ fn inspect_prints_the_component_and_its_props_table() {
 
     let stdout = strip_ansi(&stdout_of(&output));
     assert!(stdout.contains("Props (1)"), "{stdout}");
-    let label_row = stdout.lines().find(|line| line.contains("label")).expect("a table row for `label`");
-    assert!(label_row.contains("string") && label_row.contains('✓'), "{label_row}");
+    assert_eq!(
+        parse_inspect_table(&stdout),
+        vec![vec!["Prop", "Type", "Req", "Default", "From"], vec!["label", "string", "✓", "–", ""]]
+    );
 }
 
 #[test]
@@ -186,7 +199,10 @@ fn a_bare_out_file_name_is_written_into_the_current_directory() {
         serde_json::from_str(&std::fs::read_to_string(cwd.path().join("out.json")).unwrap()).unwrap();
     let components: Vec<&String> = written["components"].as_object().unwrap().keys().collect();
     assert_eq!(components, ["Widget"]);
-    assert!(!cwd.path().join(".out.json.tmp").exists(), "the temp file must be renamed away");
+    assert_eq!(prop_names(&written, "Widget"), ["label"]);
+    let entries: Vec<String> =
+        std::fs::read_dir(cwd.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(entries, ["out.json"], "the temp file must be renamed away with no leftover files");
 }
 
 /// A running `watch` over `src` with its stdout and stderr captured to files, plus the `--out` path it writes.
@@ -271,7 +287,9 @@ fn out_is_staged_next_to_the_target_not_in_the_current_directory() {
 
     assert_eq!(output.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
-    assert!(written["components"]["Widget"].is_object());
+    let components: Vec<&String> = written["components"].as_object().unwrap().keys().collect();
+    assert_eq!(components, ["Widget"]);
+    assert_eq!(prop_names(&written, "Widget"), ["label"]);
 }
 
 /// `extract` keeps the checker's answer in the cache directory and a rerun over the same files writes the same bytes
@@ -406,7 +424,9 @@ fn extract_reports_diagnostics_on_stderr_only_when_neither_quiet_nor_json() {
 
     let output = run(&["extract", "--src", src]);
     let payload: serde_json::Value = serde_json::from_str(&stdout_of(&output)).unwrap();
-    assert!(payload["components"]["Widget"].is_object());
+    let components: Vec<&String> = payload["components"].as_object().unwrap().keys().collect();
+    assert_eq!(components, ["Widget"]);
+    assert_eq!(prop_names(&payload, "Widget"), Vec::<String>::new());
     let stderr = strip_ansi(&String::from_utf8(output.stderr).unwrap());
     assert!(stderr.contains("1 components  ·  0 enums  ·  1 warnings  ·  0 errors"), "{stderr}");
     assert!(stderr.contains("[warn] ") && stderr.contains("Cannot resolve type 'Missing'"), "{stderr}");
@@ -515,6 +535,156 @@ fn a_config_that_names_a_checker_binary_is_refused() {
         assert_ne!(output.status.code(), Some(0), "{args:?}: {stderr}");
         assert!(stderr.contains("tscPath"), "{args:?}: {stderr}");
     }
+}
+
+#[test]
+fn extract_discovers_and_loads_docgen_config_json_without_node() {
+    // Placed in a bare TempDir (no tsx) to prove JSON config loads directly in Rust.
+    let project = TempDir::new().unwrap();
+    install_stub_typescript(project.path());
+    std::fs::create_dir(project.path().join(".git")).unwrap();
+    for (dir, component) in [("components", "Widget"), ("elsewhere", "Gadget")] {
+        std::fs::create_dir(project.path().join(dir)).unwrap();
+        std::fs::write(
+            project.path().join(dir).join(format!("{component}.tsx")),
+            format!("export function {component}(props: {{ label: string }}) {{ return null; }}\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(project.path().join("docgen.config.json"), r#"{ "srcDirs": ["components"], "checker": false }"#)
+        .unwrap();
+
+    // Auto-discovery from a nested subdirectory inside the repo.
+    let nested = project.path().join("components");
+    let auto = Command::new(env!("CARGO_BIN_EXE_caliper-docgen"))
+        .current_dir(&nested)
+        .args(["--quiet", "extract", "--json"])
+        .output()
+        .expect("failed to spawn the real binary");
+    let parsed: serde_json::Value = serde_json::from_str(&stdout_of(&auto)).unwrap();
+    let components: Vec<&String> = parsed["components"].as_object().unwrap().keys().collect();
+    assert_eq!(components, ["Widget"]);
+    assert_eq!(prop_names(&parsed, "Widget"), ["label"]);
+    assert_eq!(parsed["diagnostics"], serde_json::json!([]), "checker: false from JSON config must be honored");
+
+    // Explicit --config pointing to a JSON config file.
+    let explicit_cfg = project.path().join("other.config.json");
+    std::fs::write(&explicit_cfg, r#"{ "srcDirs": ["elsewhere"], "checker": false }"#).unwrap();
+    let explicit = Command::new(env!("CARGO_BIN_EXE_caliper-docgen"))
+        .current_dir(project.path())
+        .args(["--quiet", "extract", "--json", "--config", explicit_cfg.to_str().unwrap()])
+        .output()
+        .expect("failed to spawn the real binary");
+    let parsed: serde_json::Value = serde_json::from_str(&stdout_of(&explicit)).unwrap();
+    let components: Vec<&String> = parsed["components"].as_object().unwrap().keys().collect();
+    assert_eq!(components, ["Gadget"]);
+    assert_eq!(prop_names(&parsed, "Gadget"), ["label"]);
+}
+
+#[test]
+fn no_config_flag_skips_both_docgen_config_ts_and_docgen_config_json() {
+    let project = TempDir::new().unwrap();
+    install_stub_typescript(project.path());
+    std::fs::create_dir(project.path().join(".git")).unwrap();
+    let src = project.path().join("src");
+    std::fs::create_dir(&src).unwrap();
+    std::fs::write(src.join("Widget.tsx"), "export function Widget(props: { label: string }) { return null; }\n")
+        .unwrap();
+
+    // A broken TS config and a JSON config pointing to a nonexistent dir would both fail if loaded.
+    std::fs::write(project.path().join("docgen.config.ts"), "throw new Error('must not run');\n").unwrap();
+    std::fs::write(project.path().join("docgen.config.json"), r#"{ "srcDirs": ["does-not-exist"] }"#).unwrap();
+
+    let extract = Command::new(env!("CARGO_BIN_EXE_caliper-docgen"))
+        .current_dir(project.path())
+        .args(["--quiet", "extract", "--no-config", "--no-checker", "--json"])
+        .output()
+        .expect("failed to spawn the real binary");
+    let parsed: serde_json::Value = serde_json::from_str(&stdout_of(&extract)).unwrap();
+    let components: Vec<&String> = parsed["components"].as_object().unwrap().keys().collect();
+    assert_eq!(components, ["Widget"]);
+    assert_eq!(prop_names(&parsed, "Widget"), ["label"]);
+
+    // Removing the TS config leaves only docgen.config.json; --no-config must skip it too.
+    std::fs::remove_file(project.path().join("docgen.config.ts")).unwrap();
+    let check = Command::new(env!("CARGO_BIN_EXE_caliper-docgen"))
+        .current_dir(project.path())
+        .args(["--no-config", "check", "--no-checker", "--json"])
+        .output()
+        .expect("failed to spawn the real binary");
+    assert_eq!(stdout_of(&check), "[]\n");
+
+    let inspect = Command::new(env!("CARGO_BIN_EXE_caliper-docgen"))
+        .current_dir(project.path())
+        .args(["inspect", "Widget", "--no-config", "--no-checker"])
+        .output()
+        .expect("failed to spawn the real binary");
+    let inspect_stdout = strip_ansi(&stdout_of(&inspect));
+    assert!(inspect_stdout.contains("Props (1)"), "{inspect_stdout}");
+    assert_eq!(
+        parse_inspect_table(&inspect_stdout),
+        vec![vec!["Prop", "Type", "Req", "Default", "From"], vec!["label", "string", "✓", "–", ""]]
+    );
+
+    // `watch --no-config` also skips both config files and writes the default `./src` extraction to `--out`.
+    std::fs::write(project.path().join("docgen.config.ts"), "throw new Error('must not run');\n").unwrap();
+    let scratch = TempDir::new().unwrap();
+    let watch_out = scratch.path().join("watch-out.json");
+    let _child = KillOnDrop(
+        Command::new(env!("CARGO_BIN_EXE_caliper-docgen"))
+            .current_dir(project.path())
+            .args(["--quiet", "--no-config", "watch", "--out", watch_out.to_str().unwrap()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("failed to spawn the real binary"),
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let watched = loop {
+        if let Ok(json) = std::fs::read_to_string(&watch_out)
+            && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json)
+        {
+            break parsed;
+        }
+        assert!(Instant::now() < deadline, "watch --no-config never wrote --out");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let watched_components: Vec<&String> = watched["components"].as_object().unwrap().keys().collect();
+    assert_eq!(watched_components, ["Widget"]);
+    assert_eq!(prop_names(&watched, "Widget"), ["label"]);
+}
+
+#[test]
+fn dot_git_boundary_stops_upward_config_discovery_in_the_cli() {
+    let outer = TempDir::new().unwrap();
+    std::fs::write(outer.path().join("docgen.config.ts"), "throw new Error('parent config must not execute');\n")
+        .unwrap();
+    std::fs::write(outer.path().join("docgen.config.json"), r#"{ "srcDirs": ["outside"] }"#).unwrap();
+
+    let repo = outer.path().join("repo");
+    let src = repo.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("Widget.tsx"), "export function Widget(props: { label: string }) { return null; }\n")
+        .unwrap();
+
+    // Test with `.git` directory first, then with `.git` file (worktree).
+    std::fs::create_dir(repo.join(".git")).unwrap();
+    let run_extract = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_caliper-docgen"))
+            .current_dir(&repo)
+            .args(["--quiet", "extract", "--no-checker", "--json"])
+            .output()
+            .expect("failed to spawn the real binary");
+        let parsed: serde_json::Value = serde_json::from_str(&stdout_of(&output)).unwrap();
+        let components: Vec<String> = parsed["components"].as_object().unwrap().keys().cloned().collect();
+        (components, prop_names(&parsed, "Widget"))
+    };
+    assert_eq!(run_extract(), (vec!["Widget".to_owned()], vec!["label".to_owned()]));
+
+    std::fs::remove_dir(repo.join(".git")).unwrap();
+    std::fs::write(repo.join(".git"), "gitdir: /somewhere/.git/worktrees/repo\n").unwrap();
+    assert_eq!(run_extract(), (vec!["Widget".to_owned()], vec!["label".to_owned()]));
 }
 
 /// The names of a canonical component's props, sorted, through the prop sets of `written`.

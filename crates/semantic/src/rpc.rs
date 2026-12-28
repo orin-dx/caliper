@@ -52,8 +52,10 @@ pub(crate) fn program_roots(targets: &[String], ambient: &[String]) -> Vec<Strin
 /// Why a call failed, split by whether the rest of the run can go on.
 #[derive(Debug)]
 pub(crate) enum CallError {
-    /// The session is gone or stuck: every later call would fail the same way.
+    /// The session is gone or broken: every later call would fail the same way.
     Fatal(String),
+    /// A request did not answer within its deadline: the checker thread may still be running it.
+    Timeout(String),
     /// The checker rejected this one call; other components may still resolve.
     Rejected(String),
     /// The run's heap is past its budget ([`crate::heap`]): the call was not sent, and no later one will be.
@@ -63,7 +65,9 @@ pub(crate) enum CallError {
 impl std::fmt::Display for CallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CallError::Fatal(message) | CallError::Rejected(message) => f.write_str(message),
+            CallError::Fatal(message) | CallError::Timeout(message) | CallError::Rejected(message) => {
+                f.write_str(message)
+            }
             CallError::OverBudget => f.write_str("the run's heap is past its budget"),
         }
     }
@@ -72,7 +76,8 @@ impl std::fmt::Display for CallError {
 fn classify(error: RequestError) -> CallError {
     match error {
         RequestError::Rejected(message) => CallError::Rejected(message),
-        other => CallError::Fatal(other.to_string()),
+        RequestError::Timeout { .. } => CallError::Timeout(error.to_string()),
+        RequestError::Closed | RequestError::Malformed(_) => CallError::Fatal(error.to_string()),
     }
 }
 
@@ -824,10 +829,13 @@ impl Rpc {
             match first.beside(client.lane(lane), root_files).await {
                 Ok(rpc) => lanes.push(rpc),
                 Err(error) => {
-                    // Nothing will hold the snapshots made so far to release them later.
-                    first.release().await;
-                    for opened in &lanes {
-                        opened.release().await;
+                    // Nothing will hold the snapshots made so far to release them later, unless a lane timed out and
+                    // waiting on `release` would double the timeout.
+                    if !matches!(error, CallError::Timeout(_)) {
+                        first.release().await;
+                        for opened in &lanes {
+                            opened.release().await;
+                        }
                     }
                     return Err(error);
                 }
@@ -1025,13 +1033,16 @@ impl Rpc {
     }
 
     /// Runs `work` on the checker thread this session asks ([`Client::run_on_thread`]), given this session as that
-    /// thread asks it, in place; each request is bounded by this session's deadline.
+    /// thread asks it, in place, and the lane's persistent async runtime; each request is bounded by this session's
+    /// deadline.
     pub(crate) async fn run_on_thread<T: Send + 'static>(
         self: &Arc<Self>,
-        work: impl FnOnce(Arc<Rpc>) -> T + Send + 'static,
+        work: impl FnOnce(Arc<Rpc>, &tokio::runtime::Runtime) -> T + Send + 'static,
     ) -> Result<T, CallError> {
         let this = Arc::clone(self);
-        let run = self.client.run_on_thread(self.deadline, move |client| work(Arc::new(this.through(client))));
+        let run = self
+            .client
+            .run_on_thread(self.deadline, move |client, runtime| work(Arc::new(this.through(client)), runtime));
         run.await.map_err(classify)
     }
 

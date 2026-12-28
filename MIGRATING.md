@@ -1,86 +1,123 @@
 # Migrating from react-docgen-typescript
 
-`caliper-docgen` targets output-shape compatibility with `react-docgen-typescript` (RDT) via the CLI's `--format rdt` flag. The NAPI binding and Vite plugin's virtual module expose this tool's own canonical format (`kind`-tagged `PropType`, shown in the main README). For RDT's shape at that layer, a NAPI session returns each component's `__docgenInfo`, and the Vite plugin's `injectDocgenInfo` option assigns it.
+`caliper-docgen` targets output-shape compatibility with `react-docgen-typescript` (RDT) via the CLI's `--format rdt` flag. The NAPI binding and Vite plugin's virtual module expose Caliper's canonical format (`kind`-tagged `PropType`). For RDT's shape in Node or Vite, a NAPI session returns each component's `__docgenInfo` (`sessionDocgenInfo` / `sessionComponentAnswers`), and the Vite plugin's `injectDocgenInfo` option assigns it automatically.
 
-This document covers what's compatible today, what's intentionally different, and what's a known gap rather than a design choice.
+## Exact RDT-parity command
+
+```bash
+caliper-docgen extract --src src --format rdt --collapse-inherited-props none
+```
+
+By default, Caliper uses `collapseInheritedProps: 'dependencies'`, which keeps own props, non-ambient API props, and inherited props your component body reads or call sites pass, while collapsing unused inherited DOM attributes and large style systems into named layers. Passing `--collapse-inherited-props none` expands every inherited HTML attribute and dependency source flat to match RDT's output.
+
+## Option mapping: RDT to Caliper
+
+| `react-docgen-typescript` option | Caliper equivalent | Notes |
+| --- | --- | --- |
+| `withCustomConfig('./tsconfig.json', ...)` | `tsconfigPath: './tsconfig.json'` (`docgen.config.ts`, NAPI, Storybook) | Without it, Caliper finds the nearest `tsconfig.json` above each file automatically. |
+| `propFilter` (hide `node_modules` props) | `collapseInheritedProps: 'dependencies'` (default) | Keeps own, API, and used props as typed rows and collapses unused DOM/style-system bulk into layers; set `'none'` for full flat expansion, or `htmlAttributes: 'curated' \| 'none'` to limit HTML attributes. |
+| `shouldExtractLiteralValuesFromEnum: true` | Always on in `--format rdt` | Literal unions emit `{ name: "enum", raw, value: [...] }` so Storybook renders `<select>` controls. |
+| `shouldExtractValuesFromUnion: true` | Always on in `--format rdt` | String and number literal unions expand into enum options automatically. |
+| `shouldRemoveUndefinedFromOptional: true` | Always on | Optional props drop `undefined` from their union type. |
+| `skipChildrenPropWithoutDoc: true` | Default in `--format rdt` | Undocumented `children` is omitted in `--format rdt`; `--format canonical` and Storybook `__docgenInfo` keep it. |
+| `savePropValueAsString: true` | Always on | Default values are emitted as `{ value: string, computed: boolean }`. |
+| `componentNameResolver` | Not configurable | Exported names (`export { _Card as Card }`) and `.displayName` assignments are resolved automatically; `--include-unexported` includes file-local helpers in `--format rdt`. |
 
 ## Should you switch today?
 
-Output should match closely if your components use:
+Output matches closely when your components use:
 
 - Plain interfaces or type aliases
 - `forwardRef` (including wrapped in an `as` cast), `FC`, or HOC wrapping
-- `Omit` / `Pick`
+- `Omit` / `Pick`, intersections, and conditional or mapped types (resolved by the built-in TypeScript checker, on by default)
 - `VariantProps` (CVA / TV / PandaCSS)
 - Discriminated unions (including ones wrapped in an intersection)
-
-The full 250+ inherited HTML attributes per component are exposed by default; `--html-attributes curated` shortens that — see [HTML attribute inheritance](#html-attribute-inheritance) below.
 
 ## Field-by-field comparison
 
 ### Component level (`ComponentDoc`)
 
-| RDT field | `--format rdt` | Notes |
-| --- | --- | --- |
-| `displayName` | ✅ |  |
-| `description` | ✅ | From the component's own leading JSDoc, if any |
-| `props` | ✅ | See prop-level table below |
-| `methods` | ✅ (always `[]`) | RDT only populates this for class components; we don't support class components, so it's always empty — present for shape compatibility, not because we detect methods |
-| `tags` | ✅ | JSDoc `@tag` values on the component declaration (e.g. `@deprecated`, `@since`) — not part of RDT's original spec but included since some tooling reads it |
+| RDT field     | `--format rdt`    | Notes                                                                            |
+| ------------- | ----------------- | -------------------------------------------------------------------------------- |
+| `displayName` | Yes               |                                                                                  |
+| `description` | Yes               | From the component's own leading JSDoc, if any.                                  |
+| `props`       | Yes               | See prop-level table below.                                                      |
+| `methods`     | Yes (always `[]`) | RDT only populates this for class components; present for shape compatibility.   |
+| `tags`        | Yes               | JSDoc `@tag` values on the component declaration (e.g. `@deprecated`, `@since`). |
+| `composes`    | Yes               | React base types and any unresolvable base types that could not be flattened.    |
 
 ### Prop level (`PropItem`)
 
 | RDT field | `--format rdt` | Notes |
 | --- | --- | --- |
-| `name` | ✅ |  |
-| `required` | ✅ |  |
-| `type.name` | ✅ | Literal unions emit `{name: "enum", value: [...]}` matching RDT's convention (so Storybook-style `<select>` controls activate) instead of inlining the literal text |
-| `description` | ✅ |  |
-| `defaultValue` | ✅ | `{value, computed}` — captured from destructured parameter defaults (`{ variant = 'primary' }`) or JSDoc `@default`, code value wins on conflict |
-| `parent.name` / `parent.fileName` | ✅ | `fileName` is always canonicalized to an absolute path regardless of how `--src` was invoked |
-| `props.children` | ✅ | Omitted when it has no description, matching RDT's default `skipChildrenPropWithoutDoc`; `--format canonical` keeps it |
-| `declarations` | ❌ not emitted in `--format rdt` | Only present in `--format canonical` (the raw internal shape); omitted from `--format rdt` to match RDT's single-parent shape. File an issue if you need it |
+| `name` | Yes |  |
+| `required` | Yes |  |
+| `type.name` | Yes | Literal unions emit `{ name: "enum", raw, value: [...] }` matching RDT's convention so Storybook `<select>` controls activate. |
+| `description` | Yes |  |
+| `defaultValue` | Yes | `{ value, computed }` from destructured parameter defaults (`{ variant = 'primary' }`) or JSDoc `@default`; code value wins on conflict. |
+| `parent.name` / `parent.fileName` | Yes | `fileName` is canonicalized to an absolute path regardless of how `--src` was invoked. |
+| `props.children` | Yes | Omitted when it has no description, matching RDT's default `skipChildrenPropWithoutDoc`; `--format canonical` keeps it. |
+| `declarations` | No (`--format canonical` only) | Present in `--format canonical`; omitted from `--format rdt` to match RDT's single-parent shape. |
 
 ### Intentionally omitted
 
-| Prop | Why |
+| Prop  | Why                                                               |
+| ----- | ----------------------------------------------------------------- |
+| `key` | A React reconciliation internal, not a prop a component receives. |
+
+## HTML attribute inheritance
+
+`htmlAttributes` controls which inherited `@types/react` HTML attributes are known to resolution, while `collapseInheritedProps` controls whether unused inherited bulk is listed flat or collapsed into named layers:
+
+| `htmlAttributes` | Behavior |
 | --- | --- |
-| `key` | A React internal, not a prop a component receives. RDT includes it because it walks the full inherited type; we treat it as noise |
+| `full` (default) | Resolves `@types/react`'s full `HTMLAttributes` / `AriaAttributes` / `DOMAttributes` / `<Element>HTMLAttributes` chain. With default `collapseInheritedProps: 'dependencies'`, only attributes your component body reads or call sites pass appear as typed rows and the rest sit in an inheritance layer; add `--collapse-inherited-props none` to expand all ~250–300 attributes flat like RDT. |
+| `curated` | Keeps a compact subset per element (handlers, `aria-*`, `ref`, common attributes) in `notableInherited` (canonical format; not flattened into `--format rdt`). |
+| `none` | Own-declared props only; no inherited HTML attributes. |
 
-### HTML attribute inheritance
+Flag by layer: `--html-attributes` / `--collapse-inherited-props` (CLI), `htmlAttributes` / `collapseInheritedProps` (`docgen.config.ts`, NAPI, Vite plugin, Storybook addon).
 
-RDT inlines every inherited HTML attribute (e.g. all ~250-300 members of `ButtonHTMLAttributes`) directly into `props`. This tool does the same by default (`full`); set `--html-attributes` to shorten or remove them:
+## Storybook 10 vs Storybook 11
 
-| Mode | Behavior | Reaches `--format rdt` |
-| --- | --- | --- |
-| `curated` | A compact subset per element (handlers, `aria-*`, `ref`, common attributes, the element's notable ones) in `notableInherited`. `inheritance` (canonical format only) still records the full layer — element, `Omit`-ted keys. | No |
-| `full` (default) | Resolves `@types/react`'s real `HTMLAttributes`/`AriaAttributes`/`DOMAttributes`/`<Element>HTMLAttributes` chain and merges it directly into `props`, matching RDT's flat behavior. | Yes |
-| `none` | Own-declared props only. | Yes (nothing to add) |
+Choose the integration that matches your Storybook major version:
 
-Flag by layer: `--html-attributes full` (CLI), `htmlAttributes: 'full'` (NAPI), `htmlAttributes: "full"` (`docgen.config.ts`).
+- **Storybook 11+ (recommended):** Install `caliper-docgen-storybook`. It plugs into Storybook 11's docgen server (`features.docgenServer`), resolves components lazily on demand with the built-in TypeScript checker, and falls back to React's docgen for any degraded component.
 
-**`full` mode accuracy:** verified against a real button, 238 of ~250 real attributes resolve. The remainder is a narrow gap — a handful of `@types/react` fields reference a same-namespace sibling type without an explicit qualifier, which degrades to an `UNRESOLVABLE_IMPORT` diagnostic on that one field rather than a crash or missing component. Details in `docs/rdt-coverage.md`'s "HtmlAttributeMode" section.
+```ts
+// .storybook/main.ts (Storybook 11+)
+export default {
+  framework: '@storybook/react-vite',
+  addons: [{ name: 'caliper-docgen-storybook', options: { srcDirs: ['src'] } }],
+}
+```
 
-If you set `curated` or `none`, the attribute set is smaller than RDT's; that is the main compatibility gap to check for your specific components.
+- **Storybook 10 (or Storybook 11 with `features.docgenServer: false`):** Install `caliper-docgen-vite-plugin` with `injectDocgenInfo: true` and disable Storybook's built-in `reactDocgen` transform so it does not overwrite `__docgenInfo`.
+
+```ts
+// .storybook/main.ts (Storybook 10)
+import type { StorybookConfig } from '@storybook/react-vite'
+import { caliperDocgen } from 'caliper-docgen-vite-plugin'
+
+const config: StorybookConfig = {
+  framework: '@storybook/react-vite',
+  stories: ['../src/**/*.stories.tsx'],
+  typescript: { reactDocgen: false },
+  viteFinal: (config) => ({
+    ...config,
+    plugins: [...(config.plugins ?? []), caliperDocgen({ srcDirs: ['src'], injectDocgenInfo: true })],
+  }),
+}
+export default config
+```
+
+### Expanding every inherited prop in Storybook
+
+Both integrations default to `collapseInheritedProps: 'dependencies'`, which keeps Controls focused on own props, API props, and inherited attributes the component uses. To list every inherited prop as a Controls row, pass `collapseInheritedProps: 'none'`:
+
+```ts
+addons: [{ name: 'caliper-docgen-storybook', options: { collapseInheritedProps: 'none' } }]
+```
 
 ## Getting the exact diff for your codebase
 
-`scripts/weekly.py` compares this tool's output against a real `react-docgen-typescript` run, prop by prop, on five pinned public libraries (Mantine, Chakra, shadcn, Ant Design, React Spectrum), and `docs/measurement.md` explains how to read it. To see the difference on your own components, run `caliper-docgen extract --src <dir> --format rdt` and compare its props with your current RDT output.
-
-`docs/rdt-coverage.md` tracks which pattern each fixture exercises and the bugs found along the way (almost all now fixed).
-
-## Upgrading the Storybook addon
-
-The addon's `collapseInheritedProps` default changed from `'none'` to `'dependencies'`, the default of the CLI, the NAPI binding and the Vite plugin. In Controls:
-
-- A source of more than 200 props, or an ambient DOM, ARIA or style source of more than 30, becomes one inheritance layer of names. It gets no Controls row per prop.
-- Own props and notable inherited props (`onClick`, `onFocus`, `onBlur`, `className`, `style`, `id`, `tabIndex`, `aria-label`) stay listed.
-- A story arg that names a collapsed prop shows as undocumented.
-
-To keep every inherited prop listed, as before:
-
-```ts
-addons: [{ name: 'caliper-docgen-storybook', options: { collapseInheritedProps: 'none' } }],
-```
-
-The values are `'dependencies'` (the default), `'all'` (also collapses the project's own sources of more than 30 props) and `'none'` (expands every source).
+Run `caliper-docgen extract --src <dir> --format rdt --collapse-inherited-props none` and compare its props with your current RDT output. For systematic corpus comparisons against RDT and the TypeScript checker, see [`docs/rdt-differences.md`](docs/rdt-differences.md) and [`docs/measurement.md`](docs/measurement.md).

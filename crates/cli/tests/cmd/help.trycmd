@@ -1,6 +1,6 @@
 ```console
 $ caliper-docgen --help
-Fast React prop extraction powered by OXC
+Fast React prop extraction powered by OXC and a built-in TypeScript checker
 
 Usage: caliper-docgen [OPTIONS] <COMMAND>
 
@@ -18,7 +18,8 @@ Commands:
 Options:
   -v, --verbose...       Verbose output (repeat for more: -v, -vv)
   -q, --quiet            Suppress all non-error output
-      --config <CONFIG>  Path to docgen.config.ts
+      --config <CONFIG>  Path to docgen.config.ts or docgen.config.json
+      --no-config        Skip config file discovery and loading
   -h, --help             Print help
   -V, --version          Print version
 

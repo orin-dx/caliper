@@ -3,7 +3,7 @@
 // Named sequences replay the review findings the reducer replaced spot fixes for.
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { Completions, type Event, initialState, step } from '../../src/lifecycle.js'
+import { Completions, MAX_CLIENTS, type Event, initialState, step } from '../../src/lifecycle.js'
 import { DocgenSession } from '../../src/session.js'
 import { FakeBinding, entry, rdtDoc, warning } from './fake-binding.js'
 
@@ -337,11 +337,33 @@ describe('the answer lifecycle, named regressions at the session', () => {
       const session = new DocgenSession({ srcDirs: [src], lazy }, binding)
       await session.fresh()
       for (const key of ['Button', 'Card']) {
-        expect(session.documentation(key)).toMatchObject({
+        expect(await session.documentation(key)).toMatchObject({
           doc: rdtDoc(key, key === 'Button' ? ['label'] : ['title']),
           degradedBy: ['Button and Card share a name'],
         })
       }
     }
+  })
+
+  it('bounds Completions.newest and state.clients so long-lived sessions do not leak memory', () => {
+    const completions = new Completions<string>(3)
+    const v1 = completions.start()
+    completions.complete('c1', v1, 'p1')
+    completions.complete('c2', completions.start(), 'p2')
+    completions.complete('c3', completions.start(), 'p3')
+    // Touch c1 with a stale completion so c1 stays recently used and c2 is evicted when c4 arrives.
+    expect(completions.complete('c1', 0, 'stale')).toEqual({ payload: 'p1', announce: false })
+    completions.complete('c4', completions.start(), 'p4')
+    // c2 was evicted, so an older version for c2 is now accepted again while c1 still rejects older versions.
+    expect(completions.complete('c1', 0, 'still-stale')).toEqual({ payload: 'p1', announce: false })
+    expect(completions.complete('c2', 0, 'fresh-after-evict')).toEqual({ payload: 'fresh-after-evict', announce: true })
+
+    const state = initialState()
+    for (let i = 0; i < MAX_CLIENTS + 10; i += 1) {
+      step(state, { type: 'selected', client: `tab-${i}`, component: `comp-${i}` })
+    }
+    expect(state.clients.size).toBe(MAX_CLIENTS)
+    expect(state.clients.has('tab-0')).toBe(false)
+    expect(state.clients.has(`tab-${MAX_CLIENTS + 9}`)).toBe(true)
   })
 })

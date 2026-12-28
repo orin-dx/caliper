@@ -19,6 +19,7 @@ serde_json                = { workspace = true, features = ["raw_value"] }
 camino.workspace          = true
 tracing.workspace         = true
 rustc-hash.workspace      = true
+tempfile.workspace        = true
 tsrs_api.workspace        = true
 tsrs_vfs.workspace        = true
 tsrs_core.workspace       = true
@@ -30,7 +31,6 @@ libmimalloc-sys.workspace = true
 libc.workspace            = true
 
 [dev-dependencies]
-tempfile.workspace        = true
 insta.workspace           = true
 # The native binding's allocator, so the gate harness measures memory as the addon's process holds it.
 mimalloc                  = { version = "0.1", default-features = false }
