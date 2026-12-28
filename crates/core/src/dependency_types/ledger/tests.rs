@@ -174,7 +174,8 @@ fn a_flatten_keeps_the_declarations_a_claim_was_made_from() {
     let now = Moment { at: start, edits: Edits::default() };
     let both = || vec![demand("aug-pkg", ""), demand("aug-pkg", "Target")];
     let first = Arc::new(load_at(both(), &options, None, Retry::Due(now), Stamp { moment: now, load: Load(1) }));
-    let target = |layer: &DependencyLayer| layer.named_types.lookup_interface(&aug, "Target").map(|i| format!("{i:?}"));
+    let target =
+        |layer: &DependencyLayer| layer.named_types.lookup_interface_module(&aug, "Target").map(|i| format!("{i:?}"));
     assert!(scanned.load(std::sync::atomic::Ordering::Relaxed) && first.ledger.failed(aug.as_str()));
     assert!(target(&first).is_some(), "the parse declared `Target`");
     phase.store(1, std::sync::atomic::Ordering::Relaxed);

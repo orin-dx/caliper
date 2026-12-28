@@ -17,14 +17,12 @@ use camino::{Utf8Path, Utf8PathBuf};
 use compact_str::CompactString;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::named_type_index::LocalDeclaration;
 use crate::types::{
     CollectedObjectField, CollectedSignature, CollectedTupleElement, CollectedType, CollectedTypeAlias,
     DeclarationScope, Diagnostic, DiagnosticCode, DiagnosticSeverity, ResolveState, mark_placeholder, unmarked,
 };
 
 use super::ResolutionContext;
-use super::import::resolve_to_canonical;
 
 /// Map from a generic alias's declared parameter name to the caller-supplied
 /// argument, each pre-wrapped in `CollectedType::AtFile` pinned to the file the
@@ -268,34 +266,27 @@ pub(super) fn generic_alias_with_structured_args(
     name: &str,
     args: &[CollectedType],
     consuming_file: &Utf8Path,
-    declared_in: Option<&DeclarationScope>,
+    consuming_scope: &DeclarationScope,
     ctx: &ResolutionContext,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<(CollectedTypeAlias, Utf8PathBuf, String)> {
     if args.is_empty() {
         return None;
     }
-    let imported = resolve_to_canonical(name, consuming_file, ctx, diagnostics);
-    let (canonical_file, canonical_name) = match (&imported, declared_in) {
-        (None, Some(scope)) => match ctx.named_types.lookup_local_declaration(consuming_file, name, scope) {
-            Some(LocalDeclaration::TypeAlias(stored, _)) => (consuming_file.to_owned(), stored.to_string()),
-            Some(LocalDeclaration::Interface(_) | LocalDeclaration::Enum) => return None,
-            None => (consuming_file.to_owned(), name.to_owned()),
-        },
-        _ => imported.unwrap_or_else(|| (consuming_file.to_owned(), name.to_owned())),
+    let (canonical_file, _, declared) =
+        super::precedence::lookup_declaration_in(name, consuming_file, consuming_scope, ctx, diagnostics);
+    let Some(super::precedence::Declared::TypeAlias { matched_key: canonical_name, alias }) = declared else {
+        return None;
     };
 
     let params = ctx.named_types.lookup_type_alias_params(&canonical_file, &canonical_name)?;
     if params.is_empty() {
         return None;
     }
-    let alias = ctx.named_types.lookup_type_alias_exact(&canonical_file, &canonical_name)?;
     // `args` were written wherever `name` (the reference being resolved) appears,
     // i.e. `(consuming_file, consuming_scope)` — not `canonical_file` (where the generic alias itself
     // is declared).
     let defaults = ctx.named_types.lookup_type_param_defaults(&canonical_file, &canonical_name);
-    let module = DeclarationScope::default();
-    let consuming_scope = declared_in.unwrap_or(&module);
     let declared_scope =
         ctx.named_types.lookup_local_alias_scope(&canonical_file, &canonical_name).cloned().unwrap_or_default();
     let subst = bind_declared_in(
@@ -308,7 +299,7 @@ pub(super) fn generic_alias_with_structured_args(
         &declared_scope,
         diagnostics,
     );
-    Some((substitute_alias(alias, &subst), canonical_file, canonical_name))
+    Some((substitute_alias(&alias, &subst), canonical_file, canonical_name))
 }
 
 /// Recursively replace parameter references inside a `CollectedType`.

@@ -309,11 +309,12 @@ pub(super) fn resolve_base_as_chain(
             // rather than falling through to the string-based path below (which would
             // flatten it to a single opaque display string before substitution ever ran).
             let marked = super::substitute::mark_args(ctx, state, file_path, args);
+            let consuming_scope = state.current_scope().clone();
             if let Some((alias, alias_file, alias_key)) = super::substitute::generic_alias_with_structured_args(
                 name.as_str(),
                 &marked,
                 file_path,
-                state.declared_in.as_deref(),
+                &consuming_scope,
                 ctx,
                 &mut state.diagnostics,
             ) {
@@ -1092,7 +1093,7 @@ fn resolve_key_set(
             let Some(super::precedence::SourceOrKnownMatch::TypeAlias { matched_key, alias }) = matched else {
                 return None;
             };
-            let caller_scope = state.declared_in.as_deref().cloned().unwrap_or_default();
+            let caller_scope = state.current_scope().clone();
             let marked = super::substitute::mark_args(ctx, state, file, args);
             let alias = super::substitute::apply_generic_args(
                 alias,

@@ -55,20 +55,20 @@ pub(super) enum Declared<'g> {
     Interface(&'g CollectedInterface),
 }
 
-/// Resolve `name` to canonical `(file, name)` and find its declaration, the project's or a loaded dependency's. It
-/// takes no arguments, so a caller that expands an alias doesn't resolve the reference's arguments first.
-pub(super) fn find_declaration<'g>(
+/// Look up `name` as written in `(consuming_file, scope)`: nearest enclosing local declaration in `consuming_file`
+/// first (shadowing both module-level declarations and imports, as TypeScript does), else module-level or imported
+/// declaration via `resolve_to_canonical`.
+pub(super) fn lookup_declaration_in<'g>(
     name: &str,
     consuming_file: &Utf8Path,
+    scope: &DeclarationScope,
     ctx: &'g ResolutionContext,
-    state: &mut ResolveState,
+    diagnostics: &mut Vec<Diagnostic>,
 ) -> (Utf8PathBuf, String, Option<Declared<'g>>) {
     super::deps::record(consuming_file);
-    // Look up from the innermost lexical scope outward: a local declaration shadows both module declarations and
-    // imports, as TypeScript does.
-    let scope = state.current_scope();
+    let bare = name.strip_suffix(DECLARATION_MARK).unwrap_or(name);
     if !scope.is_module()
-        && let Some(local) = ctx.named_types.lookup_local_declaration(consuming_file, name, scope)
+        && let Some(local) = ctx.named_types.lookup_local_declaration(consuming_file, bare, scope)
     {
         let declared = match local {
             LocalDeclaration::Interface(iface) => Declared::Interface(iface),
@@ -76,12 +76,12 @@ pub(super) fn find_declaration<'g>(
                 Declared::TypeAlias { matched_key: matched_key.to_string(), alias: Box::new(alias.clone()) }
             }
             // An unfolded local `enum` shadows any outer declaration of the same name without resolving to it.
-            LocalDeclaration::Enum => return (consuming_file.to_owned(), name.to_owned(), None),
+            LocalDeclaration::Enum => return (consuming_file.to_owned(), bare.to_owned(), None),
         };
-        return (consuming_file.to_owned(), name.to_owned(), Some(declared));
+        return (consuming_file.to_owned(), bare.to_owned(), Some(declared));
     }
-    let (canonical_file, canonical_name) = resolve_to_canonical(name, consuming_file, ctx, &mut state.diagnostics)
-        .unwrap_or_else(|| (consuming_file.to_owned(), name.to_owned()));
+    let (canonical_file, canonical_name) = resolve_to_canonical(bare, consuming_file, ctx, diagnostics)
+        .unwrap_or_else(|| (consuming_file.to_owned(), bare.to_owned()));
 
     if let Some((matched_key, alias)) = lookup_type_alias_module(ctx, canonical_file.as_str(), &canonical_name) {
         let declared = Declared::TypeAlias { matched_key: matched_key.to_string(), alias: Box::new(alias.clone()) };
@@ -90,6 +90,18 @@ pub(super) fn find_declaration<'g>(
 
     let declared = lookup_interface_module(ctx, canonical_file.as_str(), &canonical_name).map(Declared::Interface);
     (canonical_file, canonical_name, declared)
+}
+
+/// Resolve `name` to canonical `(file, name)` and find its declaration, the project's or a loaded dependency's. It
+/// takes no arguments, so a caller that expands an alias doesn't resolve the reference's arguments first.
+pub(super) fn find_declaration<'g>(
+    name: &str,
+    consuming_file: &Utf8Path,
+    ctx: &'g ResolutionContext,
+    state: &mut ResolveState,
+) -> (Utf8PathBuf, String, Option<Declared<'g>>) {
+    let scope = state.current_scope().clone();
+    lookup_declaration_in(name, consuming_file, &scope, ctx, &mut state.diagnostics)
 }
 
 /// Resolve `name` to canonical `(file, name)`, then try — in this fixed

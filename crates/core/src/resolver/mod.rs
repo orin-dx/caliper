@@ -211,7 +211,8 @@ pub(super) fn declared_by_react(name: &str, canonical_name: &str, file: &Utf8Pat
     [name.strip_prefix("React.").unwrap_or(name), canonical_name.strip_prefix("React.").unwrap_or(canonical_name)]
         .into_iter()
         .any(|bare| {
-            index.lookup_interface(react_file, bare).is_some() || index.lookup_type_alias(react_file, bare).is_some()
+            index.lookup_interface_module(react_file, bare).is_some()
+                || index.lookup_type_alias_module(react_file, bare).is_some()
         })
 }
 

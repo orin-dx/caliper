@@ -884,3 +884,47 @@ fn const_array_spreads_mapped_typeof_const_values_and_local_over_import_shadowin
         BTreeMap::from([("lg".into(), "boolean".into()), ("sm".into(), "boolean".into())])
     );
 }
+
+#[test]
+fn local_declarations_shadow_imports_in_generic_intersections_templates_and_never_leak_to_module_evaluator() {
+    let output = run(&[
+        (
+            "shared.ts",
+            r#"
+            export type Box<T> = { imported: T };
+            export type Tag = "imported-tag";
+            "#,
+        ),
+        (
+            "factory.tsx",
+            r#"
+            import type { Box, Tag } from "./shared";
+            export function makeField() {
+                type Box<T> = { local: T };
+                type Tag = "local-tag";
+                interface OnlyLocal { secret: string }
+                type Props = Box<string> & {
+                    tpl: `${Tag}-x`;
+                    localIdx: OnlyLocal["secret"];
+                };
+                return (_p: Props) => <div />;
+            }
+            export function ModuleLeakCheck(_p: { leaked: OnlyLocal["secret"] }) {
+                return <div />;
+            }
+            "#,
+        ),
+        ("Field.tsx", "import { makeField } from './factory';\nexport const Field = makeField();\n"),
+    ]);
+    assert_eq!(
+        prop_types(&output, "Field"),
+        BTreeMap::from([
+            ("local".into(), "string".into()),
+            ("localIdx".into(), "string".into()),
+            ("tpl".into(), "\"local-tag-x\"".into()),
+        ])
+    );
+    // ModuleLeakCheck must NOT resolve `OnlyLocal` from inside `makeField()` via `lookup_interface_including_ambient`.
+    let leak_prop = &prop_types(&output, "ModuleLeakCheck")["leaked"];
+    assert_ne!(leak_prop, "string", "sole local interface leaked into module-scope indexed access");
+}

@@ -11,12 +11,11 @@ use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
-use crate::named_type_index::LocalDeclaration;
 use crate::types::*;
 
 use super::ResolutionContext;
 use super::alias::resolve_base_as_chain;
-use super::import::{lookup_interface_module, lookup_type_alias, lookup_type_alias_module, resolve_to_canonical};
+use super::import::{lookup_type_alias_module, resolve_to_canonical};
 use super::substitute::{build_substitution_in, substitute_alias, substitute_type};
 
 /// React types whose first type argument is a component's props.
@@ -211,7 +210,7 @@ fn value_member_props_at_depth(
     // `Mentions.d.ts`): follow each module's local name for it until a declaration of the value is found.
     let (mut base_file, mut base_name, mut member) = (base_file, base_name, member.to_owned());
     for _ in 0..MAX_DEPTH {
-        if lookup_type_alias(ctx, base_file.as_str(), &format!("typeof {base_name}")).is_some() {
+        if lookup_type_alias_module(ctx, base_file.as_str(), &format!("typeof {base_name}")).is_some() {
             break;
         }
         if let Some(Some((declaring_file, qualified))) = ctx
@@ -227,7 +226,7 @@ fn value_member_props_at_depth(
         let local = ctx.import_map.local_export(&base_file, &base_name)?;
         (base_file, base_name) = resolve_to_canonical(&local, &base_file, ctx, &mut ignored)?;
     }
-    let (_, declared) = lookup_type_alias(ctx, base_file.as_str(), &format!("typeof {base_name}"))?;
+    let (_, declared) = lookup_type_alias_module(ctx, base_file.as_str(), &format!("typeof {base_name}"))?;
     let name = match declared {
         CollectedTypeAlias::Passthrough { target: named @ CollectedType::Named { .. }, .. } => {
             if let Some(found) =
@@ -279,7 +278,7 @@ fn value_member_props_at_depth(
     };
     let (mapped_file, mapped_name) = resolve_to_canonical(name, &base_file, ctx, &mut ignored)
         .unwrap_or_else(|| (base_file.clone(), name.to_string()));
-    let (matched_mapped, mapped) = lookup_type_alias(ctx, mapped_file.as_str(), &mapped_name)?;
+    let (matched_mapped, mapped) = lookup_type_alias_module(ctx, mapped_file.as_str(), &mapped_name)?;
     let CollectedTypeAlias::Passthrough { target: CollectedType::Mapped { param, key_type, value_type, .. }, .. } =
         mapped
     else {
@@ -355,58 +354,43 @@ fn component_props_type(
                 return component_props_type(args.first()?, file, read_in, ctx, depth + 1);
             }
             let mut ignored = Vec::new();
-            // A local declaration in an enclosing scope shadows both module-level declarations and imports.
-            let local =
-                if !read_in.is_module() { ctx.named_types.lookup_local_declaration(file, name, read_in) } else { None };
-            let (alias_file, alias_name) = if local.is_some() {
-                (file.to_owned(), name.to_string())
-            } else {
-                resolve_to_canonical(name, file, ctx, &mut ignored)
-                    .unwrap_or_else(|| (file.to_owned(), name.to_string()))
-            };
-            // `interface PrimitiveForwardRefComponent<E> extends React.ForwardRefExoticComponent<Props<E>> {}`.
-            let iface = match local {
-                Some(LocalDeclaration::Interface(iface)) => Some(iface),
-                Some(LocalDeclaration::TypeAlias(..)) => None,
-                Some(LocalDeclaration::Enum) => return None,
-                None => lookup_interface_module(ctx, alias_file.as_str(), &alias_name),
-            };
-            if let Some(iface) = iface {
-                let bindings = ctx
-                    .named_types
-                    .lookup_interface_type_params_for(iface)
-                    .map(|params| build_substitution_in(params, args, file, read_in, &mut ignored));
-                return iface.extends.iter().find_map(|extends| {
-                    let (ExtendsRef::SameFile { name: base, type_args }
-                    | ExtendsRef::Imported { local_name: base, type_args, .. }
-                    | ExtendsRef::Builtin { name: base, type_args, .. }) = extends;
-                    if !is_component_type(base.strip_prefix("React.").unwrap_or(base)) {
-                        return None;
-                    }
-                    let props = type_args.first()?;
-                    let props = bindings.as_ref().map_or_else(|| props.clone(), |b| substitute_type(props, b));
-                    Some((props, alias_file.clone(), iface.scope.clone(), Vec::new()))
-                });
-            }
-            let (matched, alias) = match local {
-                Some(LocalDeclaration::TypeAlias(matched, alias)) => (matched, alias),
-                Some(LocalDeclaration::Interface(_) | LocalDeclaration::Enum) => return None,
-                None => lookup_type_alias_module(ctx, alias_file.as_str(), &alias_name)?,
-            };
-            let alias = match ctx.named_types.lookup_type_alias_params(&alias_file, &matched) {
-                Some(params) => {
-                    substitute_alias(alias, &build_substitution_in(params, args, file, read_in, &mut ignored))
+            let (alias_file, _, declared) =
+                super::precedence::lookup_declaration_in(name, file, read_in, ctx, &mut ignored);
+            match declared? {
+                super::precedence::Declared::Interface(iface) => {
+                    let bindings = ctx
+                        .named_types
+                        .lookup_interface_type_params_for(iface)
+                        .map(|params| build_substitution_in(params, args, file, read_in, &mut ignored));
+                    iface.extends.iter().find_map(|extends| {
+                        let (ExtendsRef::SameFile { name: base, type_args }
+                        | ExtendsRef::Imported { local_name: base, type_args, .. }
+                        | ExtendsRef::Builtin { name: base, type_args, .. }) = extends;
+                        if !is_component_type(base.strip_prefix("React.").unwrap_or(base)) {
+                            return None;
+                        }
+                        let props = type_args.first()?;
+                        let props = bindings.as_ref().map_or_else(|| props.clone(), |b| substitute_type(props, b));
+                        Some((props, alias_file.clone(), iface.scope.clone(), Vec::new()))
+                    })
                 }
-                None => alias.clone(),
-            };
-            let body = match alias {
-                CollectedTypeAlias::Passthrough { target, .. } => target,
-                CollectedTypeAlias::Intersection { members, .. } => CollectedType::Intersection(members),
-                _ => return None,
-            };
-            let body_scope =
-                ctx.named_types.lookup_local_alias_scope(&alias_file, &matched).cloned().unwrap_or_default();
-            component_props_type(&body, &alias_file, &body_scope, ctx, depth + 1)
+                super::precedence::Declared::TypeAlias { matched_key: matched, alias } => {
+                    let alias = match ctx.named_types.lookup_type_alias_params(&alias_file, &matched) {
+                        Some(params) => {
+                            substitute_alias(&alias, &build_substitution_in(params, args, file, read_in, &mut ignored))
+                        }
+                        None => *alias,
+                    };
+                    let body = match alias {
+                        CollectedTypeAlias::Passthrough { target, .. } => target,
+                        CollectedTypeAlias::Intersection { members, .. } => CollectedType::Intersection(members),
+                        _ => return None,
+                    };
+                    let body_scope =
+                        ctx.named_types.lookup_local_alias_scope(&alias_file, &matched).cloned().unwrap_or_default();
+                    component_props_type(&body, &alias_file, &body_scope, ctx, depth + 1)
+                }
+            }
         }
         _ => None,
     }

@@ -377,33 +377,6 @@ impl NamedTypeIndex {
         })
     }
 
-    /// Look up an interface by canonical `(file, name)`, falling back to a
-    /// `React.`-namespace-qualified name. `@types/react` declares everything
-    /// inside `declare namespace React { ... }`, so real declarations are
-    /// keyed "React.HTMLAttributes" even though nothing imports them that
-    /// way — a plain `import type { HTMLAttributes } from "react"` binds the
-    /// bare name.
-    ///
-    /// A reference whose scope is unknown finds a declaration local to a function body, block or `switch` case only
-    /// when no module-level one of the name exists and it is the file's only local one: then it is the one declaration
-    /// the name can mean.
-    pub(crate) fn lookup_interface(&self, file: &Utf8Path, name: &str) -> Option<&CollectedInterface> {
-        let index = self.layer_for(file);
-        let per_file = index.interfaces.get(file.as_str())?;
-        per_file
-            .get(name)
-            .or_else(|| {
-                index
-                    .react_namespaced
-                    .contains(file.as_str())
-                    .then(|| per_file.get(format!("React.{name}").as_str()))?
-            })
-            .or_else(|| match index.local_interfaces.get(file.as_str())?.get(name)?.as_slice() {
-                [(_, stored)] => per_file.get(stored.as_str()),
-                _ => None,
-            })
-    }
-
     /// The interface `name` means where it is written in `scope`: the nearest declaration of that name in a scope
     /// that encloses it, a function body, block or `switch` case of the same file, before any module-level one.
     pub(crate) fn lookup_interface_from(
@@ -495,25 +468,6 @@ impl NamedTypeIndex {
         }
         let qualified = format!("React.{name}");
         per_file.get(qualified.as_str()).map(|alias| (CompactString::from(qualified), alias))
-    }
-
-    /// Same as `lookup_interface`, for type aliases. Returns the matched name
-    /// (bare, `React.`-qualified, or sole local) alongside the value, since
-    /// callers also need it to look up `type_alias_params` under the same `(file, name)`.
-    pub(crate) fn lookup_type_alias(
-        &self,
-        file: &Utf8Path,
-        name: &str,
-    ) -> Option<(CompactString, &CollectedTypeAlias)> {
-        if let Some(found) = self.lookup_type_alias_module(file, name) {
-            return Some(found);
-        }
-        let index = self.layer_for(file);
-        let per_file = index.type_aliases.get(file.as_str())?;
-        match index.local_type_aliases.get(file.as_str())?.get(name)?.as_slice() {
-            [(_, stored)] => per_file.get(stored.as_str()).map(|alias| (stored.clone(), alias)),
-            _ => None,
-        }
     }
 
     /// The interfaces named `qualified` (`React.HTMLAttributes`) that files other than `react_file` declare into the
@@ -623,7 +577,7 @@ impl NamedTypeIndex {
         name: &str,
         ambient_global_files: &[Utf8PathBuf],
     ) -> Option<&CollectedInterface> {
-        self.lookup_interface(file, name).or_else(|| {
+        self.lookup_interface_module(file, name).or_else(|| {
             ambient_global_files.iter().find_map(|lib_file| self.interfaces.get(lib_file.as_str())?.get(name))
         })
     }
@@ -703,7 +657,7 @@ mod tests {
 
         let index = NamedTypeIndex::build(&global);
         let file = Utf8PathBuf::from("/project/src/Button.tsx");
-        let found = index.lookup_interface(&file, "ButtonProps");
+        let found = index.lookup_interface_module(&file, "ButtonProps");
         assert!(found.is_some(), "expected to find ButtonProps");
         assert_eq!(found.unwrap().name.as_str(), "ButtonProps");
     }
@@ -717,7 +671,7 @@ mod tests {
         let index = NamedTypeIndex::build(&global);
         let file = Utf8PathBuf::from("/lib/react.d.ts");
         // Looked up by the bare name, exactly as a plain `import type { HTMLAttributes }` would.
-        let found = index.lookup_interface(&file, "HTMLAttributes");
+        let found = index.lookup_interface_module(&file, "HTMLAttributes");
         assert!(found.is_some(), "expected the React.-qualified fallback to match");
     }
 
@@ -729,7 +683,7 @@ mod tests {
 
         let index = NamedTypeIndex::build(&global);
         let other_file = Utf8PathBuf::from("/project/src/Other.tsx");
-        assert!(index.lookup_interface(&other_file, "ButtonProps").is_none());
+        assert!(index.lookup_interface_module(&other_file, "ButtonProps").is_none());
     }
 
     #[test]
