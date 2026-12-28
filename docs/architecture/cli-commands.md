@@ -69,7 +69,7 @@ The `composes` field (react-docgen's own "props come from this type, listed by n
 
 ## No language server
 
-A `lsp` subcommand existed as a scaffold (framing and the initialize/shutdown/exit lifecycle, `hoverProvider: false`) and was removed: editors already get hover and completion from the TypeScript language server, and the value caliper adds, the documentation view of a component, is served to tools through the lazy session API instead. The bounded-framing code that `crates/tsc-client` ported from it lives on there.
+A `lsp` subcommand existed as a scaffold (framing and the initialize/shutdown/exit lifecycle, `hoverProvider: false`) and was removed: editors already get hover and completion from the TypeScript language server, and the value caliper adds, the documentation view of a component, is served to tools through the lazy session API instead.
 
 ## KNOWN GAPS
 

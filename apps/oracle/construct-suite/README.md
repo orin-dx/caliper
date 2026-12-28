@@ -130,10 +130,10 @@ A reported difference is a row where tsrs gives a different answer than the Go c
 ADR 0026's gate before the default flipped, kept as the checker path's: the suite through the checker (the default since S8, the `tsrs` crates linked into the release binary, with `--no-resolver-facts`, so a default and a union's member order come from the checker and oxc's syntax, not the structural resolver), held to `checker-expectations.json`, which has the shape of `expectations.json`. Green rows must stay green; every other row is a documented gap with a one-line reason. The lane fails when a row is better or worse than its entry (an improvement means the gap closed: update the entry and drop the `gap`), when the checker did not answer for a row, or when the backend was unavailable.
 
 ```sh
-just test-checker-lane   # CI job "Test / Checker lane"
+just test-checker-lane   # CI job "Test / Construct & checker lane"
 ```
 
-The recipe builds the release binary, then runs `construct:check`, `construct:parity`, the lane (`construct:checker`) and `tests/construct-checker-lane.test.ts` with `REQUIRE_CALIPER_BIN=1`, so a missing binary fails instead of skipping. Regenerate an entry by running `CALIPER_SEMANTIC=1 pnpm --filter caliper-docgen-oracle construct:checker` and reading the report.
+The recipe builds the release binary once, then runs `construct:check`, `tests/construct-parity.test.ts` and `tests/construct-suite.test.ts` (with `REQUIRE_CALIPER_BIN=1` and `REQUIRE_TSRS=1`), the checker lane (`construct:checker`), and the release-only deep-nesting test in `caliper-docgen-semantic`, so nothing can skip. Regenerate an entry by running `CALIPER_SEMANTIC=1 pnpm --filter caliper-docgen-oracle construct:checker` and reading the report.
 
 ### Fallback off (ADR 0026, S7)
 

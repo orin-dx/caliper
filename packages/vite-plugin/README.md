@@ -1,6 +1,6 @@
 # caliper-docgen-vite-plugin
 
-A Vite plugin that exposes your React components' props on a virtual module and updates it through HMR as you edit. Its props come from caliper-docgen's structural resolver: unlike the CLI and the Storybook addon, it does not ask the TypeScript checker, since it serves every component at once.
+A Vite plugin that exposes your React components' props on a virtual module and updates it through HMR as you edit. Its props come from caliper-docgen's OXC structural resolver: unlike the CLI and the Storybook 11 addon, it does not run the TypeScript checker, keeping single-file updates around 2 ms.
 
 ```bash
 npm install --save-dev caliper-docgen-vite-plugin
@@ -20,36 +20,46 @@ export default defineConfig({
 ```ts
 import docgen from 'virtual:caliper-docgen'
 
-// A component lists the ids of its prop sets; a prop set maps each prop name to a prop id, and each distinct prop is
-// written once, in `docgen.props`.
+// Schema v8 stores prop-set ids on each component and interns prop definitions in `docgen.props`.
 const [firstSetId] = docgen.components['Button'].props
 const label = docgen.props[docgen.propSets[firstSetId].label]
 ```
 
-On every change the virtual module reloads with the same output a fresh extraction would give, including removed components, enums and diagnostics. To apply changes yourself, listen for the update event:
+## Options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `srcDirs` | (required) | Source directories to scan for React components. |
+| `exclude` | `[]` | Extra gitignore-style glob patterns to skip, relative to each source directory. |
+| `htmlAttributes` | `'full'` | Which inherited HTML attributes are known to resolution: `'full'`, `'curated'`, or `'none'`. Wins over `skipHtmlProps`. |
+| `skipHtmlProps` | `false` | Leave out inherited HTML attributes (same as `htmlAttributes: 'none'`). |
+| `collapseInheritedProps` | `'dependencies'` | `'dependencies'` lists own, API, and body/call-site-used props while collapsing unused DOM/ARIA/style-system bulk into named layers; `'all'` also collapses project sources >30 props; `'none'` expands every inherited prop flat. |
+| `cache` | `true` | Read and write on-disk caches under `node_modules/.cache`. `false` skips disk caching; output is identical. |
+| `loadDependencies` | `true` | Resolve prop types imported from installed packages; `false` leaves them as named references. |
+| `injectDocgenInfo` | `false` | Assign each component's `react-docgen-typescript`-shaped `__docgenInfo` during transform (for Storybook 10 or Storybook 11 without the docgen server). |
+| `logLevel` | `'warn'` | Least severe diagnostic to log once each: `'error'`, `'warn'`, `'info'`, or `'silent'`. |
+| `onDiagnostic` |  | Callback invoked once for every diagnostic regardless of `logLevel`. |
+
+## HMR updates
+
+On every change, the virtual module reloads with the same output a fresh extraction would give, including removed components, enums, and diagnostics. To apply deltas yourself, listen for `caliper-docgen:update`:
 
 ```ts
 import.meta.hot?.on(
   'caliper-docgen:update',
-  ({ updatedKeys, updatedComponents, props, removedKeys, diagnostics, removedDiagnostics }) => {
-    // Events arrive in revision order, each a delta from the one before: delete removedKeys, set updatedKeys[i] to
-    // updatedComponents[i], merge props, propSets and nameLists into the tables of the same names, drop removedDiagnostics and add diagnostics. Props no
-    // component refers to any more can be dropped.
+  ({ updatedKeys, updatedComponents, props, propSets, nameLists, removedKeys, diagnostics, removedDiagnostics }) => {
+    // Events arrive in revision order, each a delta from the previous one:
+    // delete removedKeys, set updatedKeys[i] to updatedComponents[i],
+    // merge props, propSets, and nameLists, drop removedDiagnostics, and add diagnostics.
   },
 )
 ```
 
-A change to a tsconfig, `package.json` or lockfile in or above `srcDirs` (installing a package, editing `paths`) re-extracts everything and arrives as an ordinary update event.
+A change to a `tsconfig.json`, `package.json`, or lockfile in or above `srcDirs` re-extracts everything and arrives as an ordinary update event. In `vite build --watch`, editing any file under `srcDirs` or those config files triggers a rebuild; a build fails if extraction fails.
 
-Pass `cache: false` to read and write none of the on-disk caches under `node_modules/.cache`; the output is the same. Types your props import from installed packages are resolved by default; pass `loadDependencies: false` to leave them as named references. `htmlAttributes: 'curated' | 'full' | 'none'` chooses which HTML attributes a component inherits from its element to list (`skipHtmlProps` is `'none'`).
+## Storybook 10 (or Storybook 11 without the docgen server)
 
-Extraction diagnostics are logged once each: errors and warnings by default. `logLevel: 'error' | 'warn' | 'info' | 'silent'` changes that, and `onDiagnostic(diagnostic)` receives every one.
-
-In `vite build --watch`, a change to any file under `srcDirs`, or to that configuration, triggers a rebuild, even one no bundle module imports. A build fails if extraction fails.
-
-## Storybook without the docgen server
-
-On Storybook 10, or Storybook 11 with `features.docgenServer: false`, Storybook reads each component's `__docgenInfo`. With `injectDocgenInfo`, the plugin assigns it from the session, in react-docgen-typescript's shape, and an edit re-transforms every module whose components it changed. Turn off Storybook's own docgen plugin so it doesn't overwrite the assignments:
+On Storybook 10, or Storybook 11 with `features.docgenServer: false`, Storybook reads each component's `__docgenInfo`. With `injectDocgenInfo: true`, the plugin assigns it from the session in `react-docgen-typescript` shape and re-transforms affected modules on edit. Disable Storybook's own docgen plugin so it does not overwrite `__docgenInfo`:
 
 ```ts
 // .storybook/main.ts
@@ -68,9 +78,9 @@ const config: StorybookConfig = {
 export default config
 ```
 
-Each assignment sits in a `try`, so a component the module can't reach by name (an anonymous default export) keeps no docs instead of failing. On Storybook 11 with the docgen server on, use `caliper-docgen-storybook` instead.
+Each assignment sits in a `try` block, so a component the module cannot reach by name (such as an anonymous default export) keeps no docs instead of failing. On Storybook 11 with the docgen server enabled, use [`caliper-docgen-storybook`](https://www.npmjs.com/package/caliper-docgen-storybook) instead.
 
-Extraction runs on OXC through [`caliper-docgen-napi`](https://www.npmjs.com/package/caliper-docgen-napi), so a single-file update takes about 2ms. Requires Vite 7 or 8. The module uses the canonical output format, not the `react-docgen-typescript` shape.
+Extraction runs on OXC through [`caliper-docgen-napi`](https://www.npmjs.com/package/caliper-docgen-napi). Requires Vite 7 or 8. The virtual module uses the canonical output format (schema v8), not `react-docgen-typescript` shape.
 
 Docs and benchmarks: [orin-dx.com/tools/caliper](https://orin-dx.com/tools/caliper/). Source: [github.com/orin-dx/caliper](https://github.com/orin-dx/caliper).
 

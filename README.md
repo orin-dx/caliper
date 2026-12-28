@@ -16,11 +16,13 @@
 
 ---
 
-`caliper-docgen` reads your components and reports each one's props: type, required or optional, default, and JSDoc. It is an alternative to `react-docgen-typescript` for Storybook, docs sites, and LLM tooling.
+`caliper-docgen` extracts React component props (type, requiredness, default value, and JSDoc) as an alternative to `react-docgen-typescript` for Storybook, docs sites, and LLM tooling. By default, a built-in TypeScript 7.1 checker decides each prop's type and [OXC](https://oxc.rs) reads syntax (component declarations, code defaults, JSDoc, and union member order), with nothing extra to install; `--no-checker` (`checker: false`) runs the structural resolver alone. On five real-world component libraries, the default CLI runs 2–9× faster than `react-docgen-typescript` cold (6–30× on warm reruns), while `--no-checker` finishes in tens of milliseconds ([benchmarks](docs/performance.md), [where Caliper differs from RDT and the checker](docs/rdt-differences.md)).
 
-By default the types come from TypeScript's own checker: `tsrs`, a Rust port of the TypeScript 7.1 checker, is built in, so there is nothing to install. OXC supplies what the syntax says: which components a file declares, defaults, JSDoc and the order props and union members are written in ([ADR 0026](docs/adr/0026-the-checker-is-the-type-authority.md)). Where the checker cannot answer, a structural resolver that reads types from the syntax alone takes over, and `--no-checker` (`checker: false`) runs it on its own.
-
-The checker costs time. Extracting the 938 components of an app that wraps Chakra UI and MUI takes about 1.4 s and 1 GiB with the checker, 5 times as fast as `react-docgen-typescript` on the same files and harness (7.2 s, 3.8 GiB; 3.7 times on the Chakra components alone), and 0.1 s and 200 MiB with `--no-checker`; a rerun over unchanged files reuses the checker's kept answer and takes 0.25 s ([`docs/gate-measurements.md`](docs/gate-measurements.md#shared-types-a-kept-answer-and-memory-2026-11-12-perfchecker-shared-bases)). The Storybook addon does not make a story wait for it: a story gets the structural props at once and the checker's within 150 ms, and the opening story's are fetched when `storybook dev` starts. The structural resolver alone takes 34 to 81 ms on whole libraries (Mantine, Chakra, Ant Design, shadcn/ui and React Spectrum at pinned commits, source only), 17 to 39 times faster than `react-docgen-typescript` on the same files; that is `--no-checker`, not the default, measured by hand ([`docs/performance.md`](docs/performance.md)); the weekly CI run records the default's time and memory. Whether the structural types are right is judged against TypeScript's checker, not against `react-docgen-typescript`: on the props both tools list, the checker contradicts the structural resolver on 0 to 1.09% and `react-docgen-typescript` on 0.006 to 5.02%, depending on the corpus (weekly run of 2026-11-06, [`docs/rdt-differences.md`](docs/rdt-differences.md)). Recall against `react-docgen-typescript` (the share of its reference components and props that Caliper also reports) is in [`docs/measurement.md`](docs/measurement.md); it is not a measure of correctness, because what `react-docgen-typescript` lists beyond Caliper is not necessarily right.
+| Mode | Type engine | Best for |
+| --- | --- | --- |
+| CLI (`extract`, `check`, `inspect`) | Built-in TypeScript checker by default (`--no-checker` for structural-only) | CI validation, docs generation, RDT/canonical/TOON export |
+| Storybook 11 addon (`caliper-docgen-storybook`) | Built-in TypeScript checker on demand with instant structural fallback (`checker: false` turns it off) | Live Controls and argTypes in Storybook 11+ |
+| Vite plugin (`caliper-docgen-vite-plugin`) & CLI `watch` | Structural-only (OXC, no checker wait) | ~2 ms HMR virtual module; Storybook 10 via `injectDocgenInfo: true` |
 
 ## A component through Caliper
 
@@ -45,7 +47,7 @@ caliper-docgen extract --src src --format rdt
 | `variant` | `"default" \| "destructive" \| "outline"` | no       | `"default"` | Visual style. |
 | `loading` | `boolean`                                 | no       |             |               |
 
-By default all of an element's inherited HTML attributes are exposed (what `react-docgen-typescript` does); `--html-attributes curated` keeps a compact subset, `none` none. `--format canonical` is the tool's own shape, `rdt` matches `react-docgen-typescript`, and `toon` is a compact format for LLM agents.
+By default, Caliper lists a component's own props, non-ambient API props, and any inherited DOM or style-system prop the component body reads or call sites pass; unused inherited DOM attributes and large style systems collapse into named inheritance layers (`collapseInheritedProps: 'dependencies'`). Pass `--collapse-inherited-props none` to expand every inherited HTML attribute and dependency source flat like `react-docgen-typescript`, or `--html-attributes curated` / `none` to narrow or omit HTML attributes. `--format canonical` is Caliper's own schema, `rdt` matches `react-docgen-typescript`, and `toon` is a compact format for LLM agents.
 
 ```mermaid
 %%{init: {'theme': 'base', 'flowchart': {'curve': 'basis', 'nodeSpacing': 40, 'rankSpacing': 56}, 'themeVariables': {'fontFamily': 'Inter, ui-sans-serif, system-ui, sans-serif', 'fontSize': '14px', 'lineColor': '#94a3b8', 'edgeLabelBackground': '#ffffff'}}}%%
@@ -70,14 +72,14 @@ Caliper is pre-v1. [`docs/STATUS.md`](docs/STATUS.md) lists what works, and [`do
 
 ```bash
 npm install --save-dev caliper-docgen                # CLI, with the prebuilt binary for your platform
-npm install --save-dev caliper-docgen-vite-plugin    # Vite plugin
-npm install --save-dev caliper-docgen-storybook      # Storybook 11 addon
+npm install --save-dev caliper-docgen-vite-plugin    # Vite plugin (also Storybook 10 via injectDocgenInfo)
+npm install --save-dev caliper-docgen-storybook      # Storybook 11+ addon
 cargo install caliper-docgen                         # CLI from crates.io
 ```
 
 Supported platforms: macOS (arm64, x64) and Linux glibc (arm64, x64). Windows is not supported; use WSL.
 
-Coming from `react-docgen-typescript`? [`MIGRATING.md`](MIGRATING.md) covers what's compatible today.
+Coming from `react-docgen-typescript`? [`MIGRATING.md`](MIGRATING.md) covers option mapping, RDT-parity commands, and Storybook 10/11 setup.
 
 ## Quick start
 
@@ -95,11 +97,11 @@ caliper-docgen watch --src src
 caliper-docgen check --src src
 ```
 
-`extract`, `check` and `inspect` ask the checker built into Caliper; `--no-checker` (config `checker: false`) skips it. Settings can also live in a `docgen.config.ts` (`srcDirs`, `htmlAttributes`, `cacheDir`, `checker`, and more). `caliper-docgen --help` lists the rest, including `schema` for the JSON Schema of the output.
+`extract`, `check`, and `inspect` ask the built-in checker; `--no-checker` (config `checker: false`) skips it. Settings can live in `docgen.config.ts` (`srcDirs`, `htmlAttributes`, `collapseInheritedProps`, `cacheDir`, `checker`, and more) — see [Configuration and troubleshooting](docs/configuration-and-troubleshooting.md) for every config key, exit code, and diagnostic fix, or run `caliper-docgen --help`.
 
-Parsed declarations and the dependency index are cached under `node_modules/.cache/caliper-docgen`. `--no-cache` (config, NAPI, Vite and Storybook option `cache: false`) reads and writes nothing there; the output is the same.
+Parsed declarations, the dependency export index, and the checker's kept answer are cached under `node_modules/.cache/caliper-docgen`. `--no-cache` (config, NAPI, Vite, and Storybook option `cache: false`) reads and writes nothing there; the output is the same.
 
-Types your props import from installed packages are resolved by default: the declarations those names point to are loaded. `--no-load-dependencies` (config, NAPI and Vite option `loadDependencies: false`) leaves them as named references with an `UNRESOLVABLE_IMPORT` warning, and a project with no packages installed loads nothing either way. A package's DOM, ARIA or style-system source contributing more than 30 props is then listed as one inherited layer of names with its notable props, as Storybook does, and so is any source declaring more than 200 props, the project's own included (a design system's style props); `--collapse-inherited-props all` collapses the project's own sources past 30 props and `none` lists every prop. The checker's answer follows the same layers.
+Types your props import from installed packages are resolved by default. `--no-load-dependencies` (`loadDependencies: false`) leaves them as named references with an `UNRESOLVABLE_IMPORT` warning, and a project with no packages installed loads nothing either way.
 
 ## Vite plugin
 
@@ -117,10 +119,15 @@ export default defineConfig({
 ```ts
 import docgen from 'virtual:caliper-docgen'
 
-docgen.components['Button'].props
+// Schema v8 stores prop-set ids on each component and interns prop definitions in `docgen.props`.
+const buttonProps = Object.fromEntries(
+  docgen.components['Button'].props.flatMap((setId) =>
+    Object.entries(docgen.propSets[setId]).map(([name, propId]) => [name, docgen.props[propId]]),
+  ),
+)
 ```
 
-The module updates through HMR as components change. The plugin serves the structural resolver's output: it does not run the checker. The virtual module is the canonical format; the `injectDocgenInfo` option assigns `__docgenInfo` in the `react-docgen-typescript` shape (see the [plugin README](packages/vite-plugin/README.md)).
+The module updates through HMR as components change. The plugin serves the structural resolver's output: it does not run the checker. The virtual module uses the canonical format; set `injectDocgenInfo: true` to assign `__docgenInfo` in the `react-docgen-typescript` shape (for Storybook 10 or Storybook 11 without the docgen server — see the [plugin README](packages/vite-plugin/README.md)).
 
 ## Storybook
 
@@ -132,7 +139,7 @@ export default {
 }
 ```
 
-Storybook 11's docgen server then takes each component's argTypes from caliper-docgen, which asks its built-in TypeScript checker for the component a story shows (`checker: false` turns it off), and hands anything caliper can't document to React's own docgen. See [`packages/storybook`](packages/storybook/README.md).
+Storybook 11's docgen server takes each component's argTypes from `caliper-docgen-storybook`, which asks its built-in TypeScript checker on demand with immediate structural fallback (`checker: false` turns the checker off) and delegates degraded components to React's docgen. See [`packages/storybook`](packages/storybook/README.md). On Storybook 10, use `caliper-docgen-vite-plugin` with `injectDocgenInfo: true`.
 
 ## Supported patterns
 
@@ -153,10 +160,11 @@ Components declared through a generic wrapper call, such as Mantine's `factory<B
 ## Documentation
 
 - [Project page](https://orin-dx.com/tools/caliper/) on orin-dx.com.
+- [Configuration and troubleshooting](docs/configuration-and-troubleshooting.md): `docgen.config.ts` keys, exit codes, and diagnostic codes with fixes.
+- [Migrating](MIGRATING.md) from `react-docgen-typescript` (option mapping, RDT-parity command, Storybook 10 vs 11).
+- [Status](docs/STATUS.md), [edge cases](docs/edge-cases.md), [performance](docs/performance.md), and [where Caliper's types differ from RDT and the checker](docs/rdt-differences.md).
 - [Architecture](ARCHITECTURE.md): pipeline, crate map, invariants.
-- [Decisions](docs/adr/README.md): why OXC, the cache format, panic containment, the planned TypeScript 7 backend.
-- [Status](docs/STATUS.md), [edge cases](docs/edge-cases.md), [benchmarks](docs/benchmarks.md) and [where Caliper's types differ from RDT and the checker](docs/rdt-differences.md).
-- [Migrating](MIGRATING.md) from `react-docgen-typescript`.
+- [Decisions](docs/adr/README.md): why OXC, the cache format, panic containment, and the built-in TypeScript 7 checker backend.
 - [Contributing](CONTRIBUTING.md) and [security](SECURITY.md).
 
 ## License
