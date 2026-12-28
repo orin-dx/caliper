@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ78S6S0P3Z26KYXPFXHTC6",
+  "strategy": "manual-commit",
+  "branch": "fix/resolver-semantic-correctness",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/core/src/cache.rs",
+    "crates/core/src/cache/snapshots/caliper_docgen_core__cache__golden__source_data_bytes_are_stable_for_the_current_schema_version.snap",
+    "crates/core/src/resolver/callee.rs",
+    "crates/core/src/types/global.rs",
+    "crates/core/tests/resolver_semantic_correctness.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2,
+    "cache_creation_tokens": 1304,
+    "cache_read_tokens": 217670,
+    "output_tokens": 118,
+    "api_call_count": 1,
+    "subagent_tokens": {
+      "input_tokens": 16,
+      "cache_creation_tokens": 14515,
+      "cache_read_tokens": 1266309,
+      "output_tokens": 2206,
+      "api_call_count": 8
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 98,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 96,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "43ecaa635d2887afb04f5a85236caab008768c32"
+  ]
+}
