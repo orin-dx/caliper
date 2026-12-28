@@ -1,0 +1,67 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ3AAN69RH2MQFW0NXEGA7R",
+  "strategy": "manual-commit",
+  "branch": "feat/outer-layers-async-and-hardening",
+  "checkpoints_count": 4,
+  "files_touched": [
+    ".changeset/outer-layers-async-and-hardening.md",
+    "crates/binding/src/lib.rs",
+    "packages/napi/binding.d.ts",
+    "packages/storybook/package.json",
+    "packages/storybook/src/lifecycle.ts",
+    "packages/storybook/src/live.ts",
+    "packages/storybook/src/lookups.ts",
+    "packages/storybook/src/preset.ts",
+    "packages/storybook/src/provider.ts",
+    "packages/storybook/src/schema.ts",
+    "packages/storybook/src/session.ts",
+    "packages/storybook/src/story.ts",
+    "packages/storybook/tests/unit/fake-binding.ts",
+    "packages/storybook/tests/unit/lifecycle.test.ts",
+    "packages/storybook/tests/unit/preset.test.ts",
+    "packages/storybook/tests/unit/provider.test.ts",
+    "packages/storybook/tests/unit/schema.test.ts",
+    "packages/storybook/tests/unit/session.test.ts",
+    "packages/vite-plugin/src/docgen-info.ts",
+    "packages/vite-plugin/src/index.ts",
+    "packages/vite-plugin/src/paths.ts",
+    "packages/vite-plugin/src/relativize.ts",
+    "packages/vite-plugin/src/schema.ts",
+    "packages/vite-plugin/tests/integration/plugin.integration.test.ts",
+    "packages/vite-plugin/tests/unit/plugin.test.ts",
+    "packages/vite-plugin/tests/unit/schema.test.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 420026,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 13143577,
+    "output_tokens": 135605,
+    "api_call_count": 59
+  },
+  "redaction": {
+    "replacements": 1,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "57664015ae33eccda1a008acec01fc396a33bfa6"
+  ]
+}
