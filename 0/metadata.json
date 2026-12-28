@@ -1,0 +1,58 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ3S3BR4HGJXN40Z4FT9YA9",
+  "session_id": "52a613e0-e1b3-4b55-9c77-046ec52078c7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T19:59:34.002212Z",
+  "branch": "fix/semantic-safety-cache-and-perf",
+  "checkpoints_count": 2,
+  "save_step_count": 2,
+  "files_touched": [
+    "crates/semantic/Cargo.toml",
+    "crates/semantic/src/checker.rs",
+    "crates/semantic/src/instantiate.rs",
+    "crates/semantic/src/kept.rs",
+    "crates/semantic/src/lib.rs",
+    "crates/semantic/src/on_demand.rs",
+    "crates/semantic/src/rpc.rs",
+    "crates/semantic/src/stamps.rs",
+    "crates/semantic/tests/watch.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "72089e13e190",
+  "previous_checkpoint_id": "01MAZ3MM55JFXASESTDTADX9GM",
+  "checkpoint_transcript_start": 157,
+  "transcript_lines_at_start": 157,
+  "token_usage": {
+    "input_tokens": 37535,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3125962,
+    "output_tokens": 4422,
+    "api_call_count": 9
+  },
+  "session_token_usage": {
+    "input_tokens": 420319,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 17098452,
+    "output_tokens": 145874,
+    "api_call_count": 68
+  },
+  "redaction": {
+    "replacements": 3,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 4
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ3S3BR4HGJXN40Z4FT9YA9",
+  "strategy": "manual-commit",
+  "branch": "fix/semantic-safety-cache-and-perf",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "crates/semantic/Cargo.toml",
+    "crates/semantic/src/checker.rs",
+    "crates/semantic/src/instantiate.rs",
+    "crates/semantic/src/kept.rs",
+    "crates/semantic/src/lib.rs",
+    "crates/semantic/src/on_demand.rs",
+    "crates/semantic/src/rpc.rs",
+    "crates/semantic/src/stamps.rs",
+    "crates/semantic/tests/watch.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 37535,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3125962,
+    "output_tokens": 4422,
+    "api_call_count": 9
+  },
+  "redaction": {
+    "replacements": 3,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "81d1b2008825c4de35402a282f3bd6acedd4a6d5"
+  ]
+}
