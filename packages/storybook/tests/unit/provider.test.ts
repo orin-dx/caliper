@@ -157,6 +157,20 @@ describe('createDocgenProvider', () => {
     expect(linkClosed).toBe(true)
   })
 
+  it('rejects every use of the provider once disposed and creates no further native session', async () => {
+    const fake = binding()
+    let created = 0
+    fake.createSession = () => ++created
+    const middleware = createDocgenProvider({}, fake)
+    const provider = middleware(async () => NEXT)
+    await provider({ entry: story('Button') })
+    await middleware.dispose()
+    expect(created).toBe(1)
+
+    expect(await provider({ entry: story('Button') })).toBe(NEXT)
+    expect(created).toBe(1)
+  })
+
   it('keeps the main component and the other subcomponent documented when one subcomponent fails to resolve', async () => {
     const fake = binding()
     const answer = fake.sessionComponentAnswers

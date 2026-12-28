@@ -315,6 +315,17 @@ describe('DocgenSession.documentation: the binding decides', () => {
     session.close()
     expect(closeCalls).toBe(1)
   })
+
+  it('rejects fresh() after close() and creates no further native session', async () => {
+    const binding = new FakeBinding({ components: {} })
+    let created = 0
+    binding.createSession = () => ++created
+    const session = new DocgenSession({ srcDirs: [src] }, binding)
+    await session.fresh()
+    session.close()
+    await expect(session.fresh()).rejects.toThrow(/closed/)
+    expect(created).toBe(1)
+  })
 })
 
 describe('DocgenSession.fresh', () => {

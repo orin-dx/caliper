@@ -60,6 +60,7 @@ export function createDocgenProvider(
   let activeSession: DocgenSession | undefined
   let disposed = false
   async function getSession(): Promise<DocgenSession> {
+    if (disposed) throw new Error('the docgen provider is disposed')
     sessionPromise ??= (async () => {
       const created = new DocgenSession(sessionOptions, binding ?? (await import('caliper-docgen-napi')))
       if (disposed) created.close()

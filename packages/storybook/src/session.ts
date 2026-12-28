@@ -64,6 +64,7 @@ export class DocgenSession {
   private index: Lookups | undefined
   private sessionId: number | undefined
   private ready: Promise<void> | undefined
+  private closed = false
   private checking: Promise<void> | undefined
   private queued: Promise<void> | undefined
   private latestRevision = 0
@@ -127,6 +128,7 @@ export class DocgenSession {
   }
 
   async fresh(): Promise<void> {
+    if (this.closed) throw new Error('the docgen session is closed')
     this.ready ??= this.initialize()
     const attempt = this.ready
     try {
@@ -287,6 +289,7 @@ export class DocgenSession {
   }
 
   close(): void {
+    this.closed = true
     if (this.sessionId !== undefined) {
       const id = this.sessionId
       this.sessionId = undefined
