@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ6X8CV5JXQN9K6KBH2ZFPA",
+  "strategy": "manual-commit",
+  "branch": "wt-602",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/semantic/src/kept.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 18265,
+    "cache_read_tokens": 1558415,
+    "output_tokens": 4529,
+    "api_call_count": 8,
+    "subagent_tokens": {
+      "input_tokens": 46,
+      "cache_creation_tokens": 40174,
+      "cache_read_tokens": 2286920,
+      "output_tokens": 11515,
+      "api_call_count": 23
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 92,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 90,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "cfb5620ae9b8a13008614b9fa7d87abd321200b1"
+  ]
+}

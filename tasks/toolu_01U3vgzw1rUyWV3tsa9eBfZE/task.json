@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01U3vgzw1rUyWV3tsa9eBfZE",
+  "agent_id": "ae4044a2f75d09871",
+  "task_description": "Track A resolver correctness",
+  "token_usage": {
+    "input_tokens": 196,
+    "cache_creation_tokens": 197903,
+    "cache_read_tokens": 12620199,
+    "output_tokens": 60128,
+    "api_call_count": 98
+  },
+  "started_at": "2026-12-28T12:17:26.265568-08:00",
+  "completed_at": "2026-12-28T12:53:21.134213-08:00"
+}

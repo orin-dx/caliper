@@ -1,0 +1,92 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ6X8CV5JXQN9K6KBH2ZFPA",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T20:54:20.311673Z",
+  "branch": "wt-602",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/semantic/src/kept.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "85b2a6afcbdd",
+  "previous_checkpoint_id": "01MAZ6TMQ07XEBNM2Q0C523G5S",
+  "checkpoint_transcript_start": 1250,
+  "transcript_lines_at_start": 1250,
+  "compact_transcript_start": 72,
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 18265,
+    "cache_read_tokens": 1558415,
+    "output_tokens": 4529,
+    "api_call_count": 8,
+    "subagent_tokens": {
+      "input_tokens": 46,
+      "cache_creation_tokens": 40174,
+      "cache_read_tokens": 2286920,
+      "output_tokens": 11515,
+      "api_call_count": 23
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 130,
+    "cache_creation_tokens": 185411,
+    "cache_read_tokens": 9038741,
+    "output_tokens": 37656,
+    "api_call_count": 65,
+    "subagent_tokens": {
+      "input_tokens": 554,
+      "cache_creation_tokens": 817026,
+      "cache_read_tokens": 29791453,
+      "output_tokens": 167623,
+      "api_call_count": 275
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 92,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 90,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 4
+  },
+  "summary": {
+    "intent": "Determine why the pending callisto 0.11.0 release was incomplete by running callisto 0.22.0's 'release pending' check against a main checkout, and work out how to fix it.",
+    "outcome": "Confirmed with callisto 0.22.0 that the 0.11.0 release is missing only three tags. Inspected the existing tag format and verified the npm 0.11.0 publishes were built from the #396 release commit, so the missing tags can be created against that commit. The scratch checkout of main was then removed.",
+    "learnings": {
+      "repo": [
+        "The pending 0.11.0 release lacks only three tags; the other release artifacts are present.",
+        "The npm 0.11.0 publishes came from the #396 release commit, which is the correct commit to tag.",
+        "Existing 0.11.0 tags follow an established format that the missing tags should match."
+      ],
+      "code": [],
+      "workflow": [
+        "Verify which commit npm published from before creating missing release tags, rather than assuming main's HEAD.",
+        "Use a scratch checkout of main for release inspection and remove it afterward.",
+        "Locating the callisto 0.22.0 executable required a separate search step before it could be run."
+      ]
+    },
+    "friction": [
+      "The callisto 0.22.0 executable had to be located before it could be run.",
+      "The 'release pending' command was run several times, and the scratch-checkout removal was issued twice, suggesting early attempts did not work as expected.",
+      "The transcript lists crates/semantic/src/kept.rs as modified, though nothing in the session explains why."
+    ],
+    "open_items": [
+      "Create and push the three missing 0.11.0 tags on the #396 release commit; the transcript does not show this done.",
+      "Clarify whether the modification to crates/semantic/src/kept.rs was intentional or incidental, since it is unrelated to the release investigation."
+    ]
+  }
+}
