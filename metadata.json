@@ -1,0 +1,38 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAYYRJVYVPV5VZP7QXH2RZG9",
+  "strategy": "manual-commit",
+  "branch": "subagent-Vite---Storybook-Bug-Fixer-self-256598ef-caliper",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "packages/storybook/src/session.ts",
+    "packages/storybook/tests/unit/session.test.ts",
+    "packages/vite-plugin/src/docgen-info.ts",
+    "packages/vite-plugin/src/index.ts",
+    "packages/vite-plugin/src/paths.ts",
+    "packages/vite-plugin/tests/integration/plugin.integration.test.ts",
+    "packages/vite-plugin/tests/unit/plugin.test.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAYYRJVYVPV5VZP7QXH2RZG9",
+  "session_id": "fd6a6c55-7f32-46fc-abf0-bc296efc5f1c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T18:31:54.957757Z",
+  "branch": "subagent-Vite---Storybook-Bug-Fixer-self-256598ef-caliper",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    "packages/storybook/src/session.ts",
+    "packages/storybook/tests/unit/session.test.ts",
+    "packages/vite-plugin/src/docgen-info.ts",
+    "packages/vite-plugin/src/index.ts",
+    "packages/vite-plugin/src/paths.ts",
+    "packages/vite-plugin/tests/integration/plugin.integration.test.ts",
+    "packages/vite-plugin/tests/unit/plugin.test.ts"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "92a1cde4acbf",
+  "previous_checkpoint_id": "",
+  "session_token_usage": {
+    "input_tokens": 228178,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5361558,
+    "output_tokens": 61085,
+    "api_call_count": 47
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 2
+  },
+  "summary": {
+    "intent": "Fix five integration issues (INT-01, INT-02, INT-03, INT-04, INT-06) across the storybook and vite-plugin packages, as part of coordinated work reporting to a coordinator agent.",
+    "outcome": "All five fixes were implemented across storybook session code and vite-plugin source files, with unit and integration tests updated. They were verified with unit tests, tsc --noEmit, oxlint and oxfmt --check, and the result was sent to the coordinator.",
+    "learnings": {
+      "repo": [
+        "Monorepo with packages/storybook and packages/vite-plugin; each package has tests/unit and (for vite-plugin) tests/integration directories.",
+        "Verification toolchain is unit tests plus `tsc --noEmit`, `oxlint` and `oxfmt --check` (oxc-based lint and format, not eslint/prettier).",
+        "The vite-plugin fixes touched docgen-info.ts, index.ts and paths.ts together, suggesting these modules are coupled around docgen and path handling.",
+        "Storybook session logic lives in packages/storybook/src/session.ts with its unit tests in tests/unit/session.test.ts."
+      ],
+      "code": [],
+      "workflow": [
+        "Worked as a sub-agent that reports completion to a coordinator via send_message after verification.",
+        "Read extensively (many read_file and run_command calls) before making any edits, then batched edits and re-ran checks after changes.",
+        "Ran type-check, lint and format-check in addition to tests before reporting completion."
+      ]
+    },
+    "friction": [
+      "The transcript contains no tool outputs or message text, so specific blockers and error details cannot be determined.",
+      "Many iterative edit and run_command cycles suggest some fix and verify iterations, but the causes are not visible."
+    ],
+    "open_items": []
+  }
+}
