@@ -6,8 +6,9 @@
 
 mod in_flight;
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use camino::Utf8Path;
 use dashmap::DashMap;
@@ -22,10 +23,37 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 // ─── Session store ────────────────────────────────────────────────────────────
 
+/// Maximum number of recently-closed session IDs retained to reject late calls without resurrecting them.
+const MAX_CLOSED_SESSIONS: usize = 65_536;
+
+#[derive(Default)]
+struct ClosedSessions {
+    ids: HashSet<u32>,
+    order: VecDeque<u32>,
+}
+
+impl ClosedSessions {
+    fn insert(&mut self, id: u32) {
+        if self.ids.insert(id) {
+            self.order.push_back(id);
+            while self.order.len() > MAX_CLOSED_SESSIONS {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.ids.remove(&oldest);
+                }
+            }
+        }
+    }
+
+    fn contains(&self, id: u32) -> bool {
+        self.ids.contains(&id)
+    }
+}
+
 static SESSIONS: LazyLock<DashMap<u32, Arc<WatchSession>>> = LazyLock::new(DashMap::new);
+static CLOSED_SESSIONS: LazyLock<Mutex<ClosedSessions>> = LazyLock::new(Default::default);
 /// The checker's requests in flight for each session with the checker on, by session id.
 static IN_FLIGHT: LazyLock<DashMap<u32, Arc<in_flight::InFlight>>> = LazyLock::new(DashMap::new);
-static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(0);
+static NEXT_SESSION_ID: AtomicU32 = AtomicU32::new(1);
 
 /// Src-dir value that trips a simulated panic inside `create_session`'s real
 /// body — exists only to let tests exercise `panic_guard::contain_panic`'s
@@ -57,16 +85,15 @@ const EXTRACT_ALL_PANIC_TEST_SENTINEL: &str = "__EXTRACT_ALL_PANIC_TEST__";
 ///   `AUTO_VIVIFY_PANIC_TEST_SENTINEL`'s trigger point.
 /// - `CLOSE_SESSION_PANIC_TEST_SENTINEL` fires inside `close_session`'s body.
 ///
-/// Chosen as the top of `u32`'s range: `next_session_id()`'s output is
-/// `(pid & 0xFFFF) << 16 | (counter & 0xFFFF)`, so either value could
-/// theoretically collide with a real generated ID under an astronomically
-/// unlikely combination of process ID and call count — judged an acceptable
-/// risk for test-only sentinels, consistent with the documented tradeoff on
-/// `next_session_id`'s own 16-bit allocation.
+/// Chosen at the top of `u32`'s range: `next_session_id()` allocates
+/// monotonically from `1`, so normal test runs never collide with these
+/// test-only sentinels.
 #[cfg(test)]
 const AUTO_VIVIFY_PANIC_TEST_SENTINEL: u32 = u32::MAX;
 #[cfg(test)]
 const INITIALIZE_SESSION_PANIC_TEST_SENTINEL: u32 = u32::MAX - 1;
+#[cfg(test)]
+const CHECKER_SETTLED_PANIC_TEST_SENTINEL: u32 = u32::MAX - 2;
 #[cfg(test)]
 const CLOSE_SESSION_PANIC_TEST_SENTINEL: u32 = u32::MAX - 3;
 
@@ -78,31 +105,65 @@ const CLOSE_SESSION_PANIC_TEST_SENTINEL: u32 = u32::MAX - 3;
 #[cfg(test)]
 const EXTRACT_FILE_INCREMENTAL_PANIC_TEST_SENTINEL: &str = "__EXTRACT_FILE_INCREMENTAL_PANIC_TEST__";
 
-/// Pure bit-packing seam for `next_session_id()`, so SPEC-BINDING-001 AC4's
-/// uniqueness claim (no duplicate for N <= 65,536 calls in one process) is
-/// testable directly against synthetic counter values — `next_session_id()`
-/// itself reads a real, process-global `AtomicU64` shared across every test
-/// in this binary (including other tests' own `next_session_id()`/
-/// `create_session()` calls), so driving 65,536 real calls through it would
-/// risk wrapping mid-test on however much prior pollution happened to land
-/// before this test ran, under parallel test execution.
-fn compute_session_id(pid: u64, counter: u64) -> u32 {
-    // Avoids session-ID collisions across concurrent Vite dev server instances.
-    (((pid & 0xFFFF) << 16) | (counter & 0xFFFF)) as u32
+fn is_closed(session_id: u32) -> bool {
+    CLOSED_SESSIONS.lock().unwrap_or_else(PoisonError::into_inner).contains(session_id)
+}
+
+/// Allocates the next non-zero monotonic `u32` ID from `counter`, skipping any ID reported as taken.
+fn allocate_session_id(counter: &AtomicU32, is_taken: impl Fn(u32) -> bool) -> u32 {
+    loop {
+        let id = counter.fetch_add(1, Ordering::Relaxed);
+        if id != 0 && !is_taken(id) {
+            return id;
+        }
+    }
 }
 
 fn next_session_id() -> u32 {
-    let pid = std::process::id() as u64;
-    let counter = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
-    compute_session_id(pid, counter)
+    allocate_session_id(&NEXT_SESSION_ID, |id| SESSIONS.contains_key(&id) || is_closed(id))
 }
 
 /// The live session for `session_id`; one never created or already closed is an error, not an empty answer.
 fn live_session(session_id: u32) -> napi::Result<Arc<WatchSession>> {
-    SESSIONS
-        .get(&session_id)
-        .map(|session| session.clone())
-        .ok_or_else(|| napi::Error::from_reason(format!("Unknown session {session_id}")))
+    if let Some(session) = SESSIONS.get(&session_id) {
+        return Ok(session.clone());
+    }
+    if is_closed(session_id) {
+        return Err(napi::Error::from_reason(format!("Session {session_id} is closed")));
+    }
+    Err(napi::Error::from_reason(format!("Unknown session {session_id}")))
+}
+
+/// Returns the live session for `session_id`, creating one if it was never registered.
+/// A session that was already closed is never resurrected.
+fn get_or_vivify_session(session_id: u32, options: JsExtractOptions, _caller: &str) -> napi::Result<Arc<WatchSession>> {
+    if let Some(session) = SESSIONS.get(&session_id) {
+        return Ok(session.clone());
+    }
+    if is_closed(session_id) {
+        return Err(napi::Error::from_reason(format!("Session {session_id} is closed")));
+    }
+
+    #[cfg(test)]
+    if session_id == AUTO_VIVIFY_PANIC_TEST_SENTINEL {
+        panic!("simulated {_caller} auto-vivification panic (test-only sentinel)");
+    }
+
+    let (session, in_flight) = new_session(options)?;
+    let closed = CLOSED_SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    if closed.contains(session_id) {
+        return Err(napi::Error::from_reason(format!("Session {session_id} is closed")));
+    }
+    let session = match SESSIONS.entry(session_id) {
+        dashmap::mapref::entry::Entry::Occupied(entry) => entry.get().clone(),
+        dashmap::mapref::entry::Entry::Vacant(entry) => {
+            if let Some(in_flight) = in_flight {
+                IN_FLIGHT.insert(session_id, in_flight);
+            }
+            entry.insert(session).clone()
+        }
+    };
+    Ok(session)
 }
 
 // ─── JsExtractOptions ─────────────────────────────────────────────────────────
@@ -155,9 +216,9 @@ pub struct JsExtractOptions {
 /// How long a request waits for the checker when `semanticWaitMs` is not set: about the first-story budget.
 const DEFAULT_SEMANTIC_WAIT_MS: u32 = 150;
 
-/// An empty session for `options` under `session_id`: lazy when they say so, with a checker attached unless they turn
-/// it off, whose requests in flight are counted for [`session_checker_settled`].
-fn new_session(session_id: u32, options: JsExtractOptions) -> napi::Result<Arc<WatchSession>> {
+/// An empty session for `options` and its checker in-flight tracker (when the checker is on) for
+/// [`session_checker_settled`].
+fn new_session(options: JsExtractOptions) -> napi::Result<(Arc<WatchSession>, Option<Arc<in_flight::InFlight>>)> {
     let lazy = options.lazy.unwrap_or(false);
     let semantic = options.checker.unwrap_or(true).then(|| {
         (
@@ -172,20 +233,20 @@ fn new_session(session_id: u32, options: JsExtractOptions) -> napi::Result<Arc<W
         true => WatchSession::lazy(pipeline_options),
         false => WatchSession::new(pipeline_options),
     };
-    let session = match semantic {
+    let (session, in_flight) = match semantic {
         Some((tsconfig, first_src, wait_ms, wait_empty_ms)) => {
             let in_flight = Arc::new(in_flight::InFlight::default());
-            IN_FLIGHT.insert(session_id, in_flight.clone());
-            let checker = Arc::new(in_flight::Tracked::new(on_demand_checker(tsconfig, first_src), in_flight));
+            let checker = Arc::new(in_flight::Tracked::new(on_demand_checker(tsconfig, first_src), in_flight.clone()));
             let session = session.with_semantic(checker, std::time::Duration::from_millis(u64::from(wait_ms)));
-            match wait_empty_ms {
+            let session = match wait_empty_ms {
                 Some(ms) => session.with_semantic_wait_empty(std::time::Duration::from_millis(u64::from(ms))),
                 None => session,
-            }
+            };
+            (session, Some(in_flight))
         }
-        None => session,
+        None => (session, None),
     };
-    Ok(Arc::new(session))
+    Ok((Arc::new(session), in_flight))
 }
 
 /// A warm checker for the project that holds `first_src`. It starts in the background, so a request that arrives before
@@ -286,8 +347,11 @@ pub fn create_session(options: JsExtractOptions) -> napi::Result<u32> {
             panic!("simulated create_session panic (test-only sentinel)");
         }
 
+        let (session, in_flight) = new_session(options)?;
         let id = next_session_id();
-        let session = new_session(id, options)?;
+        if let Some(in_flight) = in_flight {
+            IN_FLIGHT.insert(id, in_flight);
+        }
         SESSIONS.insert(id, session);
         Ok(id)
     }) {
@@ -307,19 +371,7 @@ pub async fn extract_file_incremental(
 ) -> napi::Result<String> {
     tokio::task::spawn_blocking(move || {
         match caliper_docgen_core::panic_guard::contain_panic("extract_file_incremental", move || {
-            let session = match SESSIONS.get(&session_id) {
-                Some(s) => s.clone(),
-                None => {
-                    #[cfg(test)]
-                    if session_id == AUTO_VIVIFY_PANIC_TEST_SENTINEL {
-                        panic!("simulated extract_file_incremental auto-vivification panic (test-only sentinel)");
-                    }
-
-                    let s = new_session(session_id, options)?;
-                    SESSIONS.insert(session_id, s.clone());
-                    s
-                }
-            };
+            let session = get_or_vivify_session(session_id, options, "extract_file_incremental")?;
 
             #[cfg(test)]
             if file_path == EXTRACT_FILE_INCREMENTAL_PANIC_TEST_SENTINEL {
@@ -344,25 +396,17 @@ pub async fn extract_file_incremental(
 pub async fn initialize_session(session_id: u32, options: JsExtractOptions) -> napi::Result<String> {
     tokio::task::spawn_blocking(move || {
         match caliper_docgen_core::panic_guard::contain_panic("initialize_session", move || {
-            let session = match SESSIONS.get(&session_id) {
-                Some(s) => s.clone(),
-                None => {
-                    #[cfg(test)]
-                    if session_id == AUTO_VIVIFY_PANIC_TEST_SENTINEL {
-                        panic!("simulated initialize_session auto-vivification panic (test-only sentinel)");
-                    }
-
-                    let s = new_session(session_id, options)?;
-                    SESSIONS.insert(session_id, s.clone());
-                    s
-                }
-            };
+            let session = get_or_vivify_session(session_id, options, "initialize_session")?;
 
             #[cfg(test)]
             if session_id == INITIALIZE_SESSION_PANIC_TEST_SENTINEL {
                 panic!("simulated initialize_session core-call panic (test-only sentinel)");
             }
 
+            if let Some(output) = session.current_output() {
+                return caliper_docgen_core::pipeline::extraction_output_to_json(&output)
+                    .map_err(|e| napi::Error::from_reason(e.to_string()));
+            }
             let output = session.initialize();
             caliper_docgen_core::pipeline::extraction_output_to_json(&output)
                 .map_err(|e| napi::Error::from_reason(e.to_string()))
@@ -383,19 +427,17 @@ pub async fn initialize_session(session_id: u32, options: JsExtractOptions) -> n
 pub async fn initialize_session_index(session_id: u32, options: JsExtractOptions) -> napi::Result<String> {
     tokio::task::spawn_blocking(move || {
         match caliper_docgen_core::panic_guard::contain_panic("initialize_session_index", move || {
-            let session = match SESSIONS.get(&session_id) {
-                Some(s) => s.clone(),
+            let session = get_or_vivify_session(session_id, options, "initialize_session_index")?;
+
+            let output = match session.current_output() {
+                Some(output) => output,
                 None => {
-                    let s = new_session(session_id, options)?;
-                    SESSIONS.insert(session_id, s.clone());
-                    s
+                    drop(session.initialize());
+                    session.current_output().ok_or_else(|| {
+                        napi::Error::from_reason("the session has no output after initialize".to_owned())
+                    })?
                 }
             };
-
-            drop(session.initialize());
-            let output = session
-                .current_output()
-                .ok_or_else(|| napi::Error::from_reason("the session has no output after initialize".to_owned()))?;
             // A lazy session's output has no components and no component diagnostics: it resolves none of them. Where
             // each is declared comes from parsing, and a component's diagnostics come with its `sessionComponentAnswers`.
             caliper_docgen_core::pipeline::session_index_to_json(&session.component_index(), &output)
@@ -411,38 +453,43 @@ pub async fn initialize_session_index(session_id: u32, options: JsExtractOptions
 
 /// The session's components with these keys as react-docgen-typescript documents them (`__docgenInfo`, which
 /// Storybook converts to argTypes), as a JSON object keyed by component key. A key the session doesn't have is left
-/// out; so is every key before the session is initialized. Errors for an unknown or closed session.
+/// out; so is every key before the session is initialized. Errors for an unknown or closed session. Runs off the
+/// calling thread.
 #[napi]
-pub fn session_docgen_info(session_id: u32, keys: Vec<String>) -> napi::Result<String> {
-    match caliper_docgen_core::panic_guard::contain_panic("session_docgen_info", move || {
-        let session = live_session(session_id)?;
-        let docs: serde_json::Map<String, serde_json::Value> = match session {
-            // A lazy session resolves each requested component now, and the ones it already resolved are answered
-            // from its memo.
-            session if session.is_lazy() => {
-                let answers = session.components(&keys);
-                keys.into_iter()
-                    .zip(answers)
-                    .filter_map(|(key, answer)| {
-                        Some((key, caliper_docgen_core::pipeline::rdt::docgen_info(&answer?.entry)))
-                    })
-                    .collect()
-            }
-            session => {
-                let output = session.current_output();
-                keys.into_iter()
-                    .filter_map(|key| {
-                        let entry = output.as_ref()?.components.get(&key)?;
-                        Some((key, caliper_docgen_core::pipeline::rdt::docgen_info(entry)))
-                    })
-                    .collect()
-            }
-        };
-        serde_json::to_string(&docs).map_err(|e| napi::Error::from_reason(e.to_string()))
-    }) {
-        Ok(result) => result,
-        Err(diag) => Err(napi::Error::from_reason(diag.to_string())),
-    }
+pub async fn session_docgen_info(session_id: u32, keys: Vec<String>) -> napi::Result<String> {
+    tokio::task::spawn_blocking(move || {
+        match caliper_docgen_core::panic_guard::contain_panic("session_docgen_info", move || {
+            let session = live_session(session_id)?;
+            let docs: serde_json::Map<String, serde_json::Value> = match session {
+                // A lazy session resolves each requested component now, and the ones it already resolved are answered
+                // from its memo.
+                session if session.is_lazy() => {
+                    let answers = session.components(&keys);
+                    keys.into_iter()
+                        .zip(answers)
+                        .filter_map(|(key, answer)| {
+                            Some((key, caliper_docgen_core::pipeline::rdt::docgen_info(&answer?.entry)))
+                        })
+                        .collect()
+                }
+                session => {
+                    let output = session.current_output();
+                    keys.into_iter()
+                        .filter_map(|key| {
+                            let entry = output.as_ref()?.components.get(&key)?;
+                            Some((key, caliper_docgen_core::pipeline::rdt::docgen_info(entry)))
+                        })
+                        .collect()
+                }
+            };
+            serde_json::to_string(&docs).map_err(|e| napi::Error::from_reason(e.to_string()))
+        }) {
+            Ok(result) => result,
+            Err(diag) => Err(napi::Error::from_reason(diag.to_string())),
+        }
+    })
+    .await
+    .map_err(|e| napi::Error::from_reason(e.to_string()))?
 }
 
 /// What a host needs to answer for one component, decided here and nowhere else, for a lazy and an eager session
@@ -453,51 +500,60 @@ pub fn session_docgen_info(session_id: u32, keys: Vec<String>) -> napi::Result<S
 /// the structural ones because the checker had not answered in time, so asking again once `sessionCheckerSettled`
 /// resolves `true` gets its props; `revision` is the session's revision of the files the answer was made at, which
 /// only rises. A key the session has no component under is left out. A lazy session resolves each requested component
-/// now (in parallel). Errors for an unknown or closed session.
+/// now (in parallel). Errors for an unknown or closed session. Runs off the calling thread.
 #[napi]
-pub fn session_component_answers(session_id: u32, keys: Vec<String>) -> napi::Result<String> {
-    match caliper_docgen_core::panic_guard::contain_panic("session_component_answers", move || {
-        let session = live_session(session_id)?;
-        // Read before answering: an edit applied meanwhile makes the answer newer than this, never older.
-        let revision = session.revision();
-        let answered = session.components(&keys);
-        let answers: serde_json::Map<String, serde_json::Value> = keys
-            .into_iter()
-            .zip(answered)
-            .filter_map(|(key, answer)| {
-                let answer = answer?;
-                let answer = serde_json::json!({
-                    "docgenInfo": caliper_docgen_core::pipeline::rdt::docgen_info(&answer.entry),
-                    "awaitsChecker": caliper_docgen_core::pipeline::awaits_checker(&answer),
-                    "revision": revision,
-                    "diagnostics": answer.diagnostics,
-                });
-                Some((key, answer))
-            })
-            .collect();
-        serde_json::to_string(&answers).map_err(|e| napi::Error::from_reason(e.to_string()))
-    }) {
-        Ok(result) => result,
-        Err(diag) => Err(napi::Error::from_reason(diag.to_string())),
-    }
+pub async fn session_component_answers(session_id: u32, keys: Vec<String>) -> napi::Result<String> {
+    tokio::task::spawn_blocking(move || {
+        match caliper_docgen_core::panic_guard::contain_panic("session_component_answers", move || {
+            let session = live_session(session_id)?;
+            // Read before answering: an edit applied meanwhile makes the answer newer than this, never older.
+            let revision = session.revision();
+            let answered = session.components(&keys);
+            let answers: serde_json::Map<String, serde_json::Value> = keys
+                .into_iter()
+                .zip(answered)
+                .filter_map(|(key, answer)| {
+                    let answer = answer?;
+                    let answer = serde_json::json!({
+                        "docgenInfo": caliper_docgen_core::pipeline::rdt::docgen_info(&answer.entry),
+                        "awaitsChecker": caliper_docgen_core::pipeline::awaits_checker(&answer),
+                        "revision": revision,
+                        "diagnostics": answer.diagnostics,
+                    });
+                    Some((key, answer))
+                })
+                .collect();
+            serde_json::to_string(&answers).map_err(|e| napi::Error::from_reason(e.to_string()))
+        }) {
+            Ok(result) => result,
+            Err(diag) => Err(napi::Error::from_reason(diag.to_string())),
+        }
+    })
+    .await
+    .map_err(|e| napi::Error::from_reason(e.to_string()))?
 }
 
 /// One component as TOON, the compact text an agent reads (`render_component_slice_toon` in the core crate): its prop table
 /// with each prop's declaring type, why a prop's type is partly a guess, its inherited layers, and the warnings and
 /// errors that say its props may be incomplete. For an in-process host that answers one question about one component
 /// and has no use for a project's whole output. `null` when the session has no component under `key`; errors for an
-/// unknown or closed session. A lazy session resolves the component now.
+/// unknown or closed session. A lazy session resolves the component now. Runs off the calling thread.
 #[napi]
-pub fn session_component_toon(session_id: u32, key: String) -> napi::Result<Option<String>> {
-    match caliper_docgen_core::panic_guard::contain_panic("session_component_toon", move || {
-        let session = live_session(session_id)?;
-        let answer = session.components(&[key]).into_iter().next().flatten();
-        Ok(answer
-            .map(|answer| caliper_docgen_core::toon::render_component_slice_toon(&answer.entry, &answer.diagnostics)))
-    }) {
-        Ok(result) => result,
-        Err(diag) => Err(napi::Error::from_reason(diag.to_string())),
-    }
+pub async fn session_component_toon(session_id: u32, key: String) -> napi::Result<Option<String>> {
+    tokio::task::spawn_blocking(move || {
+        match caliper_docgen_core::panic_guard::contain_panic("session_component_toon", move || {
+            let session = live_session(session_id)?;
+            let answer = session.components(&[key]).into_iter().next().flatten();
+            Ok(answer.map(|answer| {
+                caliper_docgen_core::toon::render_component_slice_toon(&answer.entry, &answer.diagnostics)
+            }))
+        }) {
+            Ok(result) => result,
+            Err(diag) => Err(napi::Error::from_reason(diag.to_string())),
+        }
+    })
+    .await
+    .map_err(|e| napi::Error::from_reason(e.to_string()))?
 }
 
 /// Resolves the components under `keys` in the background, without returning them: a request for one later is
@@ -545,10 +601,24 @@ pub fn session_cancel(session_id: u32, keys: Vec<String>) {
 /// the calling thread.
 #[napi]
 pub async fn session_checker_settled(session_id: u32, keys: Vec<String>, wait_ms: u32) -> napi::Result<bool> {
-    let Some(in_flight) = IN_FLIGHT.get(&session_id).map(|in_flight| in_flight.clone()) else { return Ok(false) };
-    tokio::task::spawn_blocking(move || in_flight.settle(&keys, std::time::Duration::from_millis(u64::from(wait_ms))))
-        .await
-        .map_err(|e| napi::Error::from_reason(e.to_string()))
+    tokio::task::spawn_blocking(move || {
+        match caliper_docgen_core::panic_guard::contain_panic("session_checker_settled", move || {
+            #[cfg(test)]
+            if session_id == CHECKER_SETTLED_PANIC_TEST_SENTINEL {
+                panic!("simulated session_checker_settled panic (test-only sentinel)");
+            }
+
+            let Some(in_flight) = IN_FLIGHT.get(&session_id).map(|in_flight| in_flight.clone()) else {
+                return false;
+            };
+            in_flight.settle(&keys, std::time::Duration::from_millis(u64::from(wait_ms)))
+        }) {
+            Ok(settled) => Ok(settled),
+            Err(diag) => Err(napi::Error::from_reason(diag.to_string())),
+        }
+    })
+    .await
+    .map_err(|e| napi::Error::from_reason(e.to_string()))?
 }
 
 /// Bring the session up to date with the files on disk, for a host without a file watcher (a docgen provider in a
@@ -604,8 +674,12 @@ pub fn close_session(session_id: u32) {
             panic!("simulated close_session panic (test-only sentinel)");
         }
 
-        SESSIONS.remove(&session_id);
-        IN_FLIGHT.remove(&session_id);
+        let mut closed = CLOSED_SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+        closed.insert(session_id);
+        let removed = (SESSIONS.remove(&session_id), IN_FLIGHT.remove(&session_id));
+        drop(closed);
+        // Drop the WatchSession outside the mutex so OnDemand::drop cannot stall concurrent session operations.
+        drop(removed);
     })
     .ok();
 }
@@ -635,9 +709,8 @@ mod tests {
     #[test]
     fn a_session_asks_the_checker_unless_told_not_to() {
         let attached = |checker: Option<bool>| {
-            let id = next_session_id();
-            let session = new_session(id, JsExtractOptions { checker, ..base_options() }).expect("session");
-            let tracked = IN_FLIGHT.remove(&id).is_some();
+            let (session, in_flight) = new_session(JsExtractOptions { checker, ..base_options() }).expect("session");
+            let tracked = in_flight.is_some();
             let attached = format!("{session:?}").contains("with_semantic: true");
             assert_eq!(tracked, attached, "a session's checker requests are counted exactly when it has a checker");
             attached
@@ -720,15 +793,51 @@ mod tests {
         assert_eq!(err, "htmlAttributes is 'all', expected \"curated\", \"full\" or \"none\"");
     }
 
-    #[test]
-    fn the_session_queries_error_for_a_closed_session_instead_of_answering_empty() {
-        let id = create_session(base_options()).expect("session");
+    #[tokio::test]
+    async fn closed_session_is_rejected_by_all_operations_and_never_resurrected() {
+        let id = create_session(JsExtractOptions { checker: Some(false), ..base_options() }).expect("session");
         close_session(id);
 
-        let unknown = format!("Unknown session {id}");
-        assert_eq!(session_docgen_info(id, vec!["Button".into()]).expect_err("closed").reason, unknown);
-        assert_eq!(session_component_answers(id, vec!["Button".into()]).expect_err("closed").reason, unknown);
-        assert_eq!(session_component_toon(id, "Button".into()).expect_err("closed").reason, unknown);
+        let closed = format!("Session {id} is closed");
+        assert_eq!(session_docgen_info(id, vec!["Button".into()]).await.expect_err("closed").reason, closed);
+        assert_eq!(session_component_answers(id, vec!["Button".into()]).await.expect_err("closed").reason, closed);
+        assert_eq!(session_component_toon(id, "Button".into()).await.expect_err("closed").reason, closed);
+        assert_eq!(ensure_fresh(id).await.expect_err("closed").reason, closed);
+        assert_eq!(
+            initialize_session(id, JsExtractOptions { checker: Some(false), ..base_options() })
+                .await
+                .expect_err("closed")
+                .reason,
+            closed
+        );
+        assert_eq!(
+            initialize_session_index(id, JsExtractOptions { checker: Some(false), ..base_options() })
+                .await
+                .expect_err("closed")
+                .reason,
+            closed
+        );
+        assert_eq!(
+            extract_file_incremental(
+                "Button.tsx".into(),
+                id,
+                JsExtractOptions { checker: Some(false), ..base_options() }
+            )
+            .await
+            .expect_err("closed")
+            .reason,
+            closed
+        );
+        assert!(SESSIONS.get(&id).is_none(), "a closed session must never be resurrected");
+        assert!(IN_FLIGHT.get(&id).is_none(), "a closed session must never re-register in-flight tracking");
+    }
+
+    #[tokio::test]
+    async fn a_panic_inside_session_checker_settled_surfaces_as_a_napi_error_not_a_crash() {
+        let err = session_checker_settled(CHECKER_SETTLED_PANIC_TEST_SENTINEL, vec!["Button".into()], 10)
+            .await
+            .expect_err("panic should be caught and converted to a napi::Error");
+        assert!(err.reason.contains("simulated session_checker_settled panic"), "got {}", err.reason);
     }
 
     #[test]
@@ -854,19 +963,22 @@ mod tests {
         }
     }
 
-    // ── SPEC-BINDING-001 AC4: the bit-packing formula itself guarantees no
-    // duplicate for N <= 65,536 calls within one process — tested against the
-    // full claimed bound via the pure seam, not the shared global counter
-    // (see compute_session_id's doc comment for why).
-
     #[test]
-    fn compute_session_id_never_duplicates_across_the_full_65536_counter_range() {
-        let pid = 42u64;
-        let mut seen = std::collections::HashSet::with_capacity(65_536);
-        for counter in 0..65_536u64 {
-            let id = compute_session_id(pid, counter);
-            assert!(seen.insert(id), "compute_session_id produced a duplicate at counter={counter}: {id}");
+    fn allocate_session_id_is_monotonic_past_65536_and_skips_zero_and_taken_keys() {
+        let counter = AtomicU32::new(1);
+        let mut seen = std::collections::HashSet::with_capacity(70_000);
+        for _ in 0..70_000 {
+            let id = allocate_session_id(&counter, |_| false);
+            assert_ne!(id, 0);
+            assert!(seen.insert(id), "duplicate session id: {id}");
         }
+
+        // Wrapping around u32::MAX skips 0 and any ID that is still taken.
+        let wrapping = AtomicU32::new(u32::MAX - 1);
+        let taken = HashSet::from([u32::MAX, 2]);
+        assert_eq!(allocate_session_id(&wrapping, |id| taken.contains(&id)), u32::MAX - 1);
+        assert_eq!(allocate_session_id(&wrapping, |id| taken.contains(&id)), 1);
+        assert_eq!(allocate_session_id(&wrapping, |id| taken.contains(&id)), 3);
     }
 
     // ── SPEC-BINDING-001 AC9: an unrecognized session_id auto-vivifies
@@ -990,10 +1102,11 @@ mod tests {
         let index = initialize_session_index(session_id, project.options()).await.expect("index");
         assert!(!index.contains("\"props\""), "the index carries no props: {index}");
 
-        let docs = session_docgen_info(session_id, vec!["Button".into()]).expect("docgen info");
+        let docs = session_docgen_info(session_id, vec!["Button".into()]).await.expect("docgen info");
         let docs: serde_json::Value = serde_json::from_str(&docs).expect("docgen info is JSON");
         let props = docs["Button"]["props"].as_object().expect("props");
         assert_eq!(props.keys().cloned().collect::<Vec<_>>(), ["label", "size"]);
+        close_session(session_id);
     }
 
     #[tokio::test]
@@ -1002,17 +1115,19 @@ mod tests {
         let session_id = next_session_id();
         initialize_session(session_id, project.options()).await.expect("initialize");
 
-        let toon = session_component_toon(session_id, "Button".into()).expect("slice").expect("a component");
+        let toon = session_component_toon(session_id, "Button".into()).await.expect("slice").expect("a component");
         assert!(toon.starts_with("component:Button:\n"), "{toon}");
         assert!(toon.contains("  props[2] {name,required,type,default,source,description}:\n"), "{toon}");
         assert!(toon.contains("\n    size,false,'sm'|'lg',,"), "a literal union is quoted: {toon}");
         assert!(!toon.contains("docgenComponents"), "one component, not the project's output: {toon}");
+        close_session(session_id);
     }
 
-    #[test]
-    fn a_component_slice_of_an_unknown_session_is_an_error() {
-        let err = session_component_toon(next_session_id(), "Button".into()).expect_err("unknown session");
-        assert!(err.reason.starts_with("Unknown session"), "{}", err.reason);
+    #[tokio::test]
+    async fn a_component_slice_of_an_unknown_session_is_an_error() {
+        let id = next_session_id();
+        let err = session_component_toon(id, "Button".into()).await.expect_err("unknown session");
+        assert_eq!(err.reason, format!("Unknown session {id}"));
     }
 
     #[tokio::test]
@@ -1020,7 +1135,8 @@ mod tests {
         let project = Project::with_button();
         let session_id = next_session_id();
         initialize_session(session_id, project.options()).await.expect("initialize");
-        assert_eq!(session_component_toon(session_id, "Missing".into()).expect("slice"), None);
+        assert_eq!(session_component_toon(session_id, "Missing".into()).await.expect("slice"), None);
+        close_session(session_id);
     }
 
     // ── SPEC-BINDING-001 AC11: close_session on an unrecognized or
@@ -1076,8 +1192,8 @@ mod tests {
         assert_eq!(live_session(lazy).expect("lazy session").component_keys(), ["Button", "Card"]);
 
         let keys = vec!["Button".to_owned(), "Missing".to_owned()];
-        let from_eager = session_docgen_info(eager, keys.clone()).expect("eager docgen info");
-        let from_lazy = session_docgen_info(lazy, keys).expect("lazy docgen info");
+        let from_eager = session_docgen_info(eager, keys.clone()).await.expect("eager docgen info");
+        let from_lazy = session_docgen_info(lazy, keys).await.expect("lazy docgen info");
         assert_eq!(from_lazy, from_eager);
         assert!(from_lazy.contains(r#""label""#));
         assert_eq!(lazy_stats(lazy).expect("stats").resolved, 1, "Card was never asked for");
@@ -1121,11 +1237,11 @@ mod tests {
         assert_eq!(lazy_stats(lazy).expect("stats").resolved, 0, "indexing resolves nothing");
 
         let keys = vec!["Card".to_owned(), "Missing".to_owned()];
-        let answers = |id| {
-            serde_json::from_str::<serde_json::Value>(&session_component_answers(id, keys.clone()).expect("answers"))
-                .expect("json")
-        };
-        let (lazy_answers, eager_answers) = (answers(lazy), answers(eager));
+        let lazy_answers: serde_json::Value =
+            serde_json::from_str(&session_component_answers(lazy, keys.clone()).await.expect("lazy answers"))
+                .expect("json");
+        let eager_answers: serde_json::Value =
+            serde_json::from_str(&session_component_answers(eager, keys).await.expect("eager answers")).expect("json");
         assert_eq!(lazy_answers, eager_answers);
         assert_eq!(lazy_answers["Card"]["docgenInfo"]["displayName"], "Card");
         assert_eq!(lazy_answers["Card"]["diagnostics"], serde_json::json!([]));
@@ -1189,5 +1305,74 @@ mod tests {
         close_session(eager);
         close_session(lazy);
         std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    }
+
+    #[tokio::test]
+    async fn extract_all_extracts_components_and_validates_options() {
+        let project = Project::with_button();
+        let json = extract_all(project.options()).await.expect("extract_all succeeds");
+        let output: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        assert_eq!(output["schemaVersion"], caliper_docgen_core::types::SCHEMA_VERSION);
+        let button = &output["components"]["Button"];
+        assert_eq!(button["displayName"], "Button");
+        assert_eq!(button["exports"], serde_json::json!([{ "name": "Button", "members": [] }]));
+
+        let mut bad = project.options();
+        bad.html_attributes = Some("invalid".into());
+        let err = extract_all(bad).await.expect_err("invalid htmlAttributes must error");
+        assert_eq!(err.reason, "htmlAttributes is 'invalid', expected \"curated\", \"full\" or \"none\"");
+    }
+
+    #[test]
+    fn resolution_config_queries_report_project_configs_and_handle_unknown_sessions() {
+        let unknown = next_session_id();
+        assert_eq!(resolution_config_files(unknown), Vec::<String>::new());
+        assert!(!is_resolution_config(unknown, "tsconfig.json".into()));
+
+        let project = Project::with_button();
+        let src = project.0.join("src");
+        std::fs::create_dir_all(&src).expect("create src dir");
+        std::fs::write(src.join("Button.tsx"), "export function Button() { return null }\n").expect("write Button");
+        let tsconfig = project.0.join("tsconfig.json");
+        let pkg = project.0.join("package.json");
+        std::fs::write(&tsconfig, r#"{"compilerOptions":{}}"#).expect("write tsconfig");
+        std::fs::write(&pkg, r#"{"name":"fixture"}"#).expect("write package.json");
+
+        let id = create_session(JsExtractOptions {
+            src_dirs: vec![src.to_string_lossy().into_owned()],
+            checker: Some(false),
+            ..base_options()
+        })
+        .expect("session");
+        let files = resolution_config_files(id);
+        let canonical_tsconfig =
+            caliper_docgen_core::canonical_path::canonicalize(Utf8Path::from_path(&tsconfig).expect("utf8"))
+                .expect("canonical tsconfig")
+                .to_string();
+        let canonical_pkg = caliper_docgen_core::canonical_path::canonicalize(Utf8Path::from_path(&pkg).expect("utf8"))
+            .expect("canonical pkg")
+            .to_string();
+        assert!(files.contains(&canonical_tsconfig), "expected tsconfig in {files:?}");
+        assert!(files.contains(&canonical_pkg), "expected package.json in {files:?}");
+        assert!(is_resolution_config(id, tsconfig.to_string_lossy().into_owned()));
+        assert!(is_resolution_config(id, pkg.to_string_lossy().into_owned()));
+        assert!(!is_resolution_config(id, src.join("Button.tsx").to_string_lossy().into_owned()));
+
+        close_session(id);
+        assert_eq!(resolution_config_files(id), Vec::<String>::new());
+        assert!(!is_resolution_config(id, tsconfig.to_string_lossy().into_owned()));
+    }
+
+    #[test]
+    fn session_cancel_is_a_safe_noop_for_live_closed_and_unknown_sessions() {
+        let unknown = next_session_id();
+        session_cancel(unknown, vec!["Button".into()]);
+
+        let project = Project::with_button();
+        let id = create_session(JsExtractOptions { checker: Some(false), lazy: Some(true), ..project.options() })
+            .expect("session");
+        session_cancel(id, vec!["Button".into()]);
+        close_session(id);
+        session_cancel(id, vec!["Button".into()]);
     }
 }

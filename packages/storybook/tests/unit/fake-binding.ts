@@ -133,11 +133,15 @@ export class FakeBinding implements SessionBinding {
     return JSON.stringify(update)
   }
 
-  sessionDocgenInfo = (_sessionId: number, keys: string[]): string =>
-    JSON.stringify(Object.fromEntries(keys.filter((key) => key in this.docs).map((key) => [key, this.docs[key]])))
+  sessionDocgenInfo = async (_sessionId: number, keys: string[]): Promise<string> =>
+    JSON.stringify(
+      Object.fromEntries(keys.filter((key) => Object.hasOwn(this.docs, key)).map((key) => [key, this.docs[key]])),
+    )
 
   /** Counts the components a lazy session was asked to resolve. */
   resolved: string[] = []
+  /** The keys passed to each `sessionComponentAnswers` call, in order. */
+  answerCalls: string[][] = []
 
   /** The keys whose answer the binding says awaits the checker. */
   readonly pending = new Set<string>()
@@ -145,13 +149,14 @@ export class FakeBinding implements SessionBinding {
   readonly answerDiagnostics: Record<string, Diagnostic[]> = {}
 
   /** The binding's answers: it decides each one's diagnostics and whether it awaits the checker. */
-  sessionComponentAnswers = (_sessionId: number, keys: string[]): string => {
+  sessionComponentAnswers = async (_sessionId: number, keys: string[]): Promise<string> => {
+    this.answerCalls.push([...keys])
     this.resolved.push(...keys)
     const diagnostics = this.output.diagnostics ?? []
     return JSON.stringify(
       Object.fromEntries(
         keys
-          .filter((key) => key in this.docs)
+          .filter((key) => Object.hasOwn(this.docs, key))
           .map((key) => [
             key,
             {

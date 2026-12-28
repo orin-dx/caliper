@@ -16,9 +16,9 @@ interface ServerChannel {
 
 /**
  * What a preset function receives: Storybook's own options merged with the addon's. Storybook's `cache` is its
- * file-system cache object, not the addon's boolean.
+ * file-system cache object, not the addon's boolean; `configType` is `'PRODUCTION'` during `storybook build`.
  */
-type PresetOptions = Omit<CaliperStorybookOptions, 'cache'> & { cache?: unknown }
+type PresetOptions = Omit<CaliperStorybookOptions, 'cache'> & { cache?: unknown; configType?: string }
 
 /** The part of Storybook's options the prefetch reads: its presets, for the story index. */
 export interface DevServerOptions extends PresetOptions {
@@ -27,10 +27,24 @@ export interface DevServerOptions extends PresetOptions {
   channel?: object
 }
 
+/**
+ * How long a static `storybook build` (`configType === 'PRODUCTION'`) waits for the checker when the caller did not
+ * set `semanticWaitMs`: there is no dev server to refresh a structural fallback later, so wait long enough for the
+ * checker to finish instead of baking in the 150ms dev fallback.
+ */
+const PRODUCTION_SEMANTIC_WAIT_MS = 30_000
+
 /** The addon's options travel to the docgen worker by structured clone, so only these plain fields go. */
 function workerOptions(options: PresetOptions): CaliperStorybookOptions {
-  const cache = typeof options.cache === 'boolean' ? options.cache : undefined
-  return Object.fromEntries(OPTION_KEYS.map((key) => [key, key === 'cache' ? cache : options[key]]))
+  const overrides: Partial<CaliperStorybookOptions> = {
+    cache: typeof options.cache === 'boolean' ? options.cache : undefined,
+    semanticWaitMs:
+      options.semanticWaitMs ??
+      (options.configType === 'PRODUCTION' && options.checker !== false ? PRODUCTION_SEMANTIC_WAIT_MS : undefined),
+  }
+  return Object.fromEntries(
+    OPTION_KEYS.map((key) => [key, Object.hasOwn(overrides, key) ? overrides[key] : options[key]]),
+  )
 }
 
 /** Registered last, the provider wraps React's: it answers first and hands on what it can't document. */
@@ -144,6 +158,11 @@ export class DevServer {
    */
   shown(storyId: string, client = ''): void {
     this.dispatch({ type: 'selected', client, component: componentOf(storyId) })
+  }
+
+  /** Closes the underlying broadcast channel when the dev server shuts down. */
+  dispose(): void {
+    this.link.close?.()
   }
 
   /** Has the provider resolve the `prefetchStories - 1` components after `componentId` in the background. Best effort. */

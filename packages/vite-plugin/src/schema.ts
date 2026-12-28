@@ -22,8 +22,9 @@ export function assertSchemaVersion<T extends { schemaVersion?: number }>(output
 export function expandDiagnostics(diagnostics: WireDiagnostic[], nameLists: Record<string, string[]>): Diagnostic[] {
   return diagnostics.map(({ affects, ...rest }) => {
     if (affects === undefined) return rest
-    const names = nameLists[affects]
-    if (!names) throw new Error(`The caliper-docgen output refers to name list ${affects}, which its nameLists lacks.`)
-    return { ...rest, affects: names }
+    if (!Object.hasOwn(nameLists, affects)) {
+      throw new Error(`The caliper-docgen output refers to name list ${affects}, which its nameLists lacks.`)
+    }
+    return { ...rest, affects: nameLists[affects]! }
   })
 }

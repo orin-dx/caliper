@@ -1,12 +1,71 @@
 // Reading a story file the way Storybook's meta-component resolver does, for the docgen provider.
 
+import { createMetaComponentResolver } from 'storybook/internal/common'
 import { type CsfFile, loadCsf } from 'storybook/internal/csf-tools'
+import { canonicalPath } from './lookups.js'
 import type { DocgenSession } from './session.js'
 
 export interface StoryFile {
   csf: CsfFile
   storyPath: string
   importPath: string
+}
+
+export interface LocatedComponent {
+  key: string
+  path: string
+}
+
+/** Resolves a story's `meta.component` (or a `Namespace.Member` expression) to its session key and canonical path. */
+export function createComponentLocator(): (
+  session: DocgenSession,
+  target: CsfFile,
+  storyPath: string,
+) => LocatedComponent {
+  const metaComponent = createMetaComponentResolver()
+  const resolveMeta = (csf: CsfFile, storyPath: string) => {
+    try {
+      return metaComponent(csf, storyPath)
+    } catch (error) {
+      throw new ResolverFailureError((error as Error).message)
+    }
+  }
+
+  function memberComponent(session: DocgenSession, csf: CsfFile, storyPath: string): LocatedComponent | undefined {
+    const node = csf._metaAnnotations.component as
+      | {
+          type?: string
+          computed?: boolean
+          object?: { type?: string; name?: string }
+          property?: { type?: string; name?: string }
+        }
+      | undefined
+    if (node?.type !== 'MemberExpression' || node.computed) return undefined
+    if (node.object?.type !== 'Identifier' || !node.object.name || !node.property?.name) return undefined
+    const owner = resolveMeta(storyFor(csf, storyPath, node.object.name), storyPath)
+    if (!('component' in owner) || !owner.component.path) return undefined
+    const { path: rawPath, exportName, localName } = owner.component
+    const path = canonicalPath(rawPath)
+    const key = session.keyOfMember({ exportName, localName }, node.property.name, path)
+    return key ? { key, path } : undefined
+  }
+
+  return (session, target, storyPath) => {
+    const resolution = resolveMeta(target, storyPath)
+    if ('component' in resolution) {
+      const { path: rawPath, exportName, localName } = resolution.component
+      if (!rawPath) throw new Error(`no file for the import of ${exportName}`)
+      const path = canonicalPath(rawPath)
+      const key = session.resolveExport(path, exportName, localName)
+      if (key) return { key, path }
+      const member = memberComponent(session, target, storyPath)
+      if (member) return member
+      throw new Error(noComponent(session, exportName, path))
+    }
+    const member = memberComponent(session, target, storyPath)
+    if (member) return member
+    throw new Error(`meta.component: ${resolution.reason}`)
+  }
 }
 
 /**
