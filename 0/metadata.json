@@ -1,0 +1,53 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAYYQQ4FFA66KHR5Z0161W0Y",
+  "session_id": "081e4b9b-60e4-4300-a24e-ae5cada9c504",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T18:31:26.727585Z",
+  "branch": "subagent-Core-Watch---Cache-Bug-Fixer-self-1150a47f-caliper",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    "crates/binding/src/lib.rs",
+    "crates/core/src/dependency_types.rs",
+    "crates/core/src/dependency_types/tests.rs",
+    "crates/core/src/pipeline/discover.rs",
+    "crates/core/src/pipeline/mod.rs",
+    "crates/core/src/pipeline/revision.rs",
+    "crates/core/src/pipeline/revision/lazy.rs",
+    "crates/core/src/pipeline/watch.rs",
+    "crates/core/src/pipeline/watch/tests.rs",
+    "crates/core/src/resolver/mod.rs",
+    "docs/edge-cases.md",
+    "packages/napi/index.d.ts",
+    "packages/vite-plugin/src/update.ts"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "901bf1df35d2",
+  "previous_checkpoint_id": "",
+  "session_token_usage": {
+    "input_tokens": 300078,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7339296,
+    "output_tokens": 74113,
+    "api_call_count": 38
+  },
+  "redaction": {
+    "replacements": 1,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 2
+  }
+}
