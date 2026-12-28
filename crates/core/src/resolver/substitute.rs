@@ -13,7 +13,7 @@
 //! caller's argument, before normal resolution proceeds. Purely structural —
 //! no type inference, no conditional-type evaluation.
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8Path;
 use compact_str::CompactString;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -206,18 +206,9 @@ pub(super) fn fill_placeholders<'a>(subst: &mut Substitution<'a>, params: &'a [c
     }
 }
 
-/// If `scoped_key` names a generic alias (type parameters were recorded during
-/// extraction — see `extractor/visit.rs`) and the call site supplied concrete
-/// `type_args`, substitute the parameters into the alias body. Non-generic
-/// aliases (the common case — no `type_alias_params` entry) pass through
-/// unchanged, so this is a strict no-op for all existing behavior.
-///
-/// `type_args` arrive as display strings here (the chain-level resolution path
-/// — see `resolve_props_chain`'s `type_args: &[String]`), so they're recovered
-/// into `CollectedType` on a best-effort basis via `raw_arg_to_collected_type`.
-/// When a call site's own argument is itself structured (e.g. a `Named` type's
-/// `args: Vec<CollectedType>`), prefer `generic_alias_with_structured_args`
-/// instead — it skips this string round-trip entirely.
+/// If `declared_at` names a generic alias (type parameters were recorded during extraction — see `extractor/visit.rs`),
+/// substitute `type_args` (and any defaults or unfilled placeholders) into the alias body. Non-generic aliases pass
+/// through unchanged.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_generic_args(
     alias: CollectedTypeAlias,
@@ -252,54 +243,6 @@ pub(super) fn apply_generic_args(
         diagnostics,
     );
     substitute_alias(&alias, &subst)
-}
-
-/// Same substitution as `apply_generic_args`, but for a `Named` type reference
-/// whose arguments are already structured `CollectedType`s — e.g.
-/// `SelectRootBaseProps<T>` used as an argument to another generic alias
-/// (`Assign<HTMLProps<'div'>, SelectRootBaseProps<T>>`). Resolves `name` to its
-/// canonical declaration first (it may live in a different file), so this
-/// covers the cross-file case too. Returns `None` when `name` isn't a generic
-/// alias (no recorded type parameters) or has no arguments — the caller then
-/// falls back to its ordinary string-based resolution path unchanged.
-pub(super) fn generic_alias_with_structured_args(
-    name: &str,
-    args: &[CollectedType],
-    consuming_file: &Utf8Path,
-    consuming_scope: &DeclarationScope,
-    ctx: &ResolutionContext,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Option<(CollectedTypeAlias, Utf8PathBuf, String)> {
-    if args.is_empty() {
-        return None;
-    }
-    let (canonical_file, _, declared) =
-        super::precedence::lookup_declaration_in(name, consuming_file, consuming_scope, ctx, diagnostics);
-    let Some(super::precedence::Declared::TypeAlias { matched_key: canonical_name, alias }) = declared else {
-        return None;
-    };
-
-    let params = ctx.named_types.lookup_type_alias_params(&canonical_file, &canonical_name)?;
-    if params.is_empty() {
-        return None;
-    }
-    // `args` were written wherever `name` (the reference being resolved) appears,
-    // i.e. `(consuming_file, consuming_scope)` — not `canonical_file` (where the generic alias itself
-    // is declared).
-    let defaults = ctx.named_types.lookup_type_param_defaults(&canonical_file, &canonical_name);
-    let declared_scope =
-        ctx.named_types.lookup_local_alias_scope(&canonical_file, &canonical_name).cloned().unwrap_or_default();
-    let subst = bind_declared_in(
-        params,
-        defaults,
-        args,
-        consuming_file,
-        consuming_scope,
-        &canonical_file,
-        &declared_scope,
-        diagnostics,
-    );
-    Some((substitute_alias(&alias, &subst), canonical_file, canonical_name))
 }
 
 /// Recursively replace parameter references inside a `CollectedType`.

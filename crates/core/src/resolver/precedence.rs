@@ -112,10 +112,10 @@ pub(super) fn find_declaration<'g>(
 pub(super) fn resolve_source_defined_or_known<'g>(
     name: &str,
     type_args: &[CollectedType],
-    resolved_args: &[PropType],
     consuming_file: &Utf8Path,
     ctx: &'g ResolutionContext,
     state: &mut ResolveState,
+    resolve_args: impl FnOnce(&mut ResolveState) -> Vec<PropType>,
 ) -> (Utf8PathBuf, String, Option<SourceOrKnownMatch<'g>>) {
     // A declaration, the project's or a loaded dependency's, before a known shortcut (precedence): a shortcut stands in
     // for a declaration that isn't available, or, at the props-chain level, one that evaluates to nothing
@@ -135,9 +135,10 @@ pub(super) fn resolve_source_defined_or_known<'g>(
         None => {}
     }
 
+    let resolved_args = resolve_args(state);
     let (arg_file, arg_scope) = super::first_arg_site(type_args, consuming_file, state.current_scope());
     let enum_key = |name: &str| ctx.enum_key_for_in(name, arg_file, arg_scope);
-    if let Some(result) = resolve_known(name, resolved_args, &ctx.global, &enum_key) {
+    if let Some(result) = resolve_known(name, &resolved_args, &ctx.global, &enum_key) {
         return (canonical_file, canonical_name, Some(SourceOrKnownMatch::Known(result)));
     }
 
@@ -180,7 +181,7 @@ mod tests {
         let mut state = ResolveState::default();
 
         let (_canonical_file, _canonical_name, matched) =
-            resolve_source_defined_or_known("SxProps", &[], &[], &file_path, &ctx, &mut state);
+            resolve_source_defined_or_known("SxProps", &[], &file_path, &ctx, &mut state, |_| Vec::new());
 
         assert!(
             matches!(matched, Some(SourceOrKnownMatch::Interface(_))),

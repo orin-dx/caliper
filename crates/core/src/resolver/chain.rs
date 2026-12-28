@@ -18,15 +18,14 @@ use super::{ResolutionContext, ResolvedChain};
 
 /// A declaration's props chain, unless it evaluated to nothing (no props, no inherited layer, and something left
 /// unevaluated: cva's `VariantProps` is `Omit<OmitUndefined<Parameters<…>[0]>, …>`) and a known shortcut covers the
-/// name, which then stands in (precedence). An `attempt` that is kept is merged into `state`; a replaced one is dropped
-/// with its diagnostics.
+/// name, which then stands in (precedence). Arguments are resolved only when the expansion came to nothing. An
+/// `attempt` that is kept is merged into `state`; a replaced one is dropped with its diagnostics.
 #[allow(clippy::too_many_arguments)]
 fn known_fallback(
     chain: ResolvedChain,
     attempt: ResolveState,
     type_name: &str,
     type_args: &[CollectedType],
-    resolved_args: &[PropType],
     consuming_file: &Utf8Path,
     mapping: &ComponentMapping,
     ctx: &ResolutionContext,
@@ -35,9 +34,11 @@ fn known_fallback(
 ) -> ResolvedChain {
     if evaluated_to_nothing(&chain, &attempt) {
         let bare = type_name.strip_prefix("React.").unwrap_or(type_name);
+        let resolved_args: Vec<PropType> =
+            type_args.iter().map(|a| resolve_collected_type(a, consuming_file, ctx, state, depth + 1)).collect();
         let (arg_file, arg_scope) = super::first_arg_site(type_args, consuming_file, state.current_scope());
         let enum_key = |name: &str| ctx.enum_key_for_in(name, arg_file, arg_scope);
-        if let Some(result) = crate::known::resolve_known(bare, resolved_args, &ctx.global, &enum_key) {
+        if let Some(result) = crate::known::resolve_known(bare, &resolved_args, &ctx.global, &enum_key) {
             return known_chain(result, type_name, consuming_file, mapping, ctx, state, depth);
         }
     }
@@ -49,29 +50,6 @@ fn evaluated_to_nothing(chain: &ResolvedChain, attempt: &ResolveState) -> bool {
     chain.props.is_empty()
         && chain.inheritance.is_empty()
         && (!chain.composes.is_empty() || !attempt.diagnostics.is_empty() || !attempt.shared_diagnostics.is_empty())
-}
-
-/// [`known_fallback`] for a generic alias expanded where it is written (`VariantProps<typeof buttonVariants>` inside
-/// an intersection), whose arguments are resolved only when the expansion came to nothing.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn known_fallback_for_alias(
-    chain: ResolvedChain,
-    attempt: ResolveState,
-    type_name: &str,
-    type_args: &[CollectedType],
-    consuming_file: &Utf8Path,
-    mapping: &ComponentMapping,
-    ctx: &ResolutionContext,
-    state: &mut ResolveState,
-    depth: u8,
-) -> ResolvedChain {
-    if !evaluated_to_nothing(&chain, &attempt) {
-        state.absorb(attempt);
-        return chain;
-    }
-    let resolved_args: Vec<PropType> =
-        type_args.iter().map(|a| resolve_collected_type(a, consuming_file, ctx, state, depth + 1)).collect();
-    known_fallback(chain, attempt, type_name, type_args, &resolved_args, consuming_file, mapping, ctx, state, depth)
 }
 
 /// The props chain a known shortcut gives `type_name`.
@@ -267,23 +245,20 @@ pub(super) fn resolve_props_chain(
     // sequence independently and check known patterns first, silently
     // replacing project-defined types (e.g. a project's own `interface
     // SxProps`) with the hardcoded library shortcut. Fixed: P0-1.
-    let resolved_args: Vec<PropType> =
-        type_args.iter().map(|a| resolve_collected_type(a, consuming_file, ctx, state, depth + 1)).collect();
-
     let (canonical_file, canonical_name, matched) = super::precedence::resolve_source_defined_or_known(
         type_name_bare,
         type_args,
-        &resolved_args,
         consuming_file,
         ctx,
         state,
+        |state| type_args.iter().map(|a| resolve_collected_type(a, consuming_file, ctx, state, depth + 1)).collect(),
     );
 
     match matched {
         Some(super::precedence::SourceOrKnownMatch::TypeAlias { matched_key, alias }) => {
             // As for interfaces and for aliases in a prop position: parameters left unfilled by the call site are
             // placeholders in the body, not unresolvable types.
-            let caller_scope = state.declared_in.as_deref().cloned().unwrap_or_default();
+            let caller_scope = state.current_scope().clone();
             let marked = super::substitute::mark_args(ctx, state, consuming_file, type_args);
             let alias = super::substitute::apply_generic_args(
                 alias,
@@ -328,34 +303,12 @@ pub(super) fn resolve_props_chain(
                 attempt.bind_scope(TypeScope::default());
             }
             let chain = resolve_type_alias_chain(&alias, consuming_file, mapping, ctx, &mut attempt, depth);
-            return known_fallback(
-                chain,
-                attempt,
-                type_name,
-                type_args,
-                &resolved_args,
-                consuming_file,
-                mapping,
-                ctx,
-                state,
-                depth,
-            );
+            return known_fallback(chain, attempt, type_name, type_args, consuming_file, mapping, ctx, state, depth);
         }
         Some(super::precedence::SourceOrKnownMatch::Interface(iface)) => {
             let mut attempt = state.branch();
             let chain = resolve_interface_chain(iface, type_args, consuming_file, mapping, ctx, &mut attempt, depth);
-            return known_fallback(
-                chain,
-                attempt,
-                type_name,
-                type_args,
-                &resolved_args,
-                consuming_file,
-                mapping,
-                ctx,
-                state,
-                depth,
-            );
+            return known_fallback(chain, attempt, type_name, type_args, consuming_file, mapping, ctx, state, depth);
         }
         Some(super::precedence::SourceOrKnownMatch::Known(result)) => {
             return known_chain(result, type_name, consuming_file, mapping, ctx, state, depth);
