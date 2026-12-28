@@ -1,6 +1,6 @@
 {
   "name": "caliper-docgen",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Fast React component prop extraction CLI, powered by OXC",
   "keywords": [
     "react",
@@ -23,10 +23,10 @@
     "NOTICE"
   ],
   "optionalDependencies": {
-    "caliper-docgen-darwin-arm64": "0.11.0",
-    "caliper-docgen-darwin-x64": "0.11.0",
-    "caliper-docgen-linux-x64-gnu": "0.11.0",
-    "caliper-docgen-linux-arm64-gnu": "0.11.0"
+    "caliper-docgen-darwin-arm64": "0.12.0",
+    "caliper-docgen-darwin-x64": "0.12.0",
+    "caliper-docgen-linux-x64-gnu": "0.12.0",
+    "caliper-docgen-linux-arm64-gnu": "0.12.0"
   },
   "license": "FSL-1.1-MIT",
   "repository": {

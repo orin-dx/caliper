@@ -1,9 +1,9 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "entries": [
     {
       "package": "cargo/caliper-docgen",
-      "targetVersion": "0.11.0",
+      "targetVersion": "0.12.0",
       "reasons": [
         {
           "kind": "changeset"
@@ -12,7 +12,7 @@
     },
     {
       "package": "cargo/caliper-docgen-core",
-      "targetVersion": "0.11.0",
+      "targetVersion": "0.12.0",
       "reasons": [
         {
           "kind": "changeset"
@@ -21,7 +21,7 @@
     },
     {
       "package": "cargo/caliper-docgen-napi",
-      "targetVersion": "0.11.0",
+      "targetVersion": "0.12.0",
       "reasons": [
         {
           "kind": "changeset"
@@ -30,7 +30,7 @@
     },
     {
       "package": "cargo/caliper-docgen-semantic",
-      "targetVersion": "0.5.0",
+      "targetVersion": "0.6.0",
       "reasons": [
         {
           "kind": "changeset"
@@ -39,7 +39,7 @@
     },
     {
       "package": "npm/caliper-docgen",
-      "targetVersion": "0.11.0",
+      "targetVersion": "0.12.0",
       "reasons": [
         {
           "kind": "changeset"
@@ -48,7 +48,7 @@
     },
     {
       "package": "npm/caliper-docgen-napi",
-      "targetVersion": "0.11.0",
+      "targetVersion": "0.12.0",
       "reasons": [
         {
           "kind": "changeset"
@@ -57,7 +57,7 @@
     },
     {
       "package": "npm/caliper-docgen-storybook",
-      "targetVersion": "0.11.0",
+      "targetVersion": "0.12.0",
       "reasons": [
         {
           "kind": "changeset"
@@ -66,14 +66,46 @@
     },
     {
       "package": "npm/caliper-docgen-vite-plugin",
-      "targetVersion": "0.11.0",
+      "targetVersion": "0.12.0",
       "reasons": [
         {
-          "kind": "fixedGroup",
-          "groupId": "napi-and-binding"
+          "kind": "changeset"
         }
       ]
     }
   ],
-  "digest": "546ab248a5226ac4dfc1a521be59766757a0372f7cb18c83383ac24f3191754e"
+  "consumedChangesets": [
+    ".changeset/checker-bounds-converted-type-size.md",
+    ".changeset/cli-and-packaging-fixes.md",
+    ".changeset/cli-config-security-and-atomic-out.md",
+    ".changeset/collapse-large-sources-by-default.md",
+    ".changeset/converter-memo-interning.md",
+    ".changeset/core-watch-cache-and-enum-deltas.md",
+    ".changeset/degraded-results-are-not-kept.md",
+    ".changeset/enum-unknown-member-values.md",
+    ".changeset/extract-heap-budget.md",
+    ".changeset/factory-own-props.md",
+    ".changeset/heap-meter-below-zero.md",
+    ".changeset/instantiation-without-second-program.md",
+    ".changeset/jsx-evidence-in-extractor.md",
+    ".changeset/keep-own-props-beside-collapsed-sources.md",
+    ".changeset/lazy-session-reports-run-wide-output.md",
+    ".changeset/lexical-scope-isolation.md",
+    ".changeset/list-props-by-usage.md",
+    ".changeset/outer-layers-async-and-hardening.md",
+    ".changeset/private-member-names.md",
+    ".changeset/probe-file-diagnostics.md",
+    ".changeset/relevance-output.md",
+    ".changeset/resolver-scoping-and-discovery.md",
+    ".changeset/resolver-semantic-correctness.md",
+    ".changeset/rust-1-100.md",
+    ".changeset/scheduler-addon-wiring.md",
+    ".changeset/scheduler-priority-and-cancel.md",
+    ".changeset/semantic-config-and-ambient-roots.md",
+    ".changeset/serde-json-advisories.md",
+    ".changeset/skip-converting-collapsed-layer-props.md",
+    ".changeset/structural-parity-utility-and-generics.md",
+    ".changeset/vite-and-storybook-fixes.md"
+  ],
+  "digest": "f20f2735435a784acff46da03dbc9758ffd7f8694089674ad185089b20583fd5"
 }
