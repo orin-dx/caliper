@@ -136,12 +136,12 @@ fn stamp_like(path: &Utf8Path, recorded: Option<&Stamp>) -> Stamp {
     Stamp::Present { modified, len: meta.len(), hash }
 }
 
-/// `stamp` as the next comparison should find it recorded: a hash only tells apart edits that leave the modification
-/// time as it was, and an edit to a file older than [`MTIME_GRANULARITY`] always moves it. Kept past that point, the
-/// hash would make every later call read the file again for nothing.
-fn settled(stamp: Stamp) -> Stamp {
+/// `stamp` as the next comparison should find it recorded. A hash only tells apart edits that leave the modification
+/// time as it was, and an edit to a file older than [`MTIME_GRANULARITY`] at `checked_at`, which is no later than the
+/// stat, always moves it. Kept past that point, the hash would make every later call read the file again for nothing.
+fn settled(stamp: Stamp, checked_at: SystemTime) -> Stamp {
     match stamp {
-        Stamp::Present { modified, len, hash: Some(_) } if modified + MTIME_GRANULARITY < SystemTime::now() => {
+        Stamp::Present { modified, len, hash: Some(_) } if modified + MTIME_GRANULARITY < checked_at => {
             Stamp::Present { modified, len, hash: None }
         }
         stamp => stamp,
@@ -738,6 +738,8 @@ impl WatchSession {
             let revision = self.cold(&mut writer, 1);
             return output_delta(&empty_output(), &revision.output, revision.id, start);
         };
+        // Before any stat, so a stamp is only settled by a clock reading no later than its stat.
+        let checked_at = SystemTime::now();
         let recorded = match writer.stamps.take() {
             Some(stamps) => stamps,
             None => self.record(&current, writer.built_at),
@@ -768,7 +770,7 @@ impl WatchSession {
         let mut changed = Vec::new();
         for (path, now) in fresh {
             match files.get_mut(&path) {
-                Some(recorded) if *recorded == now => *recorded = settled(now),
+                Some(recorded) if *recorded == now => *recorded = settled(now, checked_at),
                 _ => changed.push((path, now)),
             }
         }
@@ -783,13 +785,13 @@ impl WatchSession {
                 applied.push(path.clone());
             }
             if next.source_files().contains(&path) {
-                files.insert(path, settled(now));
+                files.insert(path, settled(now, checked_at));
             } else {
                 files.remove(&path);
             }
         }
         let (mut dirs, mut configs) = (dirs, configs);
-        dirs.values_mut().chain(configs.values_mut()).for_each(|stamp| *stamp = settled(*stamp));
+        dirs.values_mut().chain(configs.values_mut()).for_each(|stamp| *stamp = settled(*stamp, checked_at));
         writer.stamps = Some(Stamps { files, dirs, configs, inner_configs });
         if next.id == current.id {
             return unchanged(current.id);

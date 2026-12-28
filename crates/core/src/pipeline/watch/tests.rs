@@ -2049,7 +2049,8 @@ fn enum_only_edit_surfaces_in_serialized_delta_and_matches_snapshot_replay() {
 }
 
 /// A file whose parse panics degrades, in an edit as in a cold run, to a per-file diagnostic: the session keeps its
-/// other components and the file declares nothing (sibling of `a_panic_during_parse_phase_degrades_to_a_diagnostic_not_a_crash`).
+/// other components and the file declares nothing (sibling of
+/// `a_panic_during_parse_phase_degrades_to_a_diagnostic_not_a_crash`).
 #[test]
 fn an_edit_whose_parse_panics_degrades_to_a_diagnostic_in_both_modes() {
     for lazy in [false, true] {
