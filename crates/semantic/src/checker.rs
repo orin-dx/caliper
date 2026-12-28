@@ -35,6 +35,7 @@ use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
 use camino::{Utf8Path, Utf8PathBuf};
+use rustc_hash::FxHashSet;
 use serde_json::Value;
 use serde_json::value::RawValue;
 use tokio::sync::oneshot;
@@ -193,26 +194,143 @@ pub(crate) fn arena_mib() -> Option<u64> {
     None
 }
 
-/// The deepest bracket nesting of `text`: `(`, `[` and `{` counted together and `<` apart, each closer taking a level
-/// off (never below zero). A nested type or expression written with brackets is a level of the parser's recursion, so
-/// this bounds how deep a file makes it recurse. Brackets in strings and comments count too, which can only raise the
-/// number. Angles are counted apart because the `>` of every `=>` closes one.
+/// Estimates the worst-case parser recursion depth of `text` in a single linear pass: `(`, `[` and `{` counted
+/// together, `<` apart, template `${...}` interpolations tracked on top of brackets, chained conditional `?` tracked
+/// per bracket depth (skipping `??`, `?.` and optional markers such as `?:`), and consecutive unary/postfix operator
+/// runs (`!`, `~`, `+`, `-`, `typeof`, `void`, `delete`, `await`, `keyof`, `readonly`, `unique`). Line/block comments
+/// and single-line quoted strings are skipped so prose and banners do not trigger false positives; angles are counted
+/// apart because the `>` of every `=>` closes one.
 pub(crate) fn nesting(text: &str) -> usize {
-    let (mut brackets, mut angles, mut deepest) = (0usize, 0usize, 0usize);
-    for byte in text.bytes() {
-        match byte {
-            b'(' | b'[' | b'{' => {
-                brackets += 1;
-                deepest = deepest.max(brackets);
+    let bytes = text.as_bytes();
+    let (mut brackets, mut angles, mut unary_run, mut deepest) = (0usize, 0usize, 0usize, 0usize);
+    let mut conds: Vec<usize> = vec![0];
+    let mut template_opens: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if byte.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        // Skip line and block comments (`// ... \n`, `/* ... */`).
+        if byte == b'/' && i + 1 < bytes.len() {
+            match bytes[i + 1] {
+                b'/' => {
+                    i += 2;
+                    while i < bytes.len() && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                    continue;
+                }
+                b'*' => {
+                    i += 2;
+                    while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                        i += 1;
+                    }
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                _ => {}
             }
-            b')' | b']' | b'}' => brackets = brackets.saturating_sub(1),
+        }
+        // Skip single-line `'...'` and `"..."` literals, stopping at unescaped newlines so an apostrophe in JSX text
+        // cannot consume the rest of the file.
+        if byte == b'"' || byte == b'\'' {
+            unary_run = 0;
+            let quote = byte;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                if bytes[i] == b'\n' {
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$') {
+                i += 1;
+            }
+            match &bytes[start..i] {
+                b"typeof" | b"void" | b"delete" | b"await" | b"keyof" | b"readonly" | b"unique" => {
+                    unary_run += 1;
+                    deepest = deepest.max(unary_run);
+                }
+                _ => unary_run = 0,
+            }
+            continue;
+        }
+        match byte {
+            b'!' | b'~' | b'+' | b'-' => {
+                unary_run += 1;
+                deepest = deepest.max(unary_run);
+            }
+            b'(' | b'[' | b'{' => {
+                unary_run = 0;
+                brackets += 1;
+                conds.push(0);
+                if byte == b'{' && i > 0 && bytes[i - 1] == b'$' {
+                    template_opens.push(brackets);
+                }
+                deepest = deepest.max(brackets + template_opens.len());
+            }
+            b')' | b']' | b'}' => {
+                unary_run = 0;
+                if byte == b'}' && template_opens.last() == Some(&brackets) {
+                    template_opens.pop();
+                }
+                brackets = brackets.saturating_sub(1);
+                if conds.len() > 1 {
+                    conds.pop();
+                }
+                while template_opens.last().is_some_and(|&depth| depth > brackets) {
+                    template_opens.pop();
+                }
+            }
             b'<' => {
+                unary_run = 0;
                 angles += 1;
                 deepest = deepest.max(angles);
             }
-            b'>' => angles = angles.saturating_sub(1),
-            _ => {}
+            b'>' => {
+                unary_run = 0;
+                angles = angles.saturating_sub(1);
+            }
+            b';' | b',' => {
+                unary_run = 0;
+                if let Some(top) = conds.last_mut() {
+                    *top = 0;
+                }
+            }
+            b'?' => {
+                unary_run = 0;
+                let prev = i.checked_sub(1).map(|p| bytes[p]);
+                let next = bytes.get(i + 1).copied();
+                let skip = prev == Some(b'?')
+                    || next == Some(b'?')
+                    || next == Some(b'.')
+                    || matches!(
+                        bytes[i + 1..].iter().copied().find(|b| !b.is_ascii_whitespace()),
+                        Some(b':' | b',' | b')' | b']' | b';' | b'=')
+                    );
+                if !skip && let Some(top) = conds.last_mut() {
+                    *top += 1;
+                    deepest = deepest.max(brackets + *top);
+                }
+            }
+            _ => unary_run = 0,
         }
+        i += 1;
     }
     deepest
 }
@@ -225,9 +343,12 @@ enum Job {
     Stop,
 }
 
-/// Work for a lane's thread, given the session to ask in place.
+/// Work closure executed on a lane thread with in-place session access and the lane's persistent runtime.
+type RunWork = Box<dyn FnOnce(Arc<dyn Ask>, &tokio::runtime::Runtime) + Send>;
+
+/// Work for a lane's thread, given the session to ask in place and the lane's persistent async runtime.
 struct Run {
-    work: Box<dyn FnOnce(Arc<dyn Ask>) + Send>,
+    work: RunWork,
     progress: Arc<Progress>,
 }
 
@@ -306,16 +427,16 @@ impl Client {
     pub(crate) async fn run_on_thread<T: Send + 'static>(
         &self,
         deadline: Duration,
-        work: impl FnOnce(Client) -> T + Send + 'static,
+        work: impl FnOnce(Client, &tokio::runtime::Runtime) -> T + Send + 'static,
     ) -> Result<T, RequestError> {
         let progress =
             Arc::new(Progress { since: Mutex::new(Some((Instant::now(), "run"))), cancelled: AtomicBool::new(false) });
         let abandon = Abandon(progress.clone());
         let (reply, mut answer) = oneshot::channel();
         let (lanes, lane, project_root) = (self.lanes.clone(), self.lane, self.project_root.clone());
-        let work: Box<dyn FnOnce(Arc<dyn Ask>) + Send> = Box::new(move |in_place| {
+        let work: RunWork = Box::new(move |in_place, runtime| {
             let client = Client { lanes, lane, in_place: Some(in_place), project_root };
-            reply.send(work(client)).ok();
+            reply.send(work(client, runtime)).ok();
         });
         let Some(jobs) = self.lanes.get(self.lane % self.lanes.len().max(1)) else {
             return Err(RequestError::Closed);
@@ -413,21 +534,78 @@ fn snapshot_made(method: &str, answer: &str) -> Option<u64> {
     serde_json::from_str::<Value>(answer).ok()?.get("snapshot")?.as_u64()
 }
 
+/// Refusals and active non-snapshot lanes guarded by one lock so entering, leaving, and draining are atomic.
+#[derive(Default)]
+struct RefusalState {
+    /// Files nested past [`MAX_NESTING`] the session was refused, tagged with the calling thread's id.
+    refused: Vec<(ThreadId, String, usize)>,
+    /// Lane threads currently inside a non-snapshot request, so one lane does not drain another's helper refusals.
+    active_lanes: FxHashSet<ThreadId>,
+}
+
 /// A `tsrs` session over the disk, where every file is measured before the session reads it.
 struct TsrsSession {
     session: Arc<Session>,
-    /// The files nested past [`MAX_NESTING`] the session was refused, with their depth (see [`TsrsSession::answer`]).
-    refused: Arc<Mutex<Vec<(String, usize)>>>,
-    /// Held alone by a request that builds a snapshot, and shared by every other, across the lanes.
+    refusals: Arc<Mutex<RefusalState>>,
+    /// Held alone by file-reading requests (`createSnapshot`, `updateSnapshot`, `parseConfigFile`), and shared by
+    /// every other request across the lanes.
     building: RwLock<()>,
+}
+
+/// Removes a lane thread from `active_lanes` and drains its refusals even if `handle_request` unwinds.
+struct ActiveLane<'a> {
+    refusals: &'a Mutex<RefusalState>,
+    tid: ThreadId,
+    left: bool,
+}
+
+impl<'a> ActiveLane<'a> {
+    fn enter(refusals: &'a Mutex<RefusalState>, tid: ThreadId) -> Self {
+        refusals.lock().unwrap_or_else(std::sync::PoisonError::into_inner).active_lanes.insert(tid);
+        Self { refusals, tid, left: false }
+    }
+
+    fn leave_and_drain(mut self) -> Option<(String, usize)> {
+        self.left = true;
+        drain_for_lane(self.refusals, self.tid)
+    }
+}
+
+impl Drop for ActiveLane<'_> {
+    fn drop(&mut self) {
+        if !self.left {
+            let _ = drain_for_lane(self.refusals, self.tid);
+        }
+    }
+}
+
+/// Atomically leaves `active_lanes` for `tid` and drains its own refusals; non-lane helper refusals are drained only
+/// once no other lane remains active so concurrent lanes never steal each other's refusals.
+fn drain_for_lane(refusals: &Mutex<RefusalState>, tid: ThreadId) -> Option<(String, usize)> {
+    let mut state = refusals.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    state.active_lanes.remove(&tid);
+    let all_idle = state.active_lanes.is_empty();
+    let mut found = None;
+    state.refused.retain(|(recorded_tid, file, depth)| {
+        let mine = *recorded_tid == tid || all_idle;
+        if mine {
+            if found.is_none() {
+                found = Some((file.clone(), *depth));
+            }
+            false
+        } else {
+            true
+        }
+    });
+    found
 }
 
 impl TsrsSession {
     /// With `reads`, every question the session asks of the disk is noted there ([`crate::kept`]) with the answer the
     /// session got; a file refused for its nesting also spoils the notes, so a run that met one keeps no answer.
     fn open(cwd: String, reads: Option<Arc<Reads>>) -> TsrsSession {
-        let refused: Arc<Mutex<Vec<(String, usize)>>> = Arc::default();
-        let noted = Arc::clone(&refused);
+        let refusals: Arc<Mutex<RefusalState>> = Arc::default();
+        let noted = Arc::clone(&refusals);
         let spoiled = reads.clone();
         let measured = wrapvfs::wrap(
             osvfs::fs(),
@@ -438,7 +616,11 @@ impl TsrsSession {
                     if depth <= MAX_NESTING {
                         return Some(text);
                     }
-                    noted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((path.to_string(), depth));
+                    noted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).refused.push((
+                        std::thread::current().id(),
+                        path.to_string(),
+                        depth,
+                    ));
                     if let Some(reads) = &spoiled {
                         reads.spoil();
                     }
@@ -454,29 +636,34 @@ impl TsrsSession {
             None => Arc::new(bundled::wrap_fs(measured)),
         };
         let session = Session::new(SessionOptions::new(cwd, bundled::lib_path(), fs, false));
-        TsrsSession { session, refused, building: RwLock::new(()) }
+        TsrsSession { session, refusals, building: RwLock::new(()) }
     }
 
-    fn refused(&self) -> std::sync::MutexGuard<'_, Vec<(String, usize)>> {
-        self.refused.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Answers one request and the refusals it met. A request that builds a snapshot (the ones that read files) has
-    /// the session to itself among the lanes, so a refusal noted meanwhile is its own; it clears the list before and
-    /// takes it after. Any other request runs beside the others and only looks: a refusal one of them met (a file read
-    /// late) fails every request that sees it, until the next snapshot is built.
+    /// Answers one request and the refusals it met. File-reading requests (`createSnapshot`, `updateSnapshot`,
+    /// `parseConfigFile`) hold `building.write()` exclusively across lanes so every refusal recorded during them
+    /// belongs to them. Other requests atomically track `active_lanes` and drain only their own refusals (and helper
+    /// refusals only once all lanes are idle), so one refused file never poisons subsequent requests.
     fn answer(&self, method: &str, params: &[u8]) -> (tsrs_api::ApiResult<Response>, Option<(String, usize)>) {
-        if matches!(method, "createSnapshot" | "updateSnapshot") {
+        if matches!(method, "createSnapshot" | "updateSnapshot" | "parseConfigFile") {
             let _alone = self.building.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.refused().clear();
+            self.refusals.lock().unwrap_or_else(std::sync::PoisonError::into_inner).refused.clear();
             let answered = self.session.handle_request(method, params);
-            let refused = std::mem::take(&mut *self.refused()).into_iter().next();
+            let refused =
+                std::mem::take(&mut self.refusals.lock().unwrap_or_else(std::sync::PoisonError::into_inner).refused)
+                    .into_iter()
+                    .next()
+                    .map(|(_, file, depth)| (file, depth));
             (answered, refused)
+        } else if method == "release" {
+            let _beside = self.building.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+            (self.session.handle_request(method, params), None)
         } else {
             let _beside = self.building.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let tid = std::thread::current().id();
+            let active = ActiveLane::enter(&self.refusals, tid);
             let answered = self.session.handle_request(method, params);
-            let refused = self.refused().first().cloned();
-            (answered, refused)
+            let found = active.leave_and_drain();
+            (answered, found)
         }
     }
 }
@@ -491,7 +678,7 @@ impl Served for TsrsSession {
                 self.discard(method, text);
             }
             let message = format!(
-                "{file} nests brackets {depth} deep, more than the {MAX_NESTING} the built-in checker reads without \
+                "{file} nests syntax {depth} deep, more than the {MAX_NESTING} the built-in checker reads without \
                  risking a stack overflow; its components keep their structural answer"
             );
             return Err(Failure { message, panicked: false });
@@ -540,8 +727,13 @@ fn serve<S: Served + Send + Sync + 'static>(
         return;
     };
     for (index, queue) in queues.enumerate() {
-        let lane =
-            Lane { session: session.clone(), ended: ended.clone(), left: left.clone(), _closing: closing.clone() };
+        let lane = Lane {
+            session: session.clone(),
+            ended: ended.clone(),
+            left: left.clone(),
+            _closing: closing.clone(),
+            runtime: None,
+        };
         let spawned = std::thread::Builder::new()
             .name(format!("caliper-checker-{}", index + 1))
             .stack_size(CHECKER_STACK_BYTES)
@@ -551,7 +743,7 @@ fn serve<S: Served + Send + Sync + 'static>(
             left.fetch_sub(1, Ordering::AcqRel);
         }
     }
-    Lane { session, ended, left, _closing: closing }.answer(&own);
+    Lane { session, ended, left, _closing: closing, runtime: None }.answer(&own);
 }
 
 /// The message of a request a lane refuses because a panic unwound through the session.
@@ -620,12 +812,15 @@ struct Lane<S> {
     left: Arc<AtomicUsize>,
     /// Dropped as the thread leaves: [`Backend::closed`] disconnects once every thread has.
     _closing: mpsc::Sender<()>,
+    /// Persistent single-threaded runtime built lazily on the first [`Job::Run`] so `OnDemand` does not create and
+    /// drop an async runtime on every request.
+    runtime: Option<tokio::runtime::Runtime>,
 }
 
 impl<S: Served + Send + Sync + 'static> Lane<S> {
     /// The requests of `queue` in turn, until the thread is stopped, every sender is gone, or a panic unwound through
     /// the session on any thread. A panic is caught here too, should one escape `tsrs`'s own catch.
-    fn answer(self, queue: &mpsc::Receiver<Job>) {
+    fn answer(mut self, queue: &mpsc::Receiver<Job>) {
         for job in queue {
             let asked = match job {
                 Job::Request(asked) => asked,
@@ -681,10 +876,20 @@ impl<S: Served + Send + Sync + 'static> Lane<S> {
     /// Runs work on this thread, its requests answered in place; whether the lane goes on answering (no panic unwound
     /// through the session meanwhile). Work whose caller stopped waiting is not started; a panic in the work itself is
     /// caught, and its caller learns of it as of a stopped checker.
-    fn run(&self, Run { work, progress }: Run) -> bool {
+    fn run(&mut self, Run { work, progress }: Run) -> bool {
         if progress.cancelled.load(Ordering::Acquire) {
             return true;
         }
+        let runtime = match self.runtime.as_ref() {
+            Some(runtime) => runtime,
+            None => match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                Ok(runtime) => self.runtime.insert(runtime),
+                Err(error) => {
+                    tracing::warn!(%error, "could not start an async runtime on the checker thread");
+                    return true;
+                }
+            },
+        };
         progress.set(None);
         let in_place = Arc::new(InPlace {
             session: self.session.clone(),
@@ -694,7 +899,7 @@ impl<S: Served + Send + Sync + 'static> Lane<S> {
             left: AtomicBool::new(false),
         });
         let asked: Arc<dyn Ask> = in_place.clone();
-        if catch_unwind(AssertUnwindSafe(|| work(asked))).is_err() {
+        if catch_unwind(AssertUnwindSafe(|| work(asked, runtime))).is_err() {
             tracing::warn!("work on the built-in checker's thread panicked; the checker keeps answering");
         }
         !in_place.left.load(Ordering::Acquire) && !self.ended.load(Ordering::Acquire)
@@ -966,6 +1171,137 @@ mod tests {
         assert_eq!(nesting(&format!("{}x{}", "{ a: ".repeat(30), " }".repeat(30))), 30);
     }
 
+    #[test]
+    fn nesting_guards_conditionals_templates_and_unary_runs_without_false_positives() {
+        let over = MAX_NESTING + 1;
+        // Chained and nested ternaries, and conditional types.
+        assert!(nesting(&format!("{}0", "a ? 1 : ".repeat(over))) > MAX_NESTING);
+        assert!(nesting(&format!("{}1{}", "a ? ".repeat(over), " : 0".repeat(over))) > MAX_NESTING);
+        assert!(nesting(&format!("type T = {}never;", "A extends B ? 1 : ".repeat(over))) > MAX_NESTING);
+
+        // Deeply nested template `${...}` interpolations.
+        let tmpl_over = MAX_NESTING / 2 + 1;
+        assert!(nesting(&format!("{}0{}", "`${".repeat(tmpl_over), "}`".repeat(tmpl_over))) > MAX_NESTING);
+
+        // Excessive consecutive prefix/postfix unary runs.
+        assert!(nesting(&format!("{}x", "!".repeat(over))) > MAX_NESTING);
+        assert!(nesting(&format!("x{}", "!".repeat(over))) > MAX_NESTING);
+        assert!(nesting(&format!("{}1", "- ".repeat(over))) > MAX_NESTING);
+        assert!(nesting(&format!("{}x", "typeof ".repeat(over))) > MAX_NESTING);
+        assert!(nesting(&format!("type T = {}X;", "keyof ".repeat(over))) > MAX_NESTING);
+
+        // Realistic large TS/TSX patterns must not false-positive.
+        let opt_props = format!("interface Big {{\n{}}}", "  prop?: string;\n".repeat(over));
+        assert_eq!(nesting(&opt_props), 1);
+        let spaced_opt = format!("interface Big {{\n{}}}", "  prop? : string;\n".repeat(over));
+        assert_eq!(nesting(&spaced_opt), 1);
+        let opt_chain = format!("const x = a{};", "?.b".repeat(over));
+        assert_eq!(nesting(&opt_chain), 0);
+        let nullish = format!("const x = a{};", " ?? b".repeat(over));
+        assert_eq!(nesting(&nullish), 0);
+        let obj_ternaries = format!("const o = {{\n{}}};", "  k: a ? 1 : 2,\n".repeat(over));
+        assert_eq!(nesting(&obj_ternaries), 2);
+        let stmt_ternaries = "const x = a ? 1 : 2;\n".repeat(over);
+        assert_eq!(nesting(&stmt_ternaries), 1);
+        let flat_template = format!("`{}`", "${x}".repeat(over));
+        assert_eq!(nesting(&flat_template), 2);
+        let ident_prefix = "_typeof ".repeat(over);
+        assert_eq!(nesting(&ident_prefix), 0);
+        // Comments and single-line strings are skipped so banners or prose do not false-positive.
+        let banner_comment =
+            format!("// {}\n/* {} */\nconst s = \"{}\";\n", "!".repeat(over), "(".repeat(over), "-".repeat(over));
+        assert_eq!(nesting(&banner_comment), 0);
+        // An apostrophe in JSX text stops at the newline and cannot hide real nesting on the following line.
+        let jsx_then_deep = format!(
+            "const x = <p>Don't panic</p>;\nexport type D = {}string{};\n",
+            "{ a: ".repeat(over),
+            " }".repeat(over)
+        );
+        assert!(nesting(&jsx_then_deep) > MAX_NESTING);
+    }
+
+    /// A non-snapshot request (`parseConfigFile`) that hits `MAX_NESTING` fails only that request and drains its
+    /// refusal; subsequent non-snapshot requests (`parseConfigFile`, `getSymbolOfSourceFile`, `release`) on the same
+    /// session succeed without rebuilding a snapshot.
+    #[test]
+    fn a_non_snapshot_request_hitting_max_nesting_does_not_poison_the_session() {
+        let runtime = runtime();
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8Path::from_path(dir.path()).unwrap().canonicalize_utf8().unwrap();
+        let shallow = root.join("shallow.ts");
+        std::fs::write(&shallow, "export const n = 1;\n").unwrap();
+        let good_cfg = root.join("tsconfig.good.json");
+        std::fs::write(&good_cfg, r#"{ "compilerOptions": { "strict": true } }"#).unwrap();
+        let deep_cfg = root.join("tsconfig.deep.json");
+        let depth = MAX_NESTING + 1;
+        std::fs::write(&deep_cfg, format!("{}{}", "{".repeat(depth), "}".repeat(depth))).unwrap();
+
+        let checker = Backend::start(&root, 1).unwrap();
+        let client = checker.client();
+        let scope = runtime.block_on(program_on_disk(&client, &shallow)).unwrap();
+
+        // Non-snapshot request that reads a file past MAX_NESTING.
+        let refused = runtime.block_on(ask(&client, "parseConfigFile", json!({ "file": deep_cfg })));
+        match refused {
+            Err(RequestError::Rejected(message)) => {
+                assert!(message.contains(deep_cfg.as_str()) && message.contains(&depth.to_string()), "{message}");
+            }
+            other => panic!("expected deep tsconfig refused, got {other:?}"),
+        }
+
+        // Subsequent non-snapshot requests on the same session must NOT be poisoned.
+        let parsed = runtime.block_on(ask(&client, "parseConfigFile", json!({ "file": good_cfg }))).unwrap();
+        assert_eq!(parsed["options"]["strict"], json!(true));
+        let symbol = runtime
+            .block_on(ask(
+                &client,
+                "getSymbolOfSourceFile",
+                json!({ "snapshot": scope["snapshot"], "project": scope["project"], "file": shallow }),
+            ))
+            .unwrap();
+        assert!(symbol["reference"].is_object() || symbol["reference"].is_string(), "{symbol}");
+        let released = runtime.block_on(ask(&client, "release", json!({ "snapshot": scope["snapshot"] })));
+        assert!(released.is_ok(), "{released:?}");
+        assert!(checker.is_alive());
+        runtime.block_on(checker.shutdown());
+    }
+
+    /// Concurrent lanes never steal a non-lane helper thread's refusal while another lane is active, the last lane to
+    /// leave drains any helper refusal so it cannot stick, and dropping `ActiveLane` on unwind drains its lane's own
+    /// refusal without leaking.
+    #[test]
+    fn active_lane_refusal_draining_is_atomic_and_unwind_safe() {
+        let refusals = Arc::new(Mutex::new(RefusalState::default()));
+        let helper_tid = std::thread::spawn(|| std::thread::current().id()).join().unwrap();
+        let lane_b_tid = std::thread::spawn(|| std::thread::current().id()).join().unwrap();
+        let lane_a_tid = std::thread::current().id();
+
+        let lane_a = ActiveLane::enter(&refusals, lane_a_tid);
+        let lane_b = ActiveLane::enter(&refusals, lane_b_tid);
+        {
+            let mut state = refusals.lock().unwrap();
+            state.refused.push((helper_tid, "helper.ts".to_string(), MAX_NESTING + 1));
+            state.refused.push((lane_a_tid, "lane_a.ts".to_string(), MAX_NESTING + 2));
+        }
+
+        // Lane A leaves while Lane B is still active: takes only Lane A's refusal, leaves `helper.ts` for Lane B.
+        assert_eq!(lane_a.leave_and_drain(), Some(("lane_a.ts".to_string(), MAX_NESTING + 2)));
+        assert_eq!(refusals.lock().unwrap().refused.len(), 1);
+
+        // Lane B leaves (all lanes now idle): drains `helper.ts` so nothing stays sticky.
+        assert_eq!(lane_b.leave_and_drain(), Some(("helper.ts".to_string(), MAX_NESTING + 1)));
+        assert!(refusals.lock().unwrap().refused.is_empty());
+
+        // Dropping `ActiveLane` without calling `leave_and_drain` (unwind path) removes the lane and drains its entry.
+        {
+            let _unwinding = ActiveLane::enter(&refusals, lane_a_tid);
+            refusals.lock().unwrap().refused.push((lane_a_tid, "unwind.ts".to_string(), MAX_NESTING + 3));
+        }
+        let state = refusals.lock().unwrap();
+        assert!(state.active_lanes.is_empty());
+        assert!(state.refused.is_empty());
+    }
+
     /// A snapshot a refused request made is released before the error goes back, since its id never reaches the caller,
     /// who could not release it: a refused `createSnapshot` or `updateSnapshot` leaves nothing behind. Snapshot ids are
     /// numbered in order, so the refused ones lie between the snapshots that were answered; releasing one of them again
@@ -1042,7 +1378,7 @@ mod tests {
             Err(RequestError::Rejected(message)) => assert_eq!(
                 message,
                 format!(
-                    "{deep} nests brackets {depth} deep, more than the {MAX_NESTING} the built-in checker reads \
+                    "{deep} nests syntax {depth} deep, more than the {MAX_NESTING} the built-in checker reads \
                      without risking a stack overflow; its components keep their structural answer"
                 )
             ),
@@ -1171,8 +1507,7 @@ mod tests {
         deadline: Duration,
         methods: &'static [&'static str],
     ) -> Result<Vec<Result<Value, String>>, RequestError> {
-        runtime.block_on(client.run_on_thread(deadline, move |client| {
-            let here = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(client.run_on_thread(deadline, move |client, here| {
             let mut answers = Vec::new();
             for method in methods {
                 let answered = here.block_on(client.request_raw(method, b"null".to_vec(), Duration::from_secs(60)));
@@ -1229,8 +1564,7 @@ mod tests {
 
         let late = on_thread(&runtime, &client, Duration::from_millis(50), &["hold", "ping", "release"]);
         let (answered, finished) = mpsc::channel();
-        let work = client.run_on_thread(Duration::from_secs(5), move |client| {
-            let here = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let work = client.run_on_thread(Duration::from_secs(5), move |client, here| {
             let answers: Vec<_> = ["ping", "release"]
                 .into_iter()
                 .map(|method| {
@@ -1241,7 +1575,7 @@ mod tests {
         });
         drop(gate);
         let next = runtime.block_on(work);
-        let panicked = runtime.block_on(client.run_on_thread(Duration::from_secs(5), |_| panic!("a converter bug")));
+        let panicked = runtime.block_on(client.run_on_thread(Duration::from_secs(5), |_, _| panic!("a converter bug")));
         let after = runtime.block_on(ask(&client, "ping", Value::Null));
 
         match late {

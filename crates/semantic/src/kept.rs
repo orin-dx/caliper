@@ -13,16 +13,17 @@
 //! A question answered two ways in one run (a file edited while the checker read it) keeps nothing, and so does a run
 //! that reports a diagnostic (a checker that did not start, a request that timed out).
 
-use std::io::Cursor;
+use std::hash::Hash;
+use std::io::{Cursor, ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use caliper_docgen_core::types::semantic::SemanticOutcome;
-use camino::Utf8Path;
-use rustc_hash::FxHashMap;
+use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
-use tsrs_vfs::{Entries, FS, FileInfo, osvfs};
+use tsrs_vfs::{Entries, FS, FileInfo, bundled, osvfs};
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::SemanticRequest;
@@ -31,7 +32,7 @@ use crate::SemanticRequest;
 pub(crate) const FILE: &str = "checker-answers.msgpack";
 
 /// Bump when the file's layout changes in a way the fingerprint would not show.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// The largest kept answer read back: `gate-large`'s is about 10 MB.
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
@@ -87,6 +88,17 @@ impl Reads {
 }
 
 impl Question {
+    fn path(&self) -> &str {
+        match self {
+            Question::FileExists(path)
+            | Question::ReadFile(path)
+            | Question::DirectoryExists(path)
+            | Question::Entries(path)
+            | Question::Stat(path)
+            | Question::Realpath(path) => path,
+        }
+    }
+
     fn cmp_key(&self) -> (u8, &str) {
         match self {
             Question::FileExists(path) => (0, path),
@@ -98,16 +110,218 @@ impl Question {
         }
     }
 
-    /// The digest of what `fs` answers to this question now.
-    fn answer(&self, fs: &dyn FS) -> u128 {
+    /// The digest of what `fs` answers to this question now, rejecting non-regular files before reading.
+    fn answer_checked(&self, fs: &dyn FS) -> Option<u128> {
         match self {
-            Question::FileExists(path) => flag(fs.file_exists(path)),
-            Question::ReadFile(path) => text(fs.read_file(path).as_deref()),
-            Question::DirectoryExists(path) => flag(fs.directory_exists(path)),
-            Question::Entries(path) => entries(&fs.get_accessible_entries(path)),
-            Question::Stat(path) => stat(fs.stat(path).as_ref()),
-            Question::Realpath(path) => text(Some(&fs.realpath(path))),
+            Question::FileExists(path) => Some(flag(fs.file_exists(path))),
+            Question::ReadFile(path) => safe_read_file(path).map(|contents| text(contents.as_deref())),
+            Question::DirectoryExists(path) => Some(flag(fs.directory_exists(path))),
+            Question::Entries(path) => Some(entries(&fs.get_accessible_entries(path))),
+            Question::Stat(path) => Some(stat(fs.stat(path).as_ref())),
+            Question::Realpath(path) => Some(text(Some(&fs.realpath(path)))),
         }
+    }
+}
+
+/// Opens `path` without blocking on FIFOs (`O_NONBLOCK` on Unix), verifies the opened descriptor refers to a regular
+/// file no larger than [`MAX_BYTES`], and reads at most `MAX_BYTES + 1` bytes. Returns `Some(None)` if `path` does not
+/// exist or traverses a non-directory component (matching `osvfs::fs().read_file`), `Some(Some(text))` for a valid
+/// regular UTF-8 file, and `None` to reject non-regular files, oversized files, or I/O errors.
+fn safe_read_file(path: &str) -> Option<Option<String>> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => return Some(None),
+        Err(_) => return None,
+    };
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return None;
+    }
+    String::from_utf8(bytes).ok().map(Some)
+}
+
+/// Reads the cache file itself via an open descriptor (`O_NOFOLLOW | O_NONBLOCK` on Unix), verifying `is_file()` and
+/// bounding reads to `MAX_BYTES + 1` bytes to eliminate TOCTOU on symlinks, FIFOs, and device files like `/dev/zero`.
+fn read_cache_file(file: &Utf8Path) -> Option<Vec<u8>> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let handle = options.open(file).ok()?;
+    let meta = handle.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    handle.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return None;
+    }
+    Some(bytes)
+}
+
+/// Strips the Windows verbatim prefix (`\\?\` or `\\?\UNC\`) so canonicalized roots compare equal to `tsrs_vfs` paths.
+fn strip_verbatim(path: &Utf8Path) -> Utf8PathBuf {
+    let raw = path.as_str();
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        Utf8PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        Utf8PathBuf::from(rest)
+    } else {
+        path.to_owned()
+    }
+}
+
+/// Lexically resolves `.` and `..` components and strips any Windows verbatim prefix.
+fn normalize_path(path: &Utf8Path) -> Utf8PathBuf {
+    let stripped = strip_verbatim(path);
+    let mut out = Utf8PathBuf::new();
+    for component in stripped.components() {
+        match component {
+            Utf8Component::CurDir => {}
+            Utf8Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_str()),
+        }
+    }
+    out
+}
+
+/// Whether `package_json` is a regular file whose top-level JSON object declares `"workspaces"`.
+fn has_package_workspaces(package_json: &Utf8Path) -> bool {
+    let Ok(Some(text)) = safe_read_file(package_json.as_str()).ok_or(()) else {
+        return false;
+    };
+    serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|value| value.as_object().map(|obj| obj.contains_key("workspaces")))
+        .unwrap_or(false)
+}
+
+/// Finds the nearest enclosing monorepo/workspace root at or above `project_root`, if any.
+fn detect_workspace_root(project_root: &Utf8Path) -> Option<Utf8PathBuf> {
+    for dir in project_root.ancestors() {
+        if dir.join("pnpm-workspace.yaml").is_file()
+            || dir.join("turbo.json").is_file()
+            || dir.join(".moon/workspace.yml").is_file()
+            || dir.join(".git").exists()
+            || has_package_workspaces(&dir.join("package.json"))
+        {
+            return Some(dir.to_owned());
+        }
+    }
+    None
+}
+
+/// Path boundaries permitted for deserialized [`Question`] entries in a cached answer.
+struct AllowedRoots {
+    /// Allowed base directories (project root, enclosing workspace root if present, tsconfig's parent, and their
+    /// canonicalized forms with any Windows verbatim prefix stripped).
+    roots: Vec<Utf8PathBuf>,
+    bundled_lib: String,
+}
+
+impl AllowedRoots {
+    fn new(project_root: &Utf8Path, tsconfig: Option<&Utf8Path>) -> Self {
+        let mut roots = Vec::new();
+        let mut push = |dir: &Utf8Path| {
+            let normalized = normalize_path(dir);
+            if !roots.iter().any(|existing: &Utf8PathBuf| existing == &normalized) {
+                roots.push(normalized);
+            }
+            if let Ok(canon) = dir.canonicalize_utf8() {
+                let canon = strip_verbatim(&canon);
+                if !roots.iter().any(|existing| existing == &canon) {
+                    roots.push(canon);
+                }
+            }
+        };
+        push(project_root);
+        if let Some(workspace_root) = detect_workspace_root(project_root) {
+            push(&workspace_root);
+        }
+        if let Some(tsconfig) = tsconfig {
+            // Resolve relative tsconfig paths against `project_root`, never process CWD.
+            let resolved = if tsconfig.is_absolute() { tsconfig.to_owned() } else { project_root.join(tsconfig) };
+            let resolved = normalize_path(&resolved);
+            if let Some(dir) = resolved.parent()
+                && !dir.as_str().is_empty()
+            {
+                push(dir);
+            }
+        }
+        Self { roots, bundled_lib: bundled::lib_path() }
+    }
+
+    /// Whether `question` stays within the allowed project/workspace roots, ancestor `node_modules` directories,
+    /// ancestor `package.json` / `tsconfig*.json` manifests, ancestor directory metadata checks, or the bundled lib.
+    fn is_allowed(&self, question: &Question) -> bool {
+        let raw = question.path();
+        if raw.is_empty() || raw.contains('\0') {
+            return false;
+        }
+        if raw.starts_with(self.bundled_lib.as_str()) {
+            return !raw.split('/').any(|segment| segment == "..");
+        }
+        let stripped = strip_verbatim(Utf8Path::new(raw));
+        let path = stripped.as_path();
+        if !path.is_absolute() || path.components().any(|component| component == Utf8Component::ParentDir) {
+            return false;
+        }
+        if self.roots.iter().any(|root| path.starts_with(root)) {
+            return true;
+        }
+        if self.is_ancestor_node_modules(path) {
+            return true;
+        }
+        // TypeScript walks ancestor directories checking `package.json` (module format) and extended `tsconfig*.json`.
+        let is_ancestor_manifest = path
+            .file_name()
+            .is_some_and(|name| name == "package.json" || (name.starts_with("tsconfig") && name.ends_with(".json")));
+        if is_ancestor_manifest
+            && let Some(parent) = path.parent()
+            && self.is_ancestor_dir(parent)
+        {
+            return true;
+        }
+        // Directory/stat/realpath probes on exact ancestor directories while walking up to find `node_modules`.
+        match question {
+            Question::DirectoryExists(_) | Question::Stat(_) | Question::Realpath(_) => self.is_ancestor_dir(path),
+            Question::FileExists(_) | Question::ReadFile(_) | Question::Entries(_) => false,
+        }
+    }
+
+    /// Whether `dir` is an ancestor directory of any allowed root.
+    fn is_ancestor_dir(&self, dir: &Utf8Path) -> bool {
+        self.roots.iter().any(|root| root.starts_with(dir))
+    }
+
+    /// Whether `path` is `<ancestor>/node_modules` or underneath it for some ancestor directory of an allowed root.
+    fn is_ancestor_node_modules(&self, path: &Utf8Path) -> bool {
+        let mut prefix = Utf8PathBuf::new();
+        for component in path.components() {
+            if component.as_str() == "node_modules" && self.roots.iter().any(|root| root.starts_with(&prefix)) {
+                return true;
+            }
+            prefix.push(component.as_str());
+        }
+        false
     }
 }
 
@@ -261,77 +475,106 @@ impl Header {
     }
 }
 
+fn hash_str(hasher: &mut Xxh3, s: &str) {
+    hasher.update(&(s.len() as u64).to_le_bytes());
+    hasher.update(s.as_bytes());
+}
+
+fn hash_sorted_set<'a>(hasher: &mut Xxh3, set: &'a FxHashSet<String>, scratch: &mut Vec<&'a str>) {
+    scratch.clear();
+    scratch.extend(set.iter().map(String::as_str));
+    scratch.sort_unstable();
+    hasher.update(&(scratch.len() as u64).to_le_bytes());
+    for name in scratch.iter() {
+        hash_str(hasher, name);
+    }
+}
+
 /// A digest of everything in the request that the answer depends on: the components with all the structural pass
 /// says of them, the project root (the checker's working directory), the tsconfig's path and the query order.
 pub(crate) fn request_key(request: &SemanticRequest) -> u128 {
-    fn sorted(names: &rustc_hash::FxHashSet<String>) -> Vec<&String> {
-        let mut names: Vec<&String> = names.iter().collect();
-        names.sort();
-        names
-    }
-    let targets: Vec<_> = request
-        .targets
-        .iter()
-        .map(|target| {
-            let wanted = target.react_wanted.as_ref().map(sorted);
-            // Which props the answer converted depends on the layering, so it is part of the request: hashed, since its
-            // listed names and layer members would make the text below megabytes long on a large project.
-            let layering = {
-                use std::hash::{Hash, Hasher};
-                let mut hasher = rustc_hash::FxHasher::default();
-                target.layering.hash(&mut hasher);
-                hasher.finish()
-            };
-            (
-                (&target.key, &target.file_path, &target.display_name, &target.exports),
-                (sorted(&target.described), wanted, layering),
-            )
-        })
-        .collect();
-    let described = format!("{:?}", (&request.project_root, &request.tsconfig, targets, request.reverse_queries));
     let mut hasher = Xxh3::new();
-    hasher.update(described.as_bytes());
+    hash_str(&mut hasher, request.project_root.as_str());
+    match request.tsconfig.as_deref() {
+        Some(tsconfig) => {
+            hasher.update(&[1]);
+            hash_str(&mut hasher, tsconfig.as_str());
+        }
+        None => hasher.update(&[0]),
+    }
+    hasher.update(&[u8::from(request.reverse_queries)]);
+    hasher.update(&(request.targets.len() as u64).to_le_bytes());
+    let mut scratch: Vec<&str> = Vec::new();
+    for target in &request.targets {
+        hash_str(&mut hasher, &target.key);
+        hash_str(&mut hasher, target.file_path.as_str());
+        hash_str(&mut hasher, &target.display_name);
+        hasher.update(&(target.exports.len() as u64).to_le_bytes());
+        for export in &target.exports {
+            hash_str(&mut hasher, &export.name);
+            hasher.update(&(export.members.len() as u64).to_le_bytes());
+            for member in &export.members {
+                hash_str(&mut hasher, member);
+            }
+        }
+        hash_sorted_set(&mut hasher, &target.described, &mut scratch);
+        match &target.react_wanted {
+            Some(wanted) => {
+                hasher.update(&[1]);
+                hash_sorted_set(&mut hasher, wanted, &mut scratch);
+            }
+            None => hasher.update(&[0]),
+        }
+        match &target.layering {
+            Some(layering) => {
+                hasher.update(&[1]);
+                layering.hash(&mut hasher);
+            }
+            None => hasher.update(&[0]),
+        }
+    }
     hasher.digest128()
 }
 
-/// The answer kept at `file` for the request `key` names, when every question its checker asked of the disk has the
-/// same answer now; `None` otherwise, or when there is none, or it cannot be read.
-pub(crate) fn load(file: &Utf8Path, key: u128) -> Option<SemanticOutcome> {
-    let size = std::fs::metadata(file).ok()?.len();
-    if size > MAX_BYTES {
-        return None;
-    }
-    let bytes = std::fs::read(file).ok()?;
+/// The answer kept at `file` for the request `key` names, when every question its checker asked of the disk stays
+/// within allowed roots and has the same answer now; `None` otherwise, or when there is none, or it cannot be read.
+pub(crate) fn load(
+    file: &Utf8Path,
+    key: u128,
+    project_root: &Utf8Path,
+    tsconfig: Option<&Utf8Path>,
+) -> Option<SemanticOutcome> {
+    let bytes = read_cache_file(file)?;
     let mut decoder = rmp_serde::Deserializer::new(Cursor::new(bytes.as_slice()));
     if Header::deserialize(&mut decoder).ok()? != Header::of(key) {
         return None;
     }
     let reads = Vec::<(Question, u128)>::deserialize(&mut decoder).ok()?;
     let at = usize::try_from(decoder.get_ref().position()).ok()?;
-    if !still_holds(&reads) {
+    let allowed = AllowedRoots::new(project_root, tsconfig);
+    if !still_holds(reads, &allowed) {
         return None;
     }
     SemanticOutcome::from_bytes(bytes.get(at..)?).ok()
 }
 
-/// Whether the disk answers every question as it did, asked on as many threads as the machine has.
-fn still_holds(reads: &[(Question, u128)]) -> bool {
+/// Whether the recorded reads are non-empty, stay within `allowed` roots, and the disk answers every question as it
+/// did. Uses the persistent stamp worker pool for large read sets so validation avoids spawning OS threads per call.
+fn still_holds(reads: Vec<(Question, u128)>, allowed: &AllowedRoots) -> bool {
+    if reads.is_empty() {
+        return false;
+    }
+    if !reads.iter().all(|(question, _)| allowed.is_allowed(question)) {
+        return false;
+    }
     let fs = osvfs::fs();
-    let threads = std::thread::available_parallelism().map_or(1, |count| count.get()).min(16);
-    let chunk = reads.len().div_ceil(threads).max(1);
-    std::thread::scope(|scope| {
-        let checks: Vec<_> = reads
-            .chunks(chunk)
-            .map(|part| scope.spawn(move || part.iter().all(|(question, answer)| question.answer(fs) == *answer)))
-            .collect();
-        checks.into_iter().all(|check| check.join().unwrap_or(false))
-    })
+    crate::stamps::parallel_all(reads.into(), move |(question, answer)| question.answer_checked(fs) == Some(*answer))
 }
 
 /// Keeps `outcome` at `file` for the request `key` names, with the questions `reads` noted. Nothing is kept for an
 /// outcome with a diagnostic, a degraded one (the checker was unavailable, or failed on a component: `to_bytes` refuses
-/// it, [`SemanticOutcome::is_degraded`]) or a run that read more than one state of the disk; a failure to write is
-/// logged and otherwise ignored (the next run asks the checker again).
+/// it, [`SemanticOutcome::is_degraded`]) or a run that read more than one state of the disk (or nothing at all); a
+/// failure to write is logged and otherwise ignored (the next run asks the checker again).
 pub(crate) fn save(file: &Utf8Path, key: u128, reads: &Reads, outcome: &SemanticOutcome) {
     if !outcome.diagnostics.is_empty() {
         return;
@@ -340,19 +583,20 @@ pub(crate) fn save(file: &Utf8Path, key: u128, reads: &Reads, outcome: &Semantic
         tracing::debug!("the checker read a file that changed during the run; its answer is not kept");
         return;
     };
+    if reads.is_empty() {
+        return;
+    }
     let written = (|| -> Result<(), String> {
         let mut bytes = rmp_serde::to_vec(&Header::of(key)).map_err(|error| error.to_string())?;
         bytes.extend(rmp_serde::to_vec(&reads).map_err(|error| error.to_string())?);
         bytes.extend(outcome.to_bytes()?);
         let dir = file.parent().ok_or_else(|| "no directory".to_string())?;
         std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-        // A name of its own per process, so two runs sharing the directory do not write one temporary file.
-        let temporary = dir.join(format!("{FILE}.{}.tmp", std::process::id()));
-        let result = std::fs::write(&temporary, &bytes).and_then(|()| std::fs::rename(&temporary, file));
-        if result.is_err() {
-            std::fs::remove_file(&temporary).ok();
-        }
-        result.map_err(|error| error.to_string())
+        let mut temporary = tempfile::NamedTempFile::new_in(dir).map_err(|error| error.to_string())?;
+        temporary.write_all(&bytes).map_err(|error| error.to_string())?;
+        temporary.as_file().sync_all().map_err(|error| error.to_string())?;
+        temporary.persist(file).map_err(|error| error.error.to_string())?;
+        Ok(())
     })();
     if let Err(error) = written {
         tracing::debug!("could not keep the checker's answer at {file}: {error}");
@@ -404,7 +648,8 @@ mod tests {
 
     /// The kept answer, if it still holds for `root`'s request now.
     fn kept(root: &Utf8Path, cache: &Utf8Path) -> Option<SemanticOutcome> {
-        load(&cache.join(FILE), request_key(&request(root)))
+        let req = request(root);
+        load(&cache.join(FILE), request_key(&req), &req.project_root, req.tsconfig.as_deref())
     }
 
     #[test]
@@ -629,7 +874,7 @@ mod tests {
         let mut other = request(&root);
         other.targets.retain(|target| target.key == "Button");
 
-        assert!(load(&cache.join(FILE), request_key(&other)).is_none());
+        assert!(load(&cache.join(FILE), request_key(&other), &other.project_root, other.tsconfig.as_deref()).is_none());
         assert!(kept(&root, &cache).is_some());
     }
 
@@ -688,7 +933,12 @@ mod tests {
     fn a_transient_fallback_is_not_kept_and_a_verdict_is() {
         use caliper_docgen_core::types::semantic::SemanticFallback;
         let dir = tempfile::tempdir().unwrap();
-        let file = Utf8PathBuf::from_path_buf(dir.path().join(FILE)).unwrap();
+        let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+        let sentinel = root.join("Button.tsx");
+        std::fs::write(&sentinel, "export const Button = () => null;\n").unwrap();
+        let reads = Reads::default();
+        reads.note(Question::FileExists(sentinel.to_string()), flag(true));
+        let file = root.join(FILE);
         let outcome = |transient| SemanticOutcome {
             fallbacks: vec![SemanticFallback {
                 key: "Button".to_string(),
@@ -698,9 +948,227 @@ mod tests {
             ..SemanticOutcome::default()
         };
 
-        save(&file, 7, &Reads::default(), &outcome(true));
-        assert_eq!(load(&file, 7), None, "a transient fallback is asked again");
-        save(&file, 7, &Reads::default(), &outcome(false));
-        assert_eq!(load(&file, 7), Some(outcome(false)), "a verdict is kept");
+        save(&file, 7, &reads, &outcome(true));
+        assert_eq!(load(&file, 7, &root, None), None, "a transient fallback is asked again");
+        save(&file, 7, &reads, &outcome(false));
+        assert_eq!(load(&file, 7, &root, None), Some(outcome(false)), "a verdict is kept");
+    }
+
+    fn write_raw_cache(file: &Utf8Path, key: u128, reads: &[(Question, u128)], outcome: &SemanticOutcome) {
+        let mut bytes = rmp_serde::to_vec(&Header::of(key)).unwrap();
+        bytes.extend(rmp_serde::to_vec(reads).unwrap());
+        bytes.extend(outcome.to_bytes().unwrap());
+        std::fs::write(file, bytes).unwrap();
+    }
+
+    #[test]
+    fn an_empty_reads_cache_file_is_rejected_and_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+        let file = root.join(FILE);
+        let outcome = SemanticOutcome::default();
+
+        save(&file, 42, &Reads::default(), &outcome);
+        assert!(!file.exists(), "empty reads must never be persisted");
+
+        write_raw_cache(&file, 42, &[], &outcome);
+        assert_eq!(load(&file, 42, &root, None), None, "crafted empty reads must be rejected on load");
+    }
+
+    #[test]
+    fn an_out_of_root_or_traversal_question_path_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+        let root = base.join("project");
+        let outside = base.join("outside");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        let in_root = root.join("Button.tsx");
+        let secret = outside.join("secret.ts");
+        std::fs::write(&in_root, "export const Button = () => null;\n").unwrap();
+        std::fs::write(&secret, "export const secret = 1;\n").unwrap();
+
+        let cache_file = base.join(FILE);
+        let outcome = SemanticOutcome::default();
+
+        // Legitimate read inside project_root loads cleanly.
+        let good = vec![(Question::ReadFile(in_root.to_string()), text(Some("export const Button = () => null;\n")))];
+        write_raw_cache(&cache_file, 11, &good, &outcome);
+        assert_eq!(load(&cache_file, 11, &root, None), Some(outcome.clone()));
+
+        // Every out-of-root, traversal, ancestor-listing, or device path is rejected.
+        let bad_cases = [
+            (Question::ReadFile(secret.to_string()), text(Some("export const secret = 1;\n"))),
+            (Question::FileExists(secret.to_string()), flag(true)),
+            (Question::ReadFile(format!("{root}/../outside/secret.ts")), text(Some("export const secret = 1;\n"))),
+            (Question::Entries(base.to_string()), entries(&osvfs::fs().get_accessible_entries(base.as_str()))),
+            (Question::ReadFile("/dev/zero".to_string()), text(None)),
+            (Question::ReadFile(root.to_string()), text(None)),
+        ];
+        for (question, digest) in bad_cases {
+            write_raw_cache(&cache_file, 11, &[(question.clone(), digest)], &outcome);
+            assert_eq!(load(&cache_file, 11, &root, None), None, "must reject {question:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_or_fifo_cache_or_recorded_read_is_rejected_without_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+        let file = root.join("Button.tsx");
+        std::fs::write(&file, "export const Button = () => null;\n").unwrap();
+        let outcome = SemanticOutcome::default();
+        let valid_reads =
+            vec![(Question::ReadFile(file.to_string()), text(Some("export const Button = () => null;\n")))];
+        let real_cache = root.join("real-cache.msgpack");
+        write_raw_cache(&real_cache, 21, &valid_reads, &outcome);
+        assert_eq!(load(&real_cache, 21, &root, None), Some(outcome.clone()));
+
+        // Symlinked cache file is rejected via O_NOFOLLOW.
+        let symlink_cache = root.join("symlink-cache.msgpack");
+        std::os::unix::fs::symlink(&real_cache, &symlink_cache).unwrap();
+        assert_eq!(load(&symlink_cache, 21, &root, None), None, "symlink cache file must be rejected");
+
+        // FIFO as cache file or as a recorded ReadFile target is rejected immediately without hanging.
+        let fifo = root.join("named.fifo");
+        let status = std::process::Command::new("mkfifo").arg(fifo.as_str()).status().unwrap();
+        assert!(status.success(), "mkfifo failed");
+        assert_eq!(load(&fifo, 21, &root, None), None, "FIFO cache file must be rejected");
+
+        let fifo_cache = root.join("fifo-read.msgpack");
+        write_raw_cache(&fifo_cache, 21, &[(Question::ReadFile(fifo.to_string()), text(None))], &outcome);
+        assert_eq!(load(&fifo_cache, 21, &root, None), None, "FIFO ReadFile question must be rejected");
+    }
+
+    #[test]
+    fn request_key_is_deterministic_and_sensitive_to_every_field() {
+        use caliper_docgen_core::types::ComponentExport;
+        use caliper_docgen_core::types::options::{CollapseContext, CollapseInheritedProps};
+        use caliper_docgen_core::types::semantic::{LayerFacts, Layering, SemanticTarget};
+
+        let make_target = |described: &[&str], wanted: Option<&[&str]>| SemanticTarget {
+            key: "Button".to_string(),
+            file_path: Utf8PathBuf::from("/p/Button.tsx"),
+            display_name: "Button".to_string(),
+            exports: vec![ComponentExport::named("Button")],
+            described: described.iter().map(|s| (*s).to_string()).collect(),
+            react_wanted: wanted.map(|items| items.iter().map(|s| (*s).to_string()).collect()),
+            layering: None,
+        };
+        let mut a =
+            SemanticRequest::new(Utf8PathBuf::from("/p"), vec![make_target(&["a", "b"], Some(&["id", "role"]))]);
+        a.tsconfig = Some(Utf8PathBuf::from("/p/tsconfig.json"));
+        let mut b =
+            SemanticRequest::new(Utf8PathBuf::from("/p"), vec![make_target(&["b", "a"], Some(&["role", "id"]))]);
+        b.tsconfig = Some(Utf8PathBuf::from("/p/tsconfig.json"));
+        let base = request_key(&a);
+        assert_eq!(base, request_key(&b), "set insertion order must not affect request_key");
+
+        let mut mutated = a.clone();
+        mutated.project_root = Utf8PathBuf::from("/other");
+        assert_ne!(base, request_key(&mutated));
+
+        let mut mutated = a.clone();
+        mutated.tsconfig = None;
+        assert_ne!(base, request_key(&mutated));
+
+        let mut mutated = a.clone();
+        mutated.reverse_queries = true;
+        assert_ne!(base, request_key(&mutated));
+
+        let mut mutated = a.clone();
+        mutated.targets[0].key = "Other".to_string();
+        assert_ne!(base, request_key(&mutated));
+
+        let mut mutated = a.clone();
+        mutated.targets[0].exports.push(ComponentExport::named("Button").member("Item"));
+        assert_ne!(base, request_key(&mutated));
+
+        let mut mutated = a.clone();
+        mutated.targets[0].described.insert("c".to_string());
+        assert_ne!(base, request_key(&mutated));
+
+        let mut mutated = a.clone();
+        mutated.targets[0].react_wanted = None;
+        assert_ne!(base, request_key(&mutated));
+
+        let mut mutated = a.clone();
+        mutated.targets[0].layering = Some(Layering {
+            facts: LayerFacts::default(),
+            cx: CollapseContext { mode: CollapseInheritedProps::All, load_dependencies: true },
+        });
+        assert_ne!(base, request_key(&mutated));
+    }
+
+    #[test]
+    fn allowed_roots_covers_monorepo_siblings_parent_tsconfig_relative_tsconfig_and_enotdir() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+
+        // (a) Monorepo with `pnpm-workspace.yaml`: sibling package inside workspace is allowed; outside is rejected.
+        let repo = base.join("repo");
+        let ui = repo.join("packages/ui");
+        let tokens = repo.join("packages/tokens");
+        let outside = base.join("outside");
+        for d in [&ui, &tokens, &outside] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(repo.join("pnpm-workspace.yaml"), "packages:\n  - 'packages/*'\n").unwrap();
+        let token_file = tokens.join("index.d.ts");
+        let outside_file = outside.join("secret.ts");
+        std::fs::write(&token_file, "export type Color = 'red';\n").unwrap();
+        std::fs::write(&outside_file, "export const secret = 1;\n").unwrap();
+
+        let mono_allowed = AllowedRoots::new(&ui, None);
+        assert!(mono_allowed.is_allowed(&Question::ReadFile(token_file.to_string())));
+        assert!(!mono_allowed.is_allowed(&Question::ReadFile(outside_file.to_string())));
+
+        // (b) Standalone project without workspace marker: ancestor `tsconfig.base.json` is allowed for `extends`,
+        // while arbitrary ancestor files are rejected; end-to-end `resolve_cached` hits the cache cleanly.
+        let standalone = base.join("standalone/app");
+        let standalone_cache = base.join("standalone/cache");
+        std::fs::create_dir_all(&standalone).unwrap();
+        let parent_tsconfig = base.join("standalone/tsconfig.base.json");
+        let parent_secret = base.join("standalone/secret.ts");
+        std::fs::write(&parent_tsconfig, r#"{ "compilerOptions": { "strict": true, "jsx": "preserve" } }"#).unwrap();
+        std::fs::write(&parent_secret, "export const x = 1;\n").unwrap();
+        std::fs::write(standalone.join("tsconfig.json"), r#"{ "extends": "../tsconfig.base.json" }"#).unwrap();
+        std::fs::write(standalone.join("Btn.tsx"), "export function Btn(props: { label: string }) { return null; }\n")
+            .unwrap();
+        let standalone_allowed = AllowedRoots::new(&standalone, None);
+        assert!(standalone_allowed.is_allowed(&Question::ReadFile(parent_tsconfig.to_string())));
+        assert!(!standalone_allowed.is_allowed(&Question::ReadFile(parent_secret.to_string())));
+        let extended_req = request(&standalone);
+        let first_extended = resolve_cached(extended_req.clone(), &standalone_cache);
+        let cached_extended = load(
+            &standalone_cache.join(FILE),
+            request_key(&extended_req),
+            &extended_req.project_root,
+            extended_req.tsconfig.as_deref(),
+        );
+        assert_eq!(cached_extended, Some(first_extended));
+
+        // (c) Relative tsconfig path is resolved against `project_root`, never process CWD.
+        let configs = base.join("standalone/configs");
+        std::fs::create_dir_all(&configs).unwrap();
+        let rel_tsconfig_dir_file = configs.join("extra.json");
+        std::fs::write(&rel_tsconfig_dir_file, "{}").unwrap();
+        let rel_allowed = AllowedRoots::new(&standalone, Some(Utf8Path::new("../configs/tsconfig.json")));
+        assert!(rel_allowed.is_allowed(&Question::ReadFile(rel_tsconfig_dir_file.to_string())));
+
+        // Windows verbatim prefix stripping normalizes `\\?\` paths consistently.
+        assert_eq!(strip_verbatim(Utf8Path::new(r"\\?\C:\repo\src")), Utf8Path::new(r"C:\repo\src"));
+        assert_eq!(strip_verbatim(Utf8Path::new(r"\\?\UNC\server\share")), Utf8Path::new(r"\\server\share"));
+
+        // (d) `ENOTDIR` probe (`file.ts/package.json` where `file.ts` is a regular file) maps to `Some(None)`.
+        let regular_file = standalone.join("file.ts");
+        std::fs::write(&regular_file, "export const a = 1;\n").unwrap();
+        let through_file = format!("{regular_file}/package.json");
+        assert_eq!(safe_read_file(&through_file), Some(None));
+        assert_eq!(
+            Question::ReadFile(through_file.clone()).answer_checked(osvfs::fs()),
+            Some(text(osvfs::fs().read_file(&through_file).as_deref()))
+        );
     }
 }
