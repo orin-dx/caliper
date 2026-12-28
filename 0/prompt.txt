@@ -1,0 +1,21 @@
+We need to do a thorough review and analysis of our codebase, our architecutre and our semantic models. We want to understand where we missed issues, where there are gaps based on our planned functionality, where testing is innapropriate or insufficient and where documentation is not user-focused. Let's be very thorough, not rushing or chasing number. We want high-quality, simple and elegant without over-engineering.
+
+---
+
+Can we also consider performance and security since we're a library? With all of this in mind how do we move quickly agentically and wihout human ceremony. In parallel as much as possible.
+
+---
+
+What are your recommendations for the product calls? Does any of this change with storybook 11? Anything we need to consider?
+
+---
+
+FYI trail #352 has failed CI, we need to address that asap
+
+---
+
+Let's move switfly
+
+---
+
+Let's start tackling how we can improve things

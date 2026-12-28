@@ -1,0 +1,109 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ1TXYMFKSAJ9N5N9XSCC3M",
+  "session_id": "689b887e-917c-4207-89f7-4100bacaea1d",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T19:25:47.510052Z",
+  "branch": "fix/local-type-scoping",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "crates/core/src/resolver/alias.rs",
+    "crates/core/src/resolver/chain.rs",
+    "crates/core/src/resolver/precedence.rs",
+    "crates/core/src/resolver/substitute.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "90d32e046bbf",
+  "previous_checkpoint_id": "01MAYYEN3CEP6Q6R271TRC94RQ",
+  "checkpoint_transcript_start": 1771,
+  "transcript_lines_at_start": 1771,
+  "token_usage": {
+    "input_tokens": 296684,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 12023588,
+    "output_tokens": 68028,
+    "api_call_count": 68
+  },
+  "session_token_usage": {
+    "input_tokens": 5350039,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 173627982,
+    "output_tokens": 561690,
+    "api_call_count": 712
+  },
+  "redaction": {
+    "replacements": 20,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 13,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 20
+  },
+  "summary": {
+    "intent": "Make the lexical type-scoping fix on fix/local-type-scoping land cleanly, then run a thorough review of the codebase (architecture, semantic model, tests, docs, performance, security) and start executing improvements in parallel with minimal ceremony.",
+    "outcome": "Pushed 13b81535 (unified lexical lookups, deleted unscoped lookup APIs). Produced a 5-audit codebase review plus security/performance sections and a 2-batch parallel execution plan. Diagnosed Trail #578/Change #352 CI failure and removed the obsolete generic_alias_with_structured_args bypass, with targeted tests green. The full workspace test run and the push of that fix were still in progress, and Batch 1 was not launched.",
+    "learnings": {
+      "repo": [
+        "Fixing one cited call site was not enough. Sibling lookup paths (substitute.rs, template.rs, lookup_interface_including_ambient) kept leaking local declarations. Deleting the unscoped APIs makes rustc catch missed call sites.",
+        "Lexical lookups should go through a single canonical lookup_declaration_in(name, file, &DeclarationScope, ...) in resolver/precedence.rs, with explicit _module variants for module-scope reads. Never reintroduce Option<&DeclarationScope> parameters or import-before-local ladders.",
+        "After lookup precedence was unified, the old generic_alias_with_structured_args bypass in resolve_base_as_chain matched @types/react's conditional ComponentProps alias before resolve_props_chain's ComponentProps<typeof Button> Step 0.6. This broke Pick<> and intersection cases.",
+        "Two unreadable-file ledger tests take about 4 minutes each. cargo nextest suppresses its summary in non-TTY output, so cargo test --quiet is needed to see failure details.",
+        "packages/storybook targets Storybook 11 (storybook 11.0.6, features.docgenServer + experimental_docgenProvider) but peerDependencies still say ^11.0.0-alpha.8. Storybook 10 users should use caliper-docgen-vite with injectDocgenInfo.",
+        "User-facing docs (README, MIGRATING, docs/STATUS.md) claim all 250+ HTML attributes are emitted by default. This contradicts ADR 0028, whose Waves 3–4 (Storybook used rows, OnDemand snapshot-memo) are unfinished."
+      ],
+      "code": [
+        {
+          "path": "crates/cli/src/config.rs",
+          "line": 102,
+          "end_line": 194,
+          "finding": "Config discovery auto-executes docgen.config.ts/js and traverses upward past the repo root. Recommended fix: stop at .git, add --no-config, and add docgen.config.json auto-discovery."
+        },
+        {
+          "path": "crates/binding/src/lib.rs",
+          "line": 404,
+          "end_line": 469,
+          "finding": "Session NAPI methods (sessionComponentAnswers, sessionDocgenInfo, sessionComponentToon) are synchronous and block the Node event loop for 150ms–5s. Recommended: make them async directly, since this is pre-1.0 and all consumers are already async."
+        },
+        {
+          "path": "packages/storybook/src/arg-types.ts",
+          "line": 20,
+          "end_line": 31,
+          "finding": "Delegates to @storybook/react/entry-preview-argtypes. Don't inject untyped name-only 'used' rows into argTypes until the Storybook 11 Controls UX is decided."
+        },
+        {
+          "path": "packages/storybook/package.json",
+          "line": 63,
+          "end_line": 66,
+          "finding": "peerDependencies pin ^11.0.0-alpha.8 while testing runs against GA 11.0.6. Should be tightened to ^11.0.0."
+        }
+      ],
+      "workflow": null
+    },
+    "friction": [
+      "Trail #578/Change #352 failed CI even though the Entire review gate passed with 0 findings. The earlier fix had missed a bypass that conflicted with the new precedence.",
+      "Full workspace nextest was slow because of the 4-minute ledger tests, and its summary was suppressed in non-TTY output, forcing a rerun with cargo test --quiet.",
+      "Review and CI cycles on 4c431a69 took multiple rounds because of leftover duplicated lookup ladders.",
+      "The user had to interrupt twice ('move swiftly', 'start tackling') while verification and test runs were still going."
+    ],
+    "open_items": [
+      "Finish the full workspace test run, then GPG-sign and push the generic_alias_with_structured_args removal to Trail #578.",
+      "Check CI and Entire review status on fix/local-type-scoping (13b81535) and land it before opening wave branches.",
+      "Launch Batch 1 (Tracks A, C, D, E, F in parallel worktrees) and then Batch 2 (Track B pipeline/cache/NamedTypeIndex unification).",
+      "Decide the three product calls: docgen.config.ts discovery policy, async NAPI session methods, and deferring ADR 0028 Waves 3–4 (current recommendations: stop at .git plus --no-config plus JSON, async directly, defer and fix docs).",
+      "Fix the user docs contradiction on HTML attribute emission. Add docgen.config.ts and diagnostics guides.",
+      "Verify storybook build behavior when semanticWaitMs times out, unref the provider BroadcastChannel, and add tsc --noEmit to CI to catch Storybook internal API drift.",
+      "Optional follow-up after #578 merges: replace ResolveState::declared_in with explicit Site<'_> threading and centralize SourceDataCollector declaration inserts into scope-stamping helpers.",
+      "The security and performance findings (DoS/OOM budgets, cache poisoning, quadratic resolver, 2× RAM edit clones) were static-audit only, with no reproducers or benchmarks."
+    ]
+  }
+}
