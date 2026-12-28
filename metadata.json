@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZEKZBR8KW6Z0FB84SAJS59",
+  "strategy": "manual-commit",
+  "branch": "feat/vite-watch-checker",
+  "checkpoints_count": 12,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 156,
+    "cache_creation_tokens": 174432,
+    "cache_read_tokens": 21077467,
+    "output_tokens": 45412,
+    "api_call_count": 77,
+    "subagent_tokens": {
+      "input_tokens": 540,
+      "cache_creation_tokens": 864477,
+      "cache_read_tokens": 44746700,
+      "output_tokens": 246978,
+      "api_call_count": 270
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 219,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 217,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "89c2de3558153cceafbb5ceeae5a85c93ca0515d"
+  ]
+}

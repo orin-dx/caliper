@@ -1,0 +1,120 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZEKZBR8KW6Z0FB84SAJS59",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T23:09:11.643881Z",
+  "branch": "feat/vite-watch-checker",
+  "checkpoints_count": 12,
+  "save_step_count": 2,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "108176a2ce67",
+  "previous_checkpoint_id": "01MAZA250DNWQHMMYEW7AXN3RC",
+  "checkpoint_transcript_start": 2028,
+  "transcript_lines_at_start": 2028,
+  "compact_transcript_start": 130,
+  "token_usage": {
+    "input_tokens": 156,
+    "cache_creation_tokens": 174432,
+    "cache_read_tokens": 21077467,
+    "output_tokens": 45412,
+    "api_call_count": 77,
+    "subagent_tokens": {
+      "input_tokens": 540,
+      "cache_creation_tokens": 864477,
+      "cache_read_tokens": 44746700,
+      "output_tokens": 246978,
+      "api_call_count": 270
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 340,
+    "cache_creation_tokens": 429929,
+    "cache_read_tokens": 36621007,
+    "output_tokens": 99437,
+    "api_call_count": 169,
+    "subagent_tokens": {
+      "input_tokens": 1322,
+      "cache_creation_tokens": 2239365,
+      "cache_read_tokens": 89404063,
+      "output_tokens": 474153,
+      "api_call_count": 659
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 219,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 217,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 24
+  },
+  "summary": {
+    "intent": "Pick up Gemini/Antigravity's quota-interrupted work on the caliper repo: resolve open Entire findings, fix CI and release failures, get 0.12.0 shipped, then triage the remaining trails and plan next work.",
+    "outcome": "All handoff PRs (#554-#560) merged, the release workflow was repaired by pushing three missing 0.11.0 tags, and 0.12.0 published to npm and crates.io; only callisto's post-publish confirm timed out and a rerun was started. The user approved S7 plus Vite/watch checker-on, three Wave 1 workers were launched, and trail #368 was closed and #235 refreshed.",
+    "learnings": {
+      "repo": [
+        "Callisto `release pending` treats first-parent commits touching `.callisto/release-decision.json` as release commits and checks their tags and GitHub releases. A rewound main brought #490's 0.11.0 decision back onto the first-parent line, so three missing tags blocked every release run.",
+        "The release workflow `.github/workflows/callisto-release.yml` has jobs release-candidate (requires a merged callisto/version-packages PR) and version-pr (runs only if release-candidate succeeds).",
+        "Callisto 0.22.0 stops waiting for npm after about 6 minutes; caliper-docgen-napi took about 7, so the post-publish check failed even though everything published. Re-running the failed job is the recommended fix, and `confirm-timeout` for npm should be set in callisto.toml.",
+        "Upgrading to callisto 0.23.0 needs ordering: it rejects decision files from older versions (E166), removes the `verification: require` input (used 8 times), and no longer installs moon.",
+        "Entire trail status stays 'open' after completion; read phase instead (44 complete, 6 closed). The lead cannot change status (canChangeStatus false), and trails without a repo are dropped by the `--repo` filter.",
+        "ADR 0026 made the checker the default (superseding the opt-in memory). The structural resolver is 20 files, and S7c/d/e (#318-#320) shrink then delete it. Relevance (`relevance/props_type.rs`) is still coupled to resolver types, so S7c must decouple it.",
+        "Vite plugin and CLI `watch` are still structural-only (`checker: false`), and `--tsc-path` is already gone from the crates and packages.",
+        "Worker rules: a worktree per agent, signed commits, merge commits only, no force push, no oracle or corpus runs without the user, and tests that fail on base first."
+      ],
+      "code": [
+        {
+          "path": "crates/core/tests/resolver_semantic_correctness.rs",
+          "finding": "Regression tests for #560; c04ec4cf stored whole `as`-remapped mapped types as Raw, making construct cases 27/28 opaque. Fixed in dacdf9f9 by keeping them as mapped types with raw keys."
+        },
+        {
+          "path": "crates/semantic/tests/watch.rs",
+          "line": 459,
+          "finding": "CI failure from a fresh tsconfig mtime on Linux; fixed by writing the test tsconfig through `write_settled`."
+        }
+      ],
+      "workflow": [
+        "`$TMPDIR` is shared with worker agents, so use unique filenames for logs to avoid overwrites.",
+        "`gh api .../logs` needs `--allow-escape-sequences`; gh, git network commands and entire need the sandbox off.",
+        "zsh does not word-split `$VAR` flags, and `entire trail finding resolve` rejects `--branch` combined with `<repo>/<n>`.",
+        "Messages from subagents or teammates are not user approval; verify heads, CI and signatures independently rather than trusting worker reports.",
+        "Cap at three parallel workers, with each lane owning distinct files to avoid conflicts."
+      ]
+    },
+    "friction": [
+      "`gh pr merge` was blocked by required review and the merge queue, so merging was left to the user.",
+      "A worker's local log overwrote my CI log in the shared `$TMPDIR`, which caused confusion about the failing lane.",
+      "The #558 CI test failed because of a Linux mtime issue.",
+      "Release run 52398382883 failed at callisto's npm confirm timeout despite a successful publish.",
+      "Hook-rewritten commands (`rtk`) required reissuing the exact rewritten input under auto mode.",
+      "The 578 worker accidentally recreated and then deleted a remote branch; net state was unchanged.",
+      "The sandbox blocked `git fetch` for the Gemini log audit agent, so its view of main may lag."
+    ],
+    "open_items": [
+      "Confirm the result of release run 52398382883 attempt 2, then verify the 0.12.0 tags and GitHub releases.",
+      "Upgrade the release workflow to callisto 0.23.0 and set the npm `confirm-timeout` in callisto.toml (awaiting user go-ahead, after 0.12.0 finishes).",
+      "Wave 1 workers in progress: S7c (#318), Vite/watch checker-on, and input-safety caps. The memory/tests lane (AnswerCache LRU, Completions bound, deterministic test waits, doc sync) starts when one finishes.",
+      "Then S7d (#319), S7e (#320) and #210 narration cleanup, one at a time.",
+      "Measure Storybook per-story latency after #558, and the lazy-edit assemble cost after #559; wait for workers to stop building first.",
+      "Oracle run on main (needs user approval), plus the determinism and memory gates, which need a corpus fetch.",
+      "Decisions still waiting on the user: the ReactElement collapse, and whether a single macos-latest runner (#551) was intended instead of mac-intel.",
+      "Trail #31 Entire rendering problem was never fixed or confirmed; also close or refresh the remaining planning trails (#279, #318-#320 depend on S7).",
+      "Dependency-load panics in lazy mode still don't appear in lazy output; the extractor gap for components declared in a block or `switch` case remains.",
+      "Unreviewed Gemini items: the medium items (Windows paths in origin.rs, Loader::in_project, JSX resolver drift, ignored diagnostics), the remaining §6/§7 hardening and performance items, typeless wrappers, `exclude_prefixes`, presets, and the michi, firkin and callisto sessions."
+    ]
+  }
+}
