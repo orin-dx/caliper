@@ -328,6 +328,10 @@ export interface IncrementalUpdate {
   updatedKeys: string[]
   /** Output keys that no longer exist: the component was renamed, deleted, or stopped being a component. */
   removedKeys: string[]
+  /** Public enums added or changed by this revision, keyed by bare enum name. */
+  updatedEnums?: Record<string, EnumEntry[]>
+  /** Bare names of public enums that no longer exist in this revision. */
+  removedEnums?: string[]
   /** Diagnostics this revision no longer has; `diagnostics` holds the ones it added. */
   removedDiagnostics: WireDiagnostic[]
   affectedFiles: string[]

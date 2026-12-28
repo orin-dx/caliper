@@ -244,6 +244,9 @@ pub(crate) struct Revision {
     demands: Arc<LiveDemands>,
     /// The project's source files.
     files: Arc<FxHashSet<Utf8PathBuf>>,
+    /// Tsconfig files resolved for this revision (explicit config, extended bases, and project references), cached for
+    /// O(1) `is_resolution_config` checks during watch mode.
+    pub(crate) tsconfig_files: Arc<FxHashSet<Utf8PathBuf>>,
     /// `.d.ts` files the cold run parsed or loaded from the parse cache, and how many the cache answered.
     dts_files_parsed: u32,
     dts_cache_hits: u32,
@@ -554,6 +557,7 @@ impl Revision {
     /// Discover, parse, merge, resolve and assemble every source file.
     pub(crate) fn cold(options: &PipelineOptions, id: u64) -> Revision {
         let mut revision = Revision::resolve_cold(options, id, None);
+        revision.tsconfig_files = Arc::new(super::watch::resolved_tsconfig_files(options).into_iter().collect());
         let (output, keys) = revision.assemble(options, |id| {
             revision.resolved.get(id).map(|r| (r.answer(&revision.sites), r.diagnostics.clone()))
         });
@@ -657,6 +661,7 @@ impl Revision {
             sites,
             demands: Arc::new(live),
             files,
+            tsconfig_files: Arc::default(),
             dts_files_parsed,
             dts_cache_hits,
             duration_ms: start.elapsed().as_millis() as u64,
@@ -733,6 +738,7 @@ impl Revision {
             sites,
             demands: live,
             files: Arc::new(files),
+            tsconfig_files: self.tsconfig_files.clone(),
             dts_files_parsed: self.dts_files_parsed,
             dts_cache_hits: self.dts_cache_hits,
             duration_ms: self.duration_ms,
@@ -776,11 +782,14 @@ impl Revision {
             next.output.diagnostics.iter().filter(|d| !before.contains(d)).cloned().collect();
         let removed_diagnostics: Vec<Diagnostic> =
             self.output.diagnostics.iter().filter(|d| !after.contains(d)).cloned().collect();
+        let (updated_enums, removed_enums) = enum_delta(&self.output.enums, &next.output.enums);
         let update = IncrementalUpdate {
             revision: next.id,
             updated_components: updated_components.iter().map(|(_, entry)| entry.clone()).collect(),
             updated_keys: updated_components.into_iter().map(|(key, _)| key).collect(),
             removed_keys,
+            updated_enums,
+            removed_enums,
             affected_files,
             diagnostics,
             removed_diagnostics,
@@ -914,16 +923,33 @@ pub(crate) fn output_delta(
     affected_files.dedup();
     let before: FxHashSet<&Diagnostic> = previous.diagnostics.iter().collect();
     let after: FxHashSet<&Diagnostic> = next.diagnostics.iter().collect();
+    let (updated_enums, removed_enums) = enum_delta(&previous.enums, &next.enums);
     IncrementalUpdate {
         revision,
         updated_components: updated.iter().map(|(_, entry)| (*entry).clone()).collect(),
         updated_keys: updated.iter().map(|(key, _)| (*key).clone()).collect(),
         removed_keys,
+        updated_enums,
+        removed_enums,
         affected_files,
         diagnostics: next.diagnostics.iter().filter(|d| !before.contains(d)).cloned().collect(),
         removed_diagnostics: previous.diagnostics.iter().filter(|d| !after.contains(d)).cloned().collect(),
         duration_ms: start.elapsed().as_millis() as u64,
     }
+}
+
+/// Public enums added or changed between `previous` and `next`, and bare names removed.
+fn enum_delta(
+    previous: &BTreeMap<String, Vec<EnumEntry>>,
+    next: &BTreeMap<String, Vec<EnumEntry>>,
+) -> (BTreeMap<String, Vec<EnumEntry>>, Vec<String>) {
+    let updated = next
+        .iter()
+        .filter(|(name, entries)| previous.get(*name) != Some(*entries))
+        .map(|(name, entries)| (name.clone(), entries.clone()))
+        .collect();
+    let removed = previous.keys().filter(|name| !next.contains_key(*name)).cloned().collect();
+    (updated, removed)
 }
 
 /// Diagnostics merged by identity: an identical diagnostic reported while resolving many components is kept once,

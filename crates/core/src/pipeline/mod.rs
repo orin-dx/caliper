@@ -52,6 +52,10 @@ pub struct IncrementalUpdate {
     pub updated_keys: Vec<String>,
     /// Output keys that no longer exist: the component was renamed, deleted, or stopped being a component.
     pub removed_keys: Vec<String>,
+    /// Public enums added or changed by this revision, keyed by bare enum name (same shape as `ExtractionOutput::enums`).
+    pub updated_enums: std::collections::BTreeMap<String, Vec<EnumEntry>>,
+    /// Bare names of public enums that no longer exist in this revision.
+    pub removed_enums: Vec<String>,
     /// The files of the components in `updated_components`, sorted and without duplicates.
     pub affected_files: Vec<Utf8PathBuf>,
     /// Diagnostics this revision added. A client holding the previous output applies `removed_keys`, then
@@ -73,6 +77,8 @@ impl Serialize for IncrementalUpdate {
             updated_components,
             updated_keys,
             removed_keys,
+            updated_enums,
+            removed_enums,
             affected_files,
             diagnostics,
             removed_diagnostics,
@@ -84,13 +90,15 @@ impl Serialize for IncrementalUpdate {
         let removed = tables.intern_affects::<S::Error>(removed_diagnostics)?;
         let components: Vec<InternedComponent<'_>> =
             entries.iter().zip(&ids).map(|(entry, ids)| InternedComponent { entry, ids }).collect();
-        let mut out = serializer.serialize_struct("IncrementalUpdate", 9 + Tables::FIELDS)?;
+        let mut out = serializer.serialize_struct("IncrementalUpdate", 11 + Tables::FIELDS)?;
         out.serialize_field("schemaVersion", &crate::types::SCHEMA_VERSION)?;
         out.serialize_field("revision", revision)?;
         out.serialize_field("updatedComponents", &components)?;
         tables.write(&mut out)?;
         out.serialize_field("updatedKeys", updated_keys)?;
         out.serialize_field("removedKeys", removed_keys)?;
+        out.serialize_field("updatedEnums", updated_enums)?;
+        out.serialize_field("removedEnums", removed_enums)?;
         out.serialize_field("affectedFiles", affected_files)?;
         out.serialize_field("diagnostics", &added)?;
         out.serialize_field("removedDiagnostics", &removed)?;
