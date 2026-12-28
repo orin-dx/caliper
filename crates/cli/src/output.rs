@@ -1,34 +1,38 @@
-/// Writes `contents` to `path` via a same-directory temp file + rename, so a
-/// mid-write failure (disk full, permission revoked) can never leave `path`
-/// truncated or half-written. Returns the `io::Error` on failure instead of
-/// swallowing it — callers must report it, not discard the `Result`.
+/// Writes `contents` to `path` via a unique same-directory temp file + atomic rename, so a mid-write failure (disk
+/// full, permission revoked) can never leave `path` truncated or half-written, and concurrent writers or pre-existing
+/// `.tmp` symlinks cannot collide or be followed. Preserves the existing file's permissions when replacing a regular
+/// file on Unix. Returns the `io::Error` on failure instead of swallowing it — callers must report it, not discard the
+/// `Result`.
 ///
 /// A target that exists but is not a regular file (`/dev/null`, a FIFO, `/dev/stdout`) is written in place: renaming
 /// over it would replace the device with a file, and its directory is often not writable.
 pub fn write_atomic(path: &str, contents: &str) -> std::io::Result<()> {
+    use std::io::Write;
+
     let target = std::path::Path::new(path);
     if std::fs::metadata(target).is_ok_and(|m| !m.is_file() && !m.is_dir()) {
         return std::fs::write(target, contents);
+    }
+    if target.file_name().is_none() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("'{path}' has no file name component"),
+        ));
     }
     let dir = match target.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => std::path::Path::new("."),
     };
-    let file_name = target.file_name().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("'{path}' has no file name component"))
-    })?;
-    let mut tmp_name = std::ffi::OsString::from(".");
-    tmp_name.push(file_name);
-    tmp_name.push(".tmp");
-    let tmp_path = dir.join(tmp_name);
-    if let Err(e) = std::fs::write(&tmp_path, contents) {
-        std::fs::remove_file(&tmp_path).ok();
-        return Err(e);
+    #[cfg(unix)]
+    let existing_permissions = std::fs::symlink_metadata(target).ok().filter(|m| m.is_file()).map(|m| m.permissions());
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(contents.as_bytes())?;
+    tmp.flush()?;
+    #[cfg(unix)]
+    if let Some(permissions) = existing_permissions {
+        tmp.as_file().set_permissions(permissions)?;
     }
-    if let Err(e) = std::fs::rename(&tmp_path, target) {
-        std::fs::remove_file(&tmp_path).ok();
-        return Err(e);
-    }
+    tmp.persist(target).map_err(|err| err.error)?;
     Ok(())
 }
 
