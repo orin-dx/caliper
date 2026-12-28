@@ -10,13 +10,15 @@ import {
   jsonExpression,
 } from './docgen-info.js'
 import { toNapiOptions, type CaliperDocgenOptions } from './options.js'
-import { isInsideDir, normalizePath, resolvePath } from './paths.js'
+import { canonicalPath, isInsideDir, relativizePath, resolvePath } from './paths.js'
+import { relativizeDocgenInfo, relativizeOutput, relativizeUpdate } from './relativize.js'
 import { assertSchemaVersion, expandDiagnostics } from './schema.js'
 import { changeFailure, updatePayload } from './update.js'
 import { assertValidOptions } from './validate.js'
 
 const VIRTUAL_ID = 'virtual:caliper-docgen'
 const RESOLVED_VIRTUAL_ID = `\0${VIRTUAL_ID}`
+const TS_FILE = /\.(?:[cm]?ts|tsx)$/
 
 /** A session's cold extraction is revision 1; every change that alters the output publishes the next one. */
 const FIRST_REVISION = 1
@@ -52,11 +54,8 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
   const napiOptions = () => toNapiOptions(options, resolvedSrcDirs)
 
   function isSrcFile(file: string): boolean {
-    const normalized = resolvePath(root, file)
-    return (
-      (normalized.endsWith('.tsx') || normalized.endsWith('.ts')) &&
-      resolvedSrcDirs.some((dir) => isInsideDir(normalized, dir))
-    )
+    const normalized = canonicalPath(resolvePath(root, file))
+    return TS_FILE.test(normalized) && resolvedSrcDirs.some((dir) => isInsideDir(normalized, dir))
   }
 
   /** A source file, or a tsconfig, `package.json` or lockfile whose change rebuilds the session. */
@@ -103,11 +102,11 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
 
     configResolved(config: ResolvedConfig) {
       ;({ root, command } = config)
-      root = normalizePath(root)
+      root = canonicalPath(root)
       if (config.logger)
         reporter = new DiagnosticReporter(options.logLevel ?? 'warn', config.logger, options.onDiagnostic)
       isWatchBuild = command === 'build' && Boolean(config.build?.watch)
-      resolvedSrcDirs = options.srcDirs.map((dir) => resolvePath(root, dir))
+      resolvedSrcDirs = options.srcDirs.map((dir) => canonicalPath(resolvePath(root, dir)))
       // sessionId is foundational to every other hook, so log and rethrow on createSession failure.
       try {
         sessionId = napi.createSession(napiOptions())
@@ -173,8 +172,14 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
           const output = assertSchemaVersion(JSON.parse(json) as ExtractionOutput, 'output')
           reporter.report(expandDiagnostics(output.diagnostics, output.nameLists))
           componentFiles.index(output)
+          const emitted = relativizeOutput(output, root)
           // environments.client.hot is Vite 6+ API; cast avoids typing fight across patch versions
-          ;(server as any).environments?.client?.hot?.send('caliper-docgen:ready', { components: output.components })
+          ;(server as any).environments?.client?.hot?.send('caliper-docgen:ready', {
+            components: emitted.components,
+            props: emitted.props,
+            propSets: emitted.propSets,
+            nameLists: emitted.nameLists,
+          })
         })
         .catch((error: unknown) => {
           console.error('[caliper-docgen] initializeSession failed:', error)
@@ -189,9 +194,7 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
     },
 
     async hotUpdate(opts: HotUpdateOptions) {
-      // Vite 6+ supplies this.environment in the hotUpdate context.
-      // We cast rather than annotating `this:` to avoid fighting the Plugin interface's
-      // declared this-type across different Vite patch versions.
+      // Vite 6+ supplies this.environment in hotUpdate; cast avoids typing differences across patch versions.
       const env = (this as any).environment as
         | {
             name: string
@@ -204,12 +207,8 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
           }
         | undefined
 
-      if (!env || env.name !== 'client') return
-      if (!isTrackedFile(opts.file)) return
-
+      if (!env || env.name !== 'client' || !isTrackedFile(opts.file)) return
       if (initPromise) await initPromise
-
-      // Apply and announce inside one turn of the queue, so events leave in revision order.
       const update = await inOrder(async () => {
         let applied: IncrementalUpdate | undefined
         try {
@@ -219,20 +218,17 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
           return
         }
         if (!applied) return
-        env.hot.send('caliper-docgen:update', updatePayload(opts.file, applied))
+        env.hot.send(
+          'caliper-docgen:update',
+          updatePayload(relativizePath(opts.file, root), relativizeUpdate(applied, root)),
+        )
         return applied
       })
       if (!update) return
-
-      // A component whose props changed through another file carries stale `__docgenInfo` until its module is
-      // transformed again.
       const docgenModules =
         options.injectDocgenInfo && env.moduleGraph
           ? invalidateDeclaringModules(env.moduleGraph, update, opts.file)
           : []
-
-      // The virtual module serves the whole output, so its importers must reload it. Keeping `opts.modules` keeps
-      // React Fast Refresh for the changed file; returning [] would suppress it.
       const virtual = env.moduleGraph?.getModuleById(RESOLVED_VIRTUAL_ID)
       if (virtual) env.moduleGraph!.invalidateModule(virtual)
       if (!virtual && docgenModules.length === 0) return
@@ -247,7 +243,7 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
         if (!options.injectDocgenInfo) return
         const [rawFile = id] = id.split('?', 1)
         if (!isSrcFile(rawFile)) return
-        const file = resolvePath(root, rawFile)
+        const file = canonicalPath(resolvePath(root, rawFile))
         if (initPromise) await initPromise
         // Changes still being applied land first, so a module transformed after a save carries the saved docs.
         await inOrder(async () => {})
@@ -261,7 +257,10 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
         }
         const bindings = extractExportBindings(ast)
         const exportsByKey = new Map(keys.map((key) => [key, componentFiles.exportsOf(key)]))
-        const docs = JSON.parse(napi.sessionDocgenInfo(sessionId!, keys)) as Record<string, RdtComponentDoc>
+        const docs = relativizeDocgenInfo(
+          JSON.parse(await napi.sessionDocgenInfo(sessionId!, keys)) as Record<string, RdtComponentDoc>,
+          root,
+        )
         const assignments = docgenAssignments(docs, exportsByKey, bindings)
         if (!assignments) return
         return { code: `${code}\n${assignments}\n`, map: null }
@@ -278,7 +277,9 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
       if (id !== RESOLVED_VIRTUAL_ID) return
       if (initPromise) await initPromise
       try {
-        return `export default ${jsonExpression(await napi.initializeSession(sessionId!, napiOptions()))}`
+        const json = await napi.initializeSession(sessionId!, napiOptions())
+        const output = assertSchemaVersion(JSON.parse(json) as ExtractionOutput, 'output')
+        return `export default ${jsonExpression(JSON.stringify(relativizeOutput(output, root)))}`
       } catch (error) {
         this.error(`[caliper-docgen] extraction failed: ${String(error)}`)
       }

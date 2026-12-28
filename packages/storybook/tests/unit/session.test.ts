@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { SUPPORTED_SCHEMA_VERSION } from '../../src/schema.js'
@@ -221,9 +223,9 @@ describe('DocgenSession.documentation: the binding decides', () => {
       binding.answerDiagnostics.Button = [{ ...warning(['Button']), message: 'the checker could not read a prop' }]
       const session = new DocgenSession({ srcDirs: [src], lazy }, binding)
       await session.fresh()
-      expect(session.documentation('Button').degradedBy).toEqual(['the checker could not read a prop'])
+      expect((await session.documentation('Button')).degradedBy).toEqual(['the checker could not read a prop'])
       binding.answerDiagnostics.Button = [warning(['Button'], 'info')]
-      expect(session.documentation('Button').degradedBy).toEqual([])
+      expect((await session.documentation('Button')).degradedBy).toEqual([])
     }
   })
 
@@ -232,7 +234,97 @@ describe('DocgenSession.documentation: the binding decides', () => {
     binding.docs = { Button: rdtDoc('Button') }
     const session = new DocgenSession({ srcDirs: [src], lazy: false }, binding)
     await session.fresh()
-    expect(session.documentation('Button').degradedBy).toEqual(['Cannot resolve type'])
+    expect((await session.documentation('Button')).degradedBy).toEqual(['Cannot resolve type'])
+  })
+
+  it('ignores Object.prototype keys in answers via Object.hasOwn', async () => {
+    const binding = new FakeBinding({ components: { Button: entry('Button', join(src, 'Button.tsx')) } })
+    binding.docs = { Button: rdtDoc('Button') }
+    const session = new DocgenSession({ srcDirs: [src] }, binding)
+    await session.fresh()
+    for (const protoKey of ['toString', 'constructor', '__proto__']) {
+      expect(await session.documentation(protoKey)).toEqual({
+        doc: undefined,
+        degradedBy: [],
+        awaitsChecker: false,
+        revision: 1,
+      })
+    }
+  })
+
+  it('batches multiple keys into one sessionComponentAnswers call via documentationMany', async () => {
+    const binding = new FakeBinding({
+      components: {
+        List: entry('List', join(src, 'List.tsx')),
+        ListItem: entry('ListItem', join(src, 'List.tsx')),
+      },
+    })
+    binding.docs = { List: rdtDoc('List', ['ordered']), ListItem: rdtDoc('ListItem', ['bullet']) }
+    const session = new DocgenSession({ srcDirs: [src] }, binding)
+    await session.fresh()
+
+    const docs = await session.documentationMany(['ListItem', 'List', 'ListItem'])
+    expect(binding.answerCalls).toEqual([['ListItem', 'List']])
+    expect(docs.get('List')).toEqual({
+      doc: rdtDoc('List', ['ordered']),
+      degradedBy: [],
+      awaitsChecker: false,
+      revision: 1,
+    })
+    expect(docs.get('ListItem')).toEqual({
+      doc: rdtDoc('ListItem', ['bullet']),
+      degradedBy: [],
+      awaitsChecker: false,
+      revision: 1,
+    })
+  })
+
+  it('matches components through symlinked paths via realpath canonicalization', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'caliper-sb-symlink-'))
+    const realDir = join(base, 'real')
+    const linkDir = join(base, 'link')
+    try {
+      mkdirSync(realDir, { recursive: true })
+      const realFile = join(realpathSync(realDir), 'Button.tsx')
+      writeFileSync(realFile, 'export function Button() { return null }\n')
+      symlinkSync(realDir, linkDir)
+
+      const binding = new FakeBinding({ components: { Button: entry('Button', realFile) } })
+      const session = new DocgenSession({ srcDirs: [linkDir] }, binding)
+      await session.fresh()
+
+      const linkedFile = join(linkDir, 'Button.tsx')
+      expect(session.keyOf(linkedFile, 'Button')).toBe('Button')
+      expect(session.resolveExport(linkedFile, 'Button')).toBe('Button')
+      expect(session.namesIn(linkedFile)).toEqual(['Button'])
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it('closes the native session at most once when close() is called repeatedly', async () => {
+    const binding = new FakeBinding({ components: {} })
+    let closeCalls = 0
+    binding.closeSession = () => {
+      closeCalls += 1
+      binding.closed = true
+    }
+    const session = new DocgenSession({ srcDirs: [src] }, binding)
+    await session.fresh()
+    session.close()
+    session.close()
+    expect(closeCalls).toBe(1)
+  })
+
+  it('rejects fresh() after close() and creates no further native session', async () => {
+    const binding = new FakeBinding({ components: {} })
+    let created = 0
+    binding.createSession = () => ++created
+    const session = new DocgenSession({ srcDirs: [src] }, binding)
+    await session.fresh()
+    session.close()
+    await expect(session.fresh()).rejects.toThrow(/closed/)
+    expect(created).toBe(1)
   })
 })
 
@@ -413,13 +505,13 @@ describe('DocgenSession, lazy', () => {
     for (const lazy of [true, false]) {
       const session = new DocgenSession({ srcDirs: [src], lazy }, binding)
       await session.fresh()
-      expect(session.documentation('Button')).toEqual({
+      expect(await session.documentation('Button')).toEqual({
         doc: rdtDoc('Button', ['label']),
         degradedBy: [],
         awaitsChecker: true,
         revision: 1,
       })
-      expect(session.documentation('Card').awaitsChecker).toBe(false)
+      expect((await session.documentation('Card')).awaitsChecker).toBe(false)
       expect(await session.checkerSettled(['Button'], 5)).toBe(true)
     }
     expect(binding.settles).toEqual([['Button'], ['Button']])

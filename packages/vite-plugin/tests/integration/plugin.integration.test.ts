@@ -18,7 +18,6 @@ import { caliperDocgen } from '../../src/index.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const FIXTURES_ROOT = path.join(__dirname, 'fixtures')
-const BUTTON_FIXTURE = path.join(FIXTURES_ROOT, 'src/Button.tsx')
 
 /** A component's props as prop name to prop id, merged from the prop sets it lists. */
 function propIds(
@@ -56,12 +55,21 @@ async function loadVirtualModule(server: ViteDevServer): Promise<any> {
 }
 
 /** A throwaway project holding `files`; its real path, since the native side reports canonical paths. */
-function tempProject(files: Record<string, string>): string {
+function tempProject(files: Record<string, string>, tempDirs: string[]): string {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'caliper-vite-')))
+  tempDirs.push(root)
   for (const [name, body] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
     fs.writeFileSync(path.join(root, name), body)
   }
+  return root
+}
+
+/** Copies the read-only fixture directory into an isolated temp dir so tests never mutate git-tracked files. */
+function copyFixtures(tempDirs: string[]): string {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'caliper-vite-fixtures-')))
+  tempDirs.push(root)
+  fs.cpSync(FIXTURES_ROOT, root, { recursive: true })
   return root
 }
 
@@ -77,22 +85,23 @@ async function waitForComponents(server: ViteDevServer, timeoutMs = 5000): Promi
 
 describe.skipIf(!shouldRun)('caliperDocgen (integration, real native binding)', () => {
   let server: ViteDevServer | undefined
-  const originalButtonSource = fs.readFileSync(BUTTON_FIXTURE, 'utf8')
+  const tempDirs: string[] = []
 
   afterEach(async () => {
-    // Restore the fixture in case a test mutated it, and always close the
-    // server so its session-teardown hooks run before the next test.
-    fs.writeFileSync(BUTTON_FIXTURE, originalButtonSource)
     if (server) {
       await server.close()
       server = undefined
     }
+    for (const dir of tempDirs.splice(0)) {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('resolves the virtual module with real extracted data for a real fixture file', async () => {
+    const root = copyFixtures(tempDirs)
     server = await createServer({
       configFile: false,
-      root: FIXTURES_ROOT,
+      root,
       server: { middlewareMode: true },
       plugins: [caliperDocgen({ srcDirs: ['src'] })],
     })
@@ -101,6 +110,7 @@ describe.skipIf(!shouldRun)('caliperDocgen (integration, real native binding)', 
 
     expect(data.components).toHaveProperty('Button')
     const button = data.components.Button
+    expect(button.filePath).toBe('src/Button.tsx')
     const ids = propIds(data, button)
     expect(Object.keys(ids).toSorted()).toEqual(['label', 'onClick', 'variant'])
     const prop = (name: string) => data.props[ids[name]]
@@ -112,19 +122,21 @@ describe.skipIf(!shouldRun)('caliperDocgen (integration, real native binding)', 
   })
 
   it('re-extracts real prop changes via a direct hotUpdate call against the real binding', async () => {
+    const root = copyFixtures(tempDirs)
+    const buttonFile = path.join(root, 'src/Button.tsx')
     const plugin = caliperDocgen({ srcDirs: ['src'] })
     server = await createServer({
       configFile: false,
-      root: FIXTURES_ROOT,
+      root,
       server: { middlewareMode: true },
       plugins: [plugin],
     })
 
     await waitForComponents(server)
 
-    // Real edit to the real fixture file — a genuinely new prop.
+    // Real edit to the copied fixture file — a genuinely new prop.
     fs.writeFileSync(
-      BUTTON_FIXTURE,
+      buttonFile,
       `export interface ButtonProps {
   label: string
   disabled?: boolean
@@ -143,11 +155,11 @@ export function Button({ label, disabled = false }: ButtonProps) {
       },
     }
     await (plugin.hotUpdate as any).call(ctx, {
-      file: BUTTON_FIXTURE,
+      file: buttonFile,
       type: 'update',
       modules: [],
       timestamp: Date.now(),
-      read: async () => fs.readFileSync(BUTTON_FIXTURE, 'utf8'),
+      read: async () => fs.readFileSync(buttonFile, 'utf8'),
       server,
     })
 
@@ -165,12 +177,15 @@ export function Button({ label, disabled = false }: ButtonProps) {
   })
 
   it('serves dependency edits and deletions through the virtual module and the update event', async () => {
-    const root = tempProject({
-      'src/types.ts': 'export interface ButtonProps { label: string }\n',
-      'src/Button.tsx':
-        "import type { ButtonProps } from './types'\nexport function Button(props: ButtonProps) { return null }\n",
-      'src/Card.tsx': 'export function Card(props: { title: string }) { return null }\n',
-    })
+    const root = tempProject(
+      {
+        'src/types.ts': 'export interface ButtonProps { label: string }\n',
+        'src/Button.tsx':
+          "import type { ButtonProps } from './types'\nexport function Button(props: ButtonProps) { return null }\n",
+        'src/Card.tsx': 'export function Card(props: { title: string }) { return null }\n',
+      },
+      tempDirs,
+    )
     const plugin = caliperDocgen({ srcDirs: ['src'] })
     server = await createServer({ configFile: false, root, server: { middlewareMode: true }, plugins: [plugin] })
     await waitForComponents(server)
@@ -201,10 +216,13 @@ export function Button({ label, disabled = false }: ButtonProps) {
   })
 
   it('bundles the extracted output into a production build', async () => {
-    const root = tempProject({
-      'src/Button.tsx': 'export function Button(props: { label: string }) { return null }\n',
-      'index.js': "import docs from 'virtual:caliper-docgen'\nexport default docs\n",
-    })
+    const root = tempProject(
+      {
+        'src/Button.tsx': 'export function Button(props: { label: string }) { return null }\n',
+        'index.js': "import docs from 'virtual:caliper-docgen'\nexport default docs\n",
+      },
+      tempDirs,
+    )
 
     const result = (await build({
       configFile: false,
@@ -217,14 +235,18 @@ export function Button({ label, disabled = false }: ButtonProps) {
     const code: string = result[0].output[0].code
     const { default: docs } = await import(`data:text/javascript,${encodeURIComponent(code)}`)
     expect(docs.components.Button.displayName).toBe('Button')
+    expect(docs.components.Button.filePath).toBe('src/Button.tsx')
   })
 
   it('assigns __docgenInfo to each component in a production build with injectDocgenInfo', async () => {
-    const root = tempProject({
-      'src/Button.tsx':
-        "interface Props {\n  label: string\n  size?: 'sm' | 'lg'\n}\n\n/** Presses. */\nexport function Button(props: Props) {\n  return null\n}\n",
-      'index.js': "export { Button as default } from './src/Button.tsx'\n",
-    })
+    const root = tempProject(
+      {
+        'src/Button.tsx':
+          "interface Props {\n  label: string\n  size?: 'sm' | 'lg'\n}\n\n/** Presses. */\nexport function Button(props: Props) {\n  return null\n}\n",
+        'index.js': "export { Button as default } from './src/Button.tsx'\n",
+      },
+      tempDirs,
+    )
 
     const result = (await build({
       configFile: false,
@@ -240,7 +262,7 @@ export function Button({ label, disabled = false }: ButtonProps) {
 
     const code: string = result[0].output[0].code
     const { default: Button } = await import(`data:text/javascript,${encodeURIComponent(code)}`)
-    const parent = { name: 'Props', fileName: path.join(root, 'src/Button.tsx') }
+    const parent = { name: 'Props', fileName: 'src/Button.tsx' }
     expect(Button.__docgenInfo).toEqual({
       displayName: 'Button',
       description: 'Presses.',
@@ -269,17 +291,15 @@ export function Button({ label, disabled = false }: ButtonProps) {
   })
 
   it('closes the real NAPI session when the server closes', async () => {
+    const root = copyFixtures(tempDirs)
     server = await createServer({
       configFile: false,
-      root: FIXTURES_ROOT,
+      root,
       server: { middlewareMode: true },
       plugins: [caliperDocgen({ srcDirs: ['src'] })],
     })
     await waitForComponents(server)
 
-    // No thrown error/hang on close is the observable contract here — the
-    // teardown function returned by configureServer (which calls the real
-    // napi.closeSession) is wired into Vite's own close lifecycle.
     await expect(server.close()).resolves.toBeUndefined()
     server = undefined
   })

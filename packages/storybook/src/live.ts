@@ -26,18 +26,50 @@ export type ToDevServer =
 export interface Link<Out, In> {
   post(message: Out): void
   listen(receive: (message: In) => void): void
+  close?(): void
 }
 
 /** One end of the named channel, which never keeps its thread alive. */
 export function channel<Out, In>(): Link<Out, In> {
   const port = new BroadcastChannel(CHANNEL)
-  port.unref()
+  port.unref?.()
+  let closed = false
   return {
-    post: (message) => port.postMessage(message),
+    post: (message) => {
+      if (closed) return
+      port.postMessage(message)
+    },
     listen: (receive) => {
       port.addEventListener('message', (event) => receive((event as MessageEvent<In>).data))
     },
+    close: () => {
+      if (closed) return
+      closed = true
+      port.close()
+    },
   }
+}
+
+/** Single process-exit registry so creating many providers never adds more than one `exit` listener. */
+const exitDisposers = new Set<() => void>()
+let exitHookRegistered = false
+
+export function registerExitDisposer(dispose: () => void): () => void {
+  exitDisposers.add(dispose)
+  if (!exitHookRegistered) {
+    exitHookRegistered = true
+    process.once('exit', () => {
+      for (const fn of exitDisposers) {
+        try {
+          fn()
+        } catch {
+          // Best-effort cleanup at process exit.
+        }
+      }
+      exitDisposers.clear()
+    })
+  }
+  return () => exitDisposers.delete(dispose)
 }
 
 /** The component a story or docs id belongs to: `button--primary` is `button`'s. */
