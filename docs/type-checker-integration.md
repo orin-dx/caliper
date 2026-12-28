@@ -2,9 +2,9 @@
 
 **Status:** the checker is the default ([ADR 0026](adr/0026-the-checker-is-the-type-authority.md) S8, see "The checker is the default" below): `extract`, `check`, `inspect`, napi sessions and the Storybook addon ask it, and `--no-checker` (`checker: false`) turns it off. It began as an opt-in second resolver ([ADR 0006](adr/0006-semantic-backend-as-second-resolver.md), [ADR 0007](adr/0007-backend-discovers-components-and-compiles-in.md), "Slice 1" below); its answer wins prop by prop (see "The checker's answer wins"). The checker is built in (the `tsrs` crates, see "The checker"); there is no other. Structural extraction is the fallback, and what `--no-checker`, `watch` and the Vite plugin run. Separately, TypeScript 7.1's checker runs as a test-only oracle for structural prop types (`scripts/weekly.py --oracle`, `docs/measurement.md`). **Last verified:** 2026-10-23 for slice 1 against `7.1.0-beta`; 2026-09-27 for the Cost measurements, each naming its nightly; 2026-10-22 for the API table against the `7.1.0-beta` package; 2026-10-23 for the fixture-corpus parity on `7.1.0-beta`.
 
-## Next step
+## Remaining semantic-converter gaps
 
-Slice 1 below covers function components by their export. Next, in order: set what `PropType` now carries (index signatures, `readonly`, a ref type's name; optional and rest parameters are done; per-prop `tags` and `parent` are done, see S7a below), class components (generic ones are read at their default: "Generic components" below), and `batchRequests` to cut round trips; watch-mode notifications are done ("Watch" below). The NAPI binding already ships: a session asks a warm checker for the requested component (on by default, ADR 0022). The client's open Lifecycle items in the Gates table still stand.
+The built-in checker ships as the default across CLI (`extract`, `check`, `inspect`), NAPI sessions, and Storybook 11 (ADR 0026 S8). Remaining converter gaps: carrying index signatures, `readonly`, and ref type names on converted `PropType` nodes (`PropType` already has them since schema version 4), and class component support.
 
 Some props can't be resolved from the AST alone. The checker backend asks TypeScript's checker instead, using the algorithm react-docgen-typescript (RDT) uses, and merges the answer into the structural result. It runs by default (ADR 0026 S8).
 
@@ -33,7 +33,7 @@ tsrs (built in) → semantic resolver (default) ──┘
 
 The structural result is complete on its own and returns first. The semantic pass reads each exported component from the checker and replaces the structural props where it finds one.
 
-### Merge rules (proposed)
+### Merge rules
 
 | Field | Source |
 | --- | --- |
@@ -54,10 +54,6 @@ The structural result is complete on its own and returns first. The semantic pas
 | `key` | Not emitted, matching the structural path | Closed |
 | `ref` | Emitted in `curated` and `full` for `ComponentProps<"div">`-style props and `forwardRef` components, matching the structural path | Closed |
 | HTML and DOM attributes in curated and none mode | Semantic adapter, by declaring interface rather than by name | Open |
-
-### Delivery (proposed)
-
-The structural result returns immediately. The semantic result follows: the CLI waits for it, and the NAPI binding exposes a second async call so the Vite plugin can patch when it resolves. Spawn `tsc` at the start of the run so it loads while extraction runs. Each result carries a content hash, and a stale one is dropped.
 
 ## Slice 1 (the first opt-in, now the default)
 
@@ -246,7 +242,7 @@ The owner's decision (2026-11-12): the checker answers by default on every surfa
 - **napi and the addon.** A session attaches the warm checker unless `checker: false`, and keeps ADR 0022: the structural answer first, the checker's within `semanticWaitMs` (150 ms), the addon's `prefetchStories` paying the wait of the opening story. `extractAll` stays structural.
 - **Vite plugin.** It has no switch and serves the whole output as one module and every transformed file's docs at once, which no checker wait fits, so it creates its session with `checker: false`.
 - **Measurement.** The construct suite's structural lane passes `--no-checker`: its expectations are the resolver's. `scripts/weekly.py` (its time, memory, recall and oracle runs), `scripts/agent_eval.py` and `just bench` run the default, the checker, and the weekly's per-corpus budgets are "record on first run" (`docs/measurement.md`, "The budgets"). The checker lane, which held the checker path before, now runs the default, the built-in checker.
-- **Cost.** `extract` of `gate-large` (938 Chakra and MUI wrappers): 6.05 s and about 970 MiB by default, 0.10 s and 200 MiB with `--no-checker`; three copies of it (2,814 components) 15.4 s and 1,053 MiB. A lazy session asked for all 938 peaks at 1,058 MiB with the checker against 377 MiB without, once the kept answers share their props (before, about 6.7 MiB per Chakra component, 2.6 GB at 300). The record is [gate measurements](gate-measurements.md#the-checker-is-the-default-s8).
+- **Cost.** Initial S8 flip on `gate-large` (938 Chakra and MUI wrappers): 6.05 s and about 970 MiB by default, later reduced to 1.43 s cold (0.25 s warm) and 985 MiB (`perf/checker-shared-bases`), against 0.10 s and 200 MiB with `--no-checker`; three copies of it (2,814 components) dropped from 15.4 s to 2.89 s and 1,252 MiB. A lazy session asked for all 938 peaks at 1,058 MiB with the checker against 377 MiB without, once the kept answers share their props (before, about 6.7 MiB per Chakra component, 2.6 GB at 300). The record is [gate measurements](gate-measurements.md#the-checker-is-the-default-s8).
 - **Tests.** `crates/cli/tests/commands.rs` holds the default against `--no-checker` on a prop only the checker evaluates (`ReturnType<typeof make>`) for `extract` and `inspect`, and the napi binding's and the addon's tests hold that a session asks the checker unless told not to.
 
 ## TypeScript 7.1 API
@@ -330,35 +326,10 @@ Pass only the files you need as roots. The API's checker is lazy, and diagnostic
 - **CLI and NAPI** run it by default and turn it off on request. Neither calls JS.
 - **Cold path only.** The hook is synchronous and runs on the cold path; `WatchSession::update_file` does not run it.
 - **Failure** leaves the structural result and adds a diagnostic. It never fails extraction.
-- **Determinism.** Reversing the query order changed no union order across 16 props in 3 files (2026-09-20). Whether canonical output sorts unions is open (below).
-
-## Gates before it ships
-
-| Gate | Status |
-| --- | --- |
-| Accuracy against RDT | Passed on 13 components and re-verified on the full 47-component fixture corpus. See Evidence and not verified below |
-| Lifecycle | The linked checker (`crates/semantic/src/checker.rs`): a request past its deadline, a panic answered as that request's error, a stopped checker, a type nested 2,000 deep (10,000 in release), each tested; a timeout falls back with one diagnostic (`tests/resolve.rs`). `OnDemand` starts a fresh checker when its thread has ended, at most three times. The process route's client and its lifecycle tests went with it (trail 369 slice 4) |
-| Cost | Measured through the Node client. Repeat with the Rust client |
-| Determinism | Clean and incremental runs must produce the same output |
-| Oracle | Fixed. See below |
+- **Determinism.** Verified across repeated runs, thread counts, restarts, and query order on `gate-large` (`docs/gate-measurements.md`, "Determinism across checker counts").
 
 ## The RDT oracle
 
 `apps/oracle` depends on TypeScript 7.1 directly (for the oracle), but RDT 2.4.0 crashes on import against it (`ts.JsxEmit` is undefined). RDT now resolves its `typescript` peer to `typescript@6.0.3` instead, via the aliased `typescript-beta` dependency (`npm:typescript@7.1.0-beta`, pinned exactly) the oracle imports from — no pnpm override needed, since pnpm overrides don't reliably rewrite a peer dependency's resolution (tried `pnpm-workspace.yaml`'s `overrides: { "react-docgen-typescript>typescript": ... }`; the lockfile recorded it but RDT kept resolving against whatever `typescript` apps/oracle depended on directly).
 
 The removed harness's `compare.ts`/`analyze.ts` (caliper-docgen vs RDT/react-docgen) compared only name, `required`, type and default, and rendered our types themselves in `run-ours.ts` (objects print as `{ ... }`), so their type mismatches mixed resolver and renderer differences. Those limits went with it: `scripts/weekly.py` compares Caliper's own and `@types/react` props with RDT's by name, and the oracle compares prop types structurally against the TS 7.1 checker (`docs/measurement.md`).
-
-## Open decisions
-
-1. **Output type.** Checker types don't fit `PropType` losslessly: `Named` has no file or symbol, and `Tuple` has no optional or rest elements (schema version 5 adds them, with labels and the other kinds ADR 0026's slice S1 lists). Add a variant or map into existing ones. `ExtractionOutput` carries `SCHEMA_VERSION`; a new variant bumps it.
-2. **`ref` and `key`.** RDT emits both, and nothing else records forwardRef metadata. Semantic mode must match whatever the structural path does.
-3. **Trigger.** Run on every exported component or only on files with degrade diagnostics. Bare generic parameters and TypeScript utility types resolve to `Named` with no diagnostic by design, so the second misses them.
-4. **Union order.** Sort in canonical output, or keep source order for structural results.
-
-## Not verified
-
-- Cost through the Rust client. Every measurement uses the Node client.
-- Overloads with more than one signature, static sub-components (`Menu.Item`), and barrel re-exports, where RDT names components by the barrel file.
-- `@default` and `@type` JSDoc overrides.
-- Projects larger than the 44-file corpus.
-- What the `MappedType` accessors added on 2026-09-23 ([#64397](https://github.com/microsoft/TypeScript/pull/64397)) expose beyond resolved properties.

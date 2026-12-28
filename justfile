@@ -63,33 +63,27 @@ test-napi:
 test-py:
     python3 -m unittest discover -s scripts -p 'test_*.py'
 
-# Run TypeScript tests
+# Run TypeScript unit tests (live construct-parity runs once in test-checker-lane with REQUIRE_TSRS=1)
 test-ts:
     pnpm --filter caliper-docgen-vite-plugin test
     pnpm --filter caliper-docgen-storybook test
-    pnpm --filter caliper-docgen-oracle test
+    pnpm --filter caliper-docgen-oracle exec vitest run --exclude tests/construct-parity.test.ts
 
 # Compare the Go checker and tsrs on every construct-suite row (run on every tsrs bump; see apps/oracle/construct-suite/README.md)
 test-parity:
     pnpm --filter caliper-docgen-oracle construct:parity
 
-# The checker gates of ADR 0026, with nothing allowed to skip: the golden check, tsrs-against-Go parity, and the construct
-# suite through the checker path (the release binary, which links tsrs) held to checker-expectations.json; see
-# apps/oracle/construct-suite/README.md.
+# The construct suite (structural and checker lanes) and ADR 0026 checker gates on one release binary, with nothing
+# allowed to skip: golden freshness, tsrs-against-Go parity, structural construct suite, checker lane + fallback-off
+# gate, and the release-only deep-nesting stack test. Debug semantic tests already run in `just test-rust`.
 test-checker-lane:
     #!/usr/bin/env bash
     set -euo pipefail
     cargo build --release --locked -p caliper-docgen
-    export REQUIRE_CALIPER_BIN=1 CALIPER_BIN="$PWD/target/release/caliper-docgen"
+    export REQUIRE_CALIPER_BIN=1 REQUIRE_TSRS=1 CALIPER_BIN="$PWD/target/release/caliper-docgen"
     pnpm --filter caliper-docgen-oracle construct:check
-    pnpm --filter caliper-docgen-oracle construct:parity
+    pnpm --filter caliper-docgen-oracle exec vitest run tests/construct-parity.test.ts tests/construct-suite.test.ts
     CALIPER_SEMANTIC=1 pnpm --filter caliper-docgen-oracle construct:checker
-    pnpm --filter caliper-docgen-oracle exec vitest run tests/construct-checker-lane.test.ts
-    # S5's gate on tsrs: generic components instantiated.
-    cargo test --locked -p caliper-docgen-semantic --lib instantiate
-    cargo test --locked -p caliper-docgen-semantic --test instantiate
-    # S6's gate on tsrs: a kept snapshot brought up to date, and an edit nobody announced caught loudly.
-    cargo test --locked -p caliper-docgen-semantic --test watch
     # The built-in checker's stack holds a type 10,000 deep without aborting its host (trail 369): release only.
     cargo test --release --locked -p caliper-docgen-semantic --lib a_type_nested_ten_thousand_deep -- --ignored --exact checker::tests::a_type_nested_ten_thousand_deep_is_printed_in_full
 
@@ -115,11 +109,11 @@ gate-measure *args:
     done
     exit "$failed"
 
-# The deterministic construct suite on the release binary: goldens current, then the suite, which must not skip
+# The deterministic structural construct suite on the release binary: goldens current, then the suite, which must not skip
 test-construct:
     cargo build --release -p caliper-docgen --locked
     CALIPER_BIN="$PWD/target/release/caliper-docgen" pnpm --filter caliper-docgen-oracle construct:check
-    CALIPER_BIN="$PWD/target/release/caliper-docgen" REQUIRE_CALIPER_BIN=1 pnpm --filter caliper-docgen-oracle test
+    CALIPER_BIN="$PWD/target/release/caliper-docgen" REQUIRE_CALIPER_BIN=1 pnpm --filter caliper-docgen-oracle exec vitest run tests/construct-suite.test.ts
 
 # Pack the npm packages and check napi arrives only as vite-plugin's transitive dependency (pm: npm or pnpm)
 verify-install pm="pnpm":
@@ -132,7 +126,7 @@ coverage threshold="": (coverage-rust threshold) (coverage-ts threshold)
 coverage-rust threshold="":
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo llvm-cov nextest --workspace --exclude caliper-docgen-napi --locked --lcov --output-path lcov.info
+    cargo llvm-cov nextest --workspace --locked --lcov --output-path lcov.info
     cargo llvm-cov report --summary-only
     if [[ -n "{{ threshold }}" ]]; then
       cargo llvm-cov report --summary-only --fail-under-lines "{{ threshold }}"
@@ -157,8 +151,15 @@ ts_src_only := "'packages/vite-plugin/src' 'packages/vite-plugin/vitest.config.t
 ts_tests_only := "'packages/vite-plugin/tests' 'packages/storybook/tests' 'apps/oracle/tests'"
 md_src := "'**/*.md' '!node_modules/**' '!target/**' '!dist/**'"
 
-# Lint and format check
-lint:
+# Type-check all TypeScript packages
+typecheck:
+    pnpm exec tsc -p packages/napi/tsconfig.json --noEmit
+    pnpm exec tsc -p packages/vite-plugin/tsconfig.json --noEmit
+    pnpm exec tsc -p packages/storybook/tsconfig.json --noEmit
+    pnpm exec tsc -p apps/oracle/tsconfig.json --noEmit
+
+# Lint, format, and type-check
+lint: typecheck
     cargo fmt --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
     node scripts/check-packaging.mjs
