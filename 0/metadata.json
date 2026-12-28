@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAXDSHBWDG15YH2K4VP9DCHK",
+  "session_id": "689b887e-917c-4207-89f7-4100bacaea1d",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T04:16:09.159564Z",
+  "branch": "fix/local-type-scoping",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/core/src/resolver/evaluate.rs",
+    "crates/core/tests/lexical_scope_isolation.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "dfb9c4581689",
+  "previous_checkpoint_id": "01MAWDVEX6098JXARCDJEQW1KG",
+  "checkpoint_transcript_start": 1471,
+  "transcript_lines_at_start": 1471,
+  "token_usage": {
+    "input_tokens": 246545,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3444216,
+    "output_tokens": 6991,
+    "api_call_count": 18
+  },
+  "session_token_usage": {
+    "input_tokens": 4356384,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 132717502,
+    "output_tokens": 385107,
+    "api_call_count": 560
+  },
+  "redaction": {
+    "replacements": 17,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 10,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 13
+  }
+}
