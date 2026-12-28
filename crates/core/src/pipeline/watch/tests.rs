@@ -1,5 +1,6 @@
 use std::sync::{Arc, Barrier};
 use std::thread;
+use std::time::{Duration, SystemTime};
 
 use camino::Utf8PathBuf;
 
@@ -2045,4 +2046,72 @@ fn enum_only_edit_surfaces_in_serialized_delta_and_matches_snapshot_replay() {
     apply_canonical_update(&mut client, &update_json);
     assert_eq!(client["enums"], serde_json::to_value(session.snapshot()).unwrap()["enums"]);
     assert_matches_cold(&session);
+}
+
+/// A file whose parse panics degrades, in an edit as in a cold run, to a per-file diagnostic: the session keeps its
+/// other components and the file declares nothing (sibling of
+/// `a_panic_during_parse_phase_degrades_to_a_diagnostic_not_a_crash`).
+#[test]
+fn an_edit_whose_parse_panics_degrades_to_a_diagnostic_in_both_modes() {
+    for lazy in [false, true] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = Utf8PathBuf::from_path_buf(tmp.path().canonicalize().unwrap()).unwrap();
+        let sentinel = root.join(crate::pipeline::PARSE_PANIC_TEST_SENTINEL);
+        std::fs::write(root.join("Button.tsx"), "export function Button(props: { label: string }) { return null; }\n")
+            .unwrap();
+        let options =
+            PipelineOptions { src_dirs: vec![root.clone()], cache_dir: Some(root.join("cache")), ..Default::default() };
+        let session = if lazy { WatchSession::lazy(options) } else { WatchSession::new(options) };
+        drop(session.initialize());
+
+        std::fs::write(&sentinel, "export function Other(props: { size: number }) { return null; }\n").unwrap();
+        let update = session.update_file(&sentinel);
+
+        let panics: Vec<_> = update.diagnostics.iter().map(|d| (&d.code, d.message.as_str())).collect();
+        let message = format!("parse:{sentinel} panicked: simulated parse-phase panic (test-only sentinel)");
+        assert_eq!(panics, [(&crate::types::DiagnosticCode::InternalPanic, message.as_str())], "lazy: {lazy}");
+        assert_eq!(session.component_keys(), ["Button"], "lazy: {lazy}");
+    }
+}
+
+/// A content hash is recorded for a file whose modification time is too recent to tell edits apart. Once the file is
+/// older than that, the hash no longer tells anything and is dropped, so `ensure_fresh` stops reading the file.
+#[test]
+fn a_recorded_content_hash_ends_once_the_modification_time_is_old_enough_to_tell_edits_apart() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(tmp.path().canonicalize().unwrap()).unwrap();
+    let file = root.join("Button.tsx");
+    let write_modified = |source: &str, age: Duration| {
+        std::fs::write(&file, source).unwrap();
+        let modified = SystemTime::now() - age;
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(modified).unwrap();
+    };
+    write_modified("export function Button(props: { a: string }) { return null; }\n", Duration::from_secs(3600));
+    let options =
+        PipelineOptions { src_dirs: vec![root.clone()], cache_dir: Some(root.join("cache")), ..Default::default() };
+    let session = WatchSession::new(options);
+    drop(session.initialize());
+    let recorded = |session: &WatchSession| {
+        let writer = session.writer.lock().unwrap();
+        writer.stamps.as_ref().and_then(|stamps| stamps.files.get(&file).copied())
+    };
+    let hash_of = |stamp: Option<super::Stamp>| match stamp {
+        Some(super::Stamp::Present { hash, .. }) => Some(hash.is_some()),
+        _ => None,
+    };
+
+    drop(session.ensure_fresh());
+    assert_eq!(hash_of(recorded(&session)), Some(false), "an hour-old file is told apart by its modification time");
+
+    write_modified("export function Button(props: { b: string }) { return null; }\n", Duration::ZERO);
+    drop(session.ensure_fresh());
+    assert_eq!(hash_of(recorded(&session)), Some(true), "a file written just now is told apart by its contents");
+
+    write_modified("export function Button(props: { c: string }) { return null; }\n", Duration::from_secs(3600));
+    drop(session.ensure_fresh());
+    assert_eq!(hash_of(recorded(&session)), Some(false), "an hour-old file is told apart by its modification time");
+    assert_eq!(
+        session.component("Button").map(|a| a.entry.props.keys().cloned().collect::<Vec<_>>()),
+        Some(vec!["c".to_owned()])
+    );
 }

@@ -741,6 +741,7 @@ impl Revision {
             keys: FxHashMap::default(),
             lazy: Some(lazy),
         }
+        .with_run_wide_output(options)
     }
 
     pub(crate) fn is_lazy(&self) -> bool {
@@ -919,9 +920,18 @@ impl Revision {
                 #[cfg(test)]
                 before_validate: Mutex::new(None),
             }),
-        };
+        }
+        .with_run_wide_output(options);
         let update = self.lazy_delta(&next, options, &touched, affected_files, start);
         Some((next, update))
+    }
+
+    /// The revision with the output a lazy revision can give without resolving anything: the diagnostics that belong
+    /// to no component (parse errors, unreadable files, library warnings) and the public enums, as a batch run reports
+    /// them. A lazy revision publishes no components, so it is the batch output with those left out.
+    fn with_run_wide_output(mut self, options: &PipelineOptions) -> Revision {
+        self.output = Arc::new(self.assemble(options, |_| None).0);
+        self
     }
 
     /// The revision after a change that can alter how every import resolves, rebuilt from scratch. Every name the
@@ -960,7 +970,7 @@ impl Revision {
     }
 
     /// The delta from this lazy revision to `next`: the keys of every `touched` name there, and the keys it had that
-    /// `next` does not. Answers are not part of it; a consumer asks again.
+    /// `next` does not, with the enums and diagnostics that changed. Answers are not part of it; a consumer asks again.
     fn lazy_delta(
         &self,
         next: &Revision,
@@ -981,16 +991,10 @@ impl Revision {
         removed_keys.sort();
         removed_keys.dedup();
         IncrementalUpdate {
-            revision: next.id,
-            updated_components: Vec::new(),
             updated_keys,
             removed_keys,
-            updated_enums: BTreeMap::new(),
-            removed_enums: Vec::new(),
             affected_files,
-            diagnostics: Vec::new(),
-            removed_diagnostics: Vec::new(),
-            duration_ms: start.elapsed().as_millis() as u64,
+            ..output_delta(&self.output, &next.output, next.id, start)
         }
     }
 
@@ -1357,9 +1361,9 @@ impl Revision {
     /// such component, or a batch run would leave it out.
     pub(crate) fn lazy_key_in(&self, options: &PipelineOptions, file: &Utf8Path, name: &str) -> Option<String> {
         let group = self.lazy.as_ref()?.by_name.get(name)?;
+        // The first match, as the eager session's search of its published keys (the bare name sorts first).
         self.group_positions(options, name, false)
             .into_iter()
-            .rev()
             .find(|(_, position)| group.get(*position).is_some_and(|(id, _)| id.file == file))
             .map(|(key, _)| key)
     }
