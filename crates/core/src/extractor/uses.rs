@@ -208,6 +208,13 @@ impl<'src> SourceDataCollector<'src> {
                 let Some(through) = exports.get(&Subject::Local(parent.clone())) else { continue };
                 let paths = reached.entry(sub.clone()).or_default();
                 for export in through {
+                    let path = match property {
+                        Some(property) => export.member(property.as_str()),
+                        None => export.clone(),
+                    };
+                    if paths.contains(&path) {
+                        continue;
+                    }
                     if paths.len() >= MAX_EXPORT_PATHS {
                         let name = match sub {
                             Subject::Local(name) => format!("'{name}'"),
@@ -218,13 +225,7 @@ impl<'src> SourceDataCollector<'src> {
                         }
                         break;
                     }
-                    let path = match property {
-                        Some(property) => export.member(property.as_str()),
-                        None => export.clone(),
-                    };
-                    if !paths.contains(&path) {
-                        paths.push(path);
-                    }
+                    paths.push(path);
                 }
             }
             new_parents = local_names(reached.keys());

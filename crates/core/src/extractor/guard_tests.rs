@@ -148,3 +148,43 @@ fn ordinary_code_is_never_refused() {
         assert!(!refused, "refused: {}", &source[..source.len().min(80)]);
     }
 }
+
+#[test]
+fn attachments_that_meet_and_loop_list_every_path_in_source_order() {
+    let source = "export function A(props: { a?: string }) { return <div />; }\n\
+        function B(props: { a?: string }) { return <div />; }\n\
+        function C(props: { a?: string }) { return <div />; }\n\
+        function D(props: { a?: string }) { return <div />; }\n\
+        A.left = B; A.right = C; B.x = D; C.y = D; D.back = A; D.self = D;";
+    let data = parse_file(Utf8Path::new("/diamond/Small.tsx"), source);
+
+    let paths: Vec<(&str, Vec<String>)> = data
+        .component_mappings
+        .iter()
+        .map(|mapping| {
+            let paths = mapping
+                .exports
+                .iter()
+                .map(|path| {
+                    [path.name.as_str()]
+                        .into_iter()
+                        .chain(path.members.iter().map(String::as_str))
+                        .collect::<Vec<_>>()
+                        .join(".")
+                })
+                .collect();
+            (mapping.component_name.as_str(), paths)
+        })
+        .collect();
+
+    assert_eq!(
+        paths,
+        [
+            ("A", vec!["A".to_owned()]),
+            ("B", vec!["A.left".to_owned()]),
+            ("C", vec!["A.right".to_owned()]),
+            ("D", vec!["A.left.x".to_owned(), "A.right.y".to_owned()]),
+        ]
+    );
+    assert_eq!(data.diagnostics, []);
+}
