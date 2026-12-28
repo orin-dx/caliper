@@ -1031,7 +1031,11 @@ mod tests {
 
     impl Project {
         fn with_button() -> Self {
-            let dir = std::env::temp_dir().join(format!("caliper-binding-index-{}", next_session_id()));
+            let dir = std::env::temp_dir().join(format!(
+                "caliper-binding-index-{}-{}",
+                std::process::id(),
+                next_session_id()
+            ));
             std::fs::create_dir_all(&dir).expect("create the project directory");
             std::fs::write(
                 dir.join("Button.tsx"),
@@ -1043,7 +1047,11 @@ mod tests {
         }
 
         fn empty() -> Self {
-            let dir = std::env::temp_dir().join(format!("caliper-binding-empty-{}", next_session_id()));
+            let dir = std::env::temp_dir().join(format!(
+                "caliper-binding-empty-{}-{}",
+                std::process::id(),
+                next_session_id()
+            ));
             let lib = dir.join("node_modules/typescript/lib");
             std::fs::create_dir_all(&lib).expect("create the project directory");
             std::fs::write(
