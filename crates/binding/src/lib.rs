@@ -564,8 +564,8 @@ pub async fn session_component_answers(session_id: u32, keys: Vec<String>) -> na
     .map_err(|e| napi::Error::from_reason(e.to_string()))?
 }
 
-/// Asks the checker for every component of an eager session it has not answered for (all of them at first, then the
-/// ones a change re-resolved), waiting up to `semanticWaitMs` for each, and keeps what it answers: `initializeSession`
+/// Asks the checker for every component of an eager session it has not answered for (all of them at first, and again
+/// after every change), waiting up to `semanticWaitMs` for each, and keeps what it answers: `initializeSession`
 /// and `sessionDocgenInfo` return it from then on. Returns the change from the output held before to the one held now
 /// as the JSON of an `IncrementalUpdate` at the session's revision, for a client holding the structural output; `null`
 /// when the checker answered nothing new, for a lazy session (which answers per component), a session with
