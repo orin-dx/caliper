@@ -27,7 +27,7 @@ fn json_mode_still_returns_the_error_exit_code() {
     // Adversarial review finding: --json returned before the error-
     // diagnostic exit-code check, so `extract --json` always exited 0
     // even on hard errors — the one signal CI actually depends on.
-    let code = cmd_extract(args_for("/nonexistent/does-not-exist", true), true, None)
+    let code = cmd_extract(args_for("/nonexistent/does-not-exist", true), true, ConfigSource::Auto)
         .expect("cmd_extract itself should not error");
     assert_eq!(code, 2, "expected exit code 2 for a nonexistent src dir even in --json mode");
 }
@@ -35,7 +35,7 @@ fn json_mode_still_returns_the_error_exit_code() {
 #[test]
 fn non_json_mode_returns_the_same_error_exit_code() {
     // Same check, non-json path — both must agree.
-    let code = cmd_extract(args_for("/nonexistent/does-not-exist", false), true, None)
+    let code = cmd_extract(args_for("/nonexistent/does-not-exist", false), true, ConfigSource::Auto)
         .expect("cmd_extract itself should not error");
     assert_eq!(code, 2);
 }
@@ -52,8 +52,8 @@ fn clean_run_returns_exit_code_zero() {
         "export function Widget(props: { label: string }) { return null; }\n",
     )
     .unwrap();
-    let code =
-        cmd_extract(args_for(tmp.path().to_str().unwrap(), true), true, None).expect("cmd_extract should not error");
+    let code = cmd_extract(args_for(tmp.path().to_str().unwrap(), true), true, ConfigSource::Auto)
+        .expect("cmd_extract should not error");
     assert_eq!(code, 0, "expected exit code 0 for a clean run");
 }
 
@@ -75,19 +75,24 @@ fn extract_out_writes_valid_output_with_no_leftover_temp_file() {
     let out_path = tmp.path().join("out.json");
     let mut args = args_for(tmp.path().to_str().unwrap(), false);
     args.out = Some(out_path.to_str().unwrap().to_owned());
+    args.no_cache = true;
 
-    let code = cmd_extract(args, true, None).expect("cmd_extract should succeed");
+    let code = cmd_extract(args, true, ConfigSource::Auto).expect("cmd_extract should succeed");
     assert_eq!(code, 0);
 
     let contents = std::fs::read_to_string(&out_path).expect("expected the --out file to exist");
     let parsed: serde_json::Value = serde_json::from_str(&contents).expect("--out file should be valid JSON");
-    assert!(
-        parsed["components"]["Widget"].is_object(),
-        "expected the Widget component in the --out file, got {contents}"
-    );
+    let components: Vec<&str> = parsed["components"].as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(components, ["Widget"], "expected exact component set in --out file, got {contents}");
 
-    let tmp_file = tmp.path().join(".out.json.tmp");
-    assert!(!tmp_file.exists(), "no leftover temp file should remain after a successful --out write");
+    let mut entries: Vec<String> =
+        std::fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    entries.sort();
+    assert_eq!(
+        entries,
+        ["Widget.tsx", "out.json"],
+        "no leftover temp file should remain after a successful --out write"
+    );
 }
 
 // The test above alone can't distinguish write_atomic from a naive
@@ -117,7 +122,7 @@ fn extract_out_through_a_symlink_replaces_the_link_not_its_target() {
 
     let mut args = args_for(tmp.path().to_str().unwrap(), false);
     args.out = Some(out_path.to_str().unwrap().to_owned());
-    let code = cmd_extract(args, true, None).expect("cmd_extract should succeed");
+    let code = cmd_extract(args, true, ConfigSource::Auto).expect("cmd_extract should succeed");
     assert_eq!(code, 0);
 
     assert!(
@@ -148,7 +153,8 @@ fn extract_out_with_a_missing_parent_directory_surfaces_the_write_error() {
     let mut args = args_for(tmp.path().to_str().unwrap(), false);
     args.out = Some(out_path.to_str().unwrap().to_owned());
 
-    let err = cmd_extract(args, true, None).expect_err("expected an Err when --out's parent dir is missing");
+    let err =
+        cmd_extract(args, true, ConfigSource::Auto).expect_err("expected an Err when --out's parent dir is missing");
     // miette's pretty-printer word-wraps long paths mid-string (inserting a
     // "\n  │ " continuation), so a long temp-dir path can't be matched as one
     // contiguous substring — check the load-bearing pieces separately instead.
@@ -183,15 +189,18 @@ fn extract_out_failing_at_the_rename_step_cleans_up_the_temp_file() {
 
     let mut args = args_for(tmp.path().to_str().unwrap(), false);
     args.out = Some(out_path.to_str().unwrap().to_owned());
+    args.no_cache = true;
 
-    let err = cmd_extract(args, true, None).expect_err("expected an Err when the rename step fails");
+    let err = cmd_extract(args, true, ConfigSource::Auto).expect_err("expected an Err when the rename step fails");
     let message = format!("{err:?}");
     assert!(message.contains("Writing to"), "expected the error to say 'Writing to', got {message}");
     assert!(message.contains("out.json"), "expected the error to name the target path, got {message}");
     assert!(message.contains("Is a directory"), "expected the underlying io::Error's message, got {message}");
 
-    let tmp_file = tmp.path().join(".out.json.tmp");
-    assert!(!tmp_file.exists(), "the temp file must be cleaned up after a failed rename, found {tmp_file:?}");
+    let mut entries: Vec<String> =
+        std::fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    entries.sort();
+    assert_eq!(entries, ["Widget.tsx", "out.json"], "the temp file must be cleaned up after a failed rename");
 }
 
 // ── rdt_output_includes_composes ──────────────────────────────────────────
@@ -491,7 +500,7 @@ export function Button(props: ButtonProps) { return null; }
         no_structural_fallback: false,
     };
 
-    assert_eq!(cmd_extract(args, false, None).unwrap(), 0);
+    assert_eq!(cmd_extract(args, false, ConfigSource::Auto).unwrap(), 0);
 
     let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out).unwrap()).unwrap();
     // Name to prop id, merged from the prop sets the component lists.
@@ -596,7 +605,7 @@ fn extract_with_semantic_flag(tmp: &tempfile::TempDir, semantic: bool) -> serde_
         no_structural_fallback: false,
     };
 
-    assert_eq!(cmd_extract(args, true, None).unwrap(), 0);
+    assert_eq!(cmd_extract(args, true, ConfigSource::Auto).unwrap(), 0);
 
     serde_json::from_str(&std::fs::read_to_string(out).unwrap()).unwrap()
 }
@@ -850,7 +859,7 @@ fn extract_duration_ms_includes_semantic_checker_and_merge() {
     let structural_ms = caliper_docgen_core::pipeline::extract(&structural_options).stats.duration_ms;
 
     let started = std::time::Instant::now();
-    assert_eq!(cmd_extract(args, true, None).unwrap(), 0);
+    assert_eq!(cmd_extract(args, true, ConfigSource::Auto).unwrap(), 0);
     let wall_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
     let parsed: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();

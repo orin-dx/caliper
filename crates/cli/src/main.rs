@@ -29,7 +29,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[derive(Parser)]
 #[command(
     name = "caliper-docgen",
-    about = "Fast React prop extraction powered by OXC",
+    about = "Fast React prop extraction powered by OXC and a built-in TypeScript checker",
     version,
     propagate_version = true
 )]
@@ -45,9 +45,13 @@ pub struct Cli {
     #[arg(global = true, long, short)]
     quiet: bool,
 
-    /// Path to docgen.config.ts
+    /// Path to docgen.config.ts or docgen.config.json
     #[arg(global = true, long)]
     config: Option<String>,
+
+    /// Skip config file discovery and loading
+    #[arg(global = true, long, conflicts_with = "config")]
+    no_config: bool,
 }
 
 #[derive(Subcommand)]
@@ -129,8 +133,8 @@ pub struct ExtractArgs {
     #[arg(long, value_enum)]
     pub collapse_inherited_props: Option<CollapseInheritedPropsArg>,
 
-    /// Do not ask the built-in TypeScript checker (`tsrs`): the structural resolver answers alone, as it does wherever
-    /// the checker cannot. By default every component's props come from the checker, all in one program, waited for
+    /// Do not ask the built-in TypeScript checker: the structural resolver answers alone, as it does wherever the
+    /// checker cannot. By default every component's props come from the checker, all in one program, waited for
     #[arg(long)]
     pub no_checker: bool,
 
@@ -139,19 +143,19 @@ pub struct ExtractArgs {
     #[arg(long, conflicts_with = "no_checker", default_value_t = DEFAULT_SEMANTIC_TIMEOUT_MS)]
     pub semantic_timeout_ms: u64,
 
-    /// Test-only (ADR 0026's S7 gates): take no fact the checker lacks from the structural resolver: defaults and union
-    /// member order come from the source's syntax alone
+    /// Test-only: take no fact the checker lacks from the structural resolver: defaults and union member order come
+    /// from the source's syntax alone
     #[arg(long, hide = true, conflicts_with = "no_checker")]
     pub no_resolver_facts: bool,
 
-    /// Test-only (ADR 0026's S7b gate): `--no-resolver-facts`, and no structural fallback: a type the checker cannot
-    /// read stays opaque, and a component it did not answer for has opaque props
+    /// Test-only: `--no-resolver-facts`, and no structural fallback: a type the checker cannot read stays opaque, and
+    /// a component it did not answer for has opaque props
     #[arg(long, hide = true, conflicts_with = "no_checker")]
     pub no_structural_fallback: bool,
 }
 
-/// `--semantic-timeout-ms` when not given: ADR 0026's proposed 10 s. A hung checker is caught that fast, and it bounds
-/// each request, not the run: a 938-component Chakra and MUI program answers in about 6 s in all within it.
+/// Default `--semantic-timeout-ms` (10 s). Catches a hung checker quickly while bounding each request rather than the
+/// entire run.
 pub const DEFAULT_SEMANTIC_TIMEOUT_MS: u64 = 10_000;
 
 /// The formats `extract` can write.
@@ -299,11 +303,19 @@ fn main() -> Result<()> {
 
     init_tracing(cli.verbose);
 
+    let config = if cli.no_config {
+        config::ConfigSource::Disabled
+    } else if let Some(path) = cli.config.as_deref() {
+        config::ConfigSource::Path(path)
+    } else {
+        config::ConfigSource::Auto
+    };
+
     let exit_code = match cli.command {
-        Command::Extract(args) => cmd_extract(args, cli.quiet, cli.config.as_deref())?,
-        Command::Watch(args) => cmd_watch(args, cli.quiet, cli.config.as_deref())?,
-        Command::Check(args) => cmd_check(args, cli.quiet, cli.config.as_deref())?,
-        Command::Inspect(args) => cmd_inspect(args, cli.config.as_deref())?,
+        Command::Extract(args) => cmd_extract(args, cli.quiet, config)?,
+        Command::Watch(args) => cmd_watch(args, cli.quiet, config)?,
+        Command::Check(args) => cmd_check(args, cli.quiet, config)?,
+        Command::Inspect(args) => cmd_inspect(args, config)?,
         Command::Schema => {
             cmd_schema()?;
             0
