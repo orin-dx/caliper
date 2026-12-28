@@ -184,7 +184,9 @@ fn react_picked_props(
     let (base, file, base_scope) = super::unwrap_at_file_site(base, file_path, &current_scope);
     let CollectedType::Named { name, args } = base else { return Vec::new() };
     // An alias of React's (`ComponentProps<typeof X>`) resolves as a chain of its own, not as an interface to read.
-    if !super::may_be_react_builtin(name, file, ctx) || !super::evaluate::is_react_interface(name, file, ctx) {
+    if !super::may_be_react_builtin(name, file, base_scope, ctx)
+        || !super::evaluate::is_react_interface(name, file, ctx)
+    {
         return Vec::new();
     }
     let mut props = Vec::new();
@@ -285,7 +287,7 @@ pub(super) fn resolve_base_as_chain(
     match base {
         CollectedType::Named { name, args } => {
             if name.strip_prefix("React.").unwrap_or(name) == "PropsWithoutRef"
-                && super::may_be_react_builtin(name, file_path, ctx)
+                && super::may_be_react_builtin(name, file_path, state.current_scope(), ctx)
                 && let Some(alias) = react_props_without_ref_alias(args, file_path)
             {
                 return resolve_type_alias_chain(&alias, file_path, mapping, ctx, state, depth);
@@ -296,7 +298,7 @@ pub(super) fn resolve_base_as_chain(
             // the string-based `resolve_props_chain` path below, so nested generics and
             // `keyof` operands survive structurally instead of being flattened to a
             // single opaque display string first.
-            if super::may_be_utility(name.as_str(), file_path, ctx)
+            if super::may_be_utility(name.as_str(), file_path, state.current_scope(), ctx)
                 && let Some(alias) = super::substitute::synthesize_utility_alias(name.as_str(), args, file_path)
             {
                 return resolve_type_alias_chain(&alias, file_path, mapping, ctx, state, depth);
@@ -684,20 +686,21 @@ pub(super) fn resolve_union_alias(
     // The layers and notable props the members inherit: the merged props type has them too (a union of props
     // interfaces that each extend React's attributes).
     let mut inherited = InheritedUnion::default();
-    // Collect all member chains for named types (only Named can be discriminated).
+    // Collect all member chains for named types (only Named can be discriminated), each resolved as written: with its
+    // type arguments and in the file and scope an `AtFile` wrapper pins it to.
     let named_members: Vec<(&str, Vec<Arc<ParsedProp>>)> = members
         .iter()
         .filter_map(|m| {
-            if let CollectedType::Named { name, .. } = m {
-                let mut branch_state = state.branch();
-                let chain =
-                    resolve_props_chain(name.as_str(), &[], file_path, mapping, ctx, &mut branch_state, depth + 1);
-                state.absorb(branch_state);
-                inherited.add(&chain);
-                Some((name.as_str(), chain.props))
-            } else {
-                None
-            }
+            let CollectedType::Named { name, .. } =
+                super::unwrap_at_file_site(m, file_path, DeclarationScope::module()).0
+            else {
+                return None;
+            };
+            let mut branch_state = state.branch();
+            let chain = resolve_base_as_chain(m, file_path, mapping, ctx, &mut branch_state, depth);
+            state.absorb(branch_state);
+            inherited.add(&chain);
+            Some((name.as_str(), chain.props))
         })
         .collect();
 
@@ -765,7 +768,10 @@ pub(super) fn resolve_union_alias(
     // Also merge non-Named members (inline objects, intersections, nested unions, etc.)
     // that were excluded from the discriminant analysis above.
     for member in members {
-        if !matches!(member, CollectedType::Named { .. }) {
+        if !matches!(
+            super::unwrap_at_file_site(member, file_path, DeclarationScope::module()).0,
+            CollectedType::Named { .. }
+        ) {
             let sub_chain = resolve_base_as_chain(member, file_path, mapping, ctx, state, depth);
             inherited.add(&sub_chain);
             total_variants += 1;
@@ -1024,7 +1030,8 @@ fn resolve_key_set(
         // layer holds them).
         CollectedType::KeyOf(target)
             if react_interface_target(target, file).is_some_and(|(name, at)| {
-                super::may_be_react_builtin(name, at, ctx) && super::evaluate::is_react_interface(name, at, ctx)
+                super::may_be_react_builtin(name, at, state.current_scope(), ctx)
+                    && super::evaluate::is_react_interface(name, at, ctx)
             }) =>
         {
             let (name, at) = react_interface_target(target, file)?;

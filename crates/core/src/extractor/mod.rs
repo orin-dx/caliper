@@ -429,6 +429,21 @@ impl<'src> SourceDataCollector<'src> {
         DeclarationScope::new(self.scope_path.clone())
     }
 
+    /// Store `alias`, synthesized for an inline props type, under a name no alias of the file has yet: a key an enum
+    /// merge removed leaves fewer aliases than names given out, so the count alone would name an earlier one again.
+    pub(super) fn insert_synthesized_alias(&mut self, alias: CollectedTypeAlias) -> String {
+        let mut index = self.data.type_aliases.len();
+        loop {
+            let bare = crate::types::synthesized_alias_name(index);
+            let key = self.scoped_key(&bare);
+            if let std::collections::hash_map::Entry::Vacant(entry) = self.data.type_aliases.entry(key) {
+                entry.insert(alias);
+                return bare;
+            }
+            index += 1;
+        }
+    }
+
     pub(super) fn scoped_key(&self, name: &str) -> String {
         if self.namespace_stack.is_empty() {
             format!("{}:{}", self.file_path, name)
@@ -1066,6 +1081,11 @@ impl<'src> SourceDataCollector<'src> {
                 false_type: Box::new(self.ts_type_to_collected_at_depth(&c.false_type, depth + 1)),
             },
 
+            // `{ [K in Keys as Remap<K>]: V }` has the keys `Remap` makes, which `CollectedType::Mapped` cannot say: the
+            // type is kept as written, and the resolver diagnoses it where it is read as props.
+            TSType::TSMappedType(m) if m.name_type.is_some() => {
+                CollectedType::Raw(self.source[m.span.start as usize..m.span.end as usize].to_owned())
+            }
             TSType::TSMappedType(m) => {
                 // In OXC 0.135, TSMappedType has `constraint: TSType` directly (not via
                 // type_parameter) and `type_annotation: Option<TSType>` (not Box<TSTypeAnnotation>)
@@ -1264,20 +1284,16 @@ impl<'src> SourceDataCollector<'src> {
             TSType::TSParenthesizedType(p) => self.extract_type_name_from_type(&p.type_annotation),
             TSType::TSUnionType(u) => {
                 let members: Vec<CollectedType> = u.types.iter().map(|t| self.ts_type_to_collected(t)).collect();
-                let bare = crate::types::synthesized_alias_name(self.data.type_aliases.len());
-                let scoped = self.scoped_key(&bare);
-                self.data
-                    .type_aliases
-                    .insert(scoped, CollectedTypeAlias::Union { members, file_path: self.file_path.clone() });
+                let bare = self
+                    .insert_synthesized_alias(CollectedTypeAlias::Union { members, file_path: self.file_path.clone() });
                 Some((bare.into(), vec![]))
             }
             TSType::TSIntersectionType(i) => {
                 let members: Vec<CollectedType> = i.types.iter().map(|t| self.ts_type_to_collected(t)).collect();
-                let bare = crate::types::synthesized_alias_name(self.data.type_aliases.len());
-                let scoped = self.scoped_key(&bare);
-                self.data
-                    .type_aliases
-                    .insert(scoped, CollectedTypeAlias::Intersection { members, file_path: self.file_path.clone() });
+                let bare = self.insert_synthesized_alias(CollectedTypeAlias::Intersection {
+                    members,
+                    file_path: self.file_path.clone(),
+                });
                 Some((bare.into(), vec![]))
             }
             TSType::TSTypeLiteral(_) => {
@@ -1286,12 +1302,10 @@ impl<'src> SourceDataCollector<'src> {
                 // alias so the resolver's existing alias machinery can resolve it, instead
                 // of silently dropping the whole component (the `_ => None` fallback below).
                 let collected = self.ts_type_to_collected(ty);
-                let bare = crate::types::synthesized_alias_name(self.data.type_aliases.len());
-                let scoped = self.scoped_key(&bare);
-                self.data.type_aliases.insert(
-                    scoped,
-                    CollectedTypeAlias::Passthrough { target: collected, file_path: self.file_path.clone() },
-                );
+                let bare = self.insert_synthesized_alias(CollectedTypeAlias::Passthrough {
+                    target: collected,
+                    file_path: self.file_path.clone(),
+                });
                 Some((bare.into(), vec![]))
             }
             _ => None,

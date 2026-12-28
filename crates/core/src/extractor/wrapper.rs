@@ -14,7 +14,7 @@ use oxc_span::Span;
 
 use crate::types::{
     CollectedType, CollectedTypeAlias, ComponentMapping, DeclarationScope, DetectionRule, DiagnosticCode, ExtendsRef,
-    FunctionResult, TypeName, WrapperCallee,
+    FunctionResult, ScopeKind, TypeName, WrapperCallee,
 };
 
 use super::SourceDataCollector;
@@ -443,6 +443,11 @@ impl<'src> SourceDataCollector<'src> {
             return;
         };
         if matches!(result, CollectedType::Unknown) && returned_call.is_none() {
+            return;
+        }
+        // Results are keyed by the name alone, as a call from another module names them: a function local to a body or
+        // block would take the key of the module's function of that name, and no other module can call it.
+        if self.scope_path.iter().any(|step| step.kind != ScopeKind::Namespace) {
             return;
         }
         let type_params = super::type_param_names(type_parameters);

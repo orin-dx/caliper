@@ -101,7 +101,7 @@ pub(super) fn try_expand_template_literal(
             CollectedType::Named { name, args }
                 if let [arg] = args.as_slice()
                     && matches!(name.as_str(), "Uppercase" | "Lowercase" | "Capitalize" | "Uncapitalize")
-                    && super::may_be_ts_lib_type(name, consuming_file, ctx) =>
+                    && super::may_be_ts_lib_type(name, consuming_file, state.current_scope(), ctx) =>
             {
                 let values =
                     try_expand_template_literal(std::slice::from_ref(arg), consuming_file, ctx, state, depth + 1)?;

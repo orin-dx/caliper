@@ -444,12 +444,10 @@ impl<'src> SourceDataCollector<'src> {
         let (props_name, props_args) = match props_type {
             crate::types::CollectedType::Named { name, args } => (name, args),
             props => {
-                let name = crate::types::synthesized_alias_name(self.data.type_aliases.len());
-                let key = self.scoped_key(&name);
-                self.data.type_aliases.insert(
-                    key,
-                    crate::types::CollectedTypeAlias::Passthrough { target: props, file_path: self.file_path.clone() },
-                );
+                let name = self.insert_synthesized_alias(crate::types::CollectedTypeAlias::Passthrough {
+                    target: props,
+                    file_path: self.file_path.clone(),
+                });
                 (name.into(), vec![])
             }
         };
