@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01XwoVMMUZDp4fdw7ogc3o9T",
+  "agent_id": "ac92b83673976da05",
+  "task_description": "Vite and watch use checker",
+  "token_usage": {
+    "input_tokens": 220,
+    "cache_creation_tokens": 310718,
+    "cache_read_tokens": 22602777,
+    "output_tokens": 104875,
+    "api_call_count": 109
+  },
+  "started_at": "2026-12-28T14:47:35.861388-08:00",
+  "completed_at": "2026-12-28T15:12:59.787413-08:00"
+}
