@@ -23,6 +23,7 @@ use caliper_docgen_core::types::semantic::SemanticOutcome;
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
+use tsrs_vfs::internal::decode_bytes;
 use tsrs_vfs::{Entries, FS, FileInfo, bundled, osvfs};
 use xxhash_rust::xxh3::Xxh3;
 
@@ -125,8 +126,9 @@ impl Question {
 
 /// Opens `path` without blocking on FIFOs (`O_NONBLOCK` on Unix), verifies the opened descriptor refers to a regular
 /// file no larger than [`MAX_BYTES`], and reads at most `MAX_BYTES + 1` bytes. Returns `Some(None)` if `path` does not
-/// exist or traverses a non-directory component (matching `osvfs::fs().read_file`), `Some(Some(text))` for a valid
-/// regular UTF-8 file, and `None` to reject non-regular files, oversized files, or I/O errors.
+/// exist or traverses a non-directory component (matching `osvfs::fs().read_file`), `Some(Some(text))` for a regular
+/// file decoded as `osvfs` decodes it (BOM stripped, UTF-16 decoded, invalid UTF-8 replaced), and `None` to reject
+/// non-regular files, oversized files, or I/O errors.
 fn safe_read_file(path: &str) -> Option<Option<String>> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
@@ -149,7 +151,7 @@ fn safe_read_file(path: &str) -> Option<Option<String>> {
     if bytes.len() as u64 > MAX_BYTES {
         return None;
     }
-    String::from_utf8(bytes).ok().map(Some)
+    Some(Some(decode_bytes(bytes)))
 }
 
 /// Reads the cache file itself via an open descriptor (`O_NOFOLLOW | O_NONBLOCK` on Unix), verifying `is_file()` and
@@ -1170,5 +1172,33 @@ mod tests {
             Question::ReadFile(through_file.clone()).answer_checked(osvfs::fs()),
             Some(text(osvfs::fs().read_file(&through_file).as_deref()))
         );
+    }
+
+    /// Recording goes through the `osvfs` read (BOM stripped, UTF-16 decoded, invalid UTF-8 replaced), so validation
+    /// has to answer a recorded read the same way or a kept answer for such a file never validates.
+    #[test]
+    fn a_recorded_read_validates_for_files_osvfs_decodes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+        let utf16 = |units: &[u16], bom: [u8; 2], be: bool| {
+            let mut bytes = bom.to_vec();
+            for unit in units {
+                bytes.extend(if be { unit.to_be_bytes() } else { unit.to_le_bytes() });
+            }
+            bytes
+        };
+        let units: Vec<u16> = "export const a = 1;\n".encode_utf16().collect();
+        let cases: [(&str, Vec<u8>); 4] = [
+            ("bom.ts", [&[0xEF, 0xBB, 0xBF][..], b"export const a = 1;\n"].concat()),
+            ("utf16le.ts", utf16(&units, [0xFF, 0xFE], false)),
+            ("utf16be.ts", utf16(&units, [0xFE, 0xFF], true)),
+            ("invalid.ts", b"export const a = '\xFF';\n".to_vec()),
+        ];
+        for (name, bytes) in cases {
+            let file = root.join(name);
+            std::fs::write(&file, bytes).unwrap();
+            let recorded = text(osvfs::fs().read_file(file.as_str()).as_deref());
+            assert_eq!(Question::ReadFile(file.to_string()).answer_checked(osvfs::fs()), Some(recorded), "{name}");
+        }
     }
 }
