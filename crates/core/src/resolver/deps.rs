@@ -82,18 +82,42 @@ impl Dependencies {
     }
 }
 
+/// One scope of recording. Ending it, by [`Self::end`] or by unwinding through a panic that something catches, hands
+/// what it recorded to the recording it began inside, so a caught panic cannot leave that one wiped or a stale
+/// recorder behind on the thread.
+struct Scope {
+    outer: Option<Option<Dependencies>>,
+}
+
+impl Scope {
+    fn begin() -> Self {
+        Scope { outer: Some(RECORDER.with(|recorder| recorder.borrow_mut().replace(Dependencies::default()))) }
+    }
+
+    fn end(&mut self) -> Dependencies {
+        let Some(outer) = self.outer.take() else { return Dependencies::default() };
+        let inner = RECORDER.with(|recorder| recorder.borrow_mut().take()).unwrap_or_default();
+        RECORDER.with(|recorder| {
+            *recorder.borrow_mut() = outer.map(|mut deps| {
+                deps.absorb(&inner);
+                deps
+            });
+        });
+        inner
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        drop(self.end());
+    }
+}
+
 /// Run `f` inside the current recording and also return what `f` alone depended on, so a reused result can replay it.
 pub(super) fn capturing<T>(f: impl FnOnce() -> T) -> (T, Dependencies) {
-    let outer = RECORDER.with(|recorder| recorder.borrow_mut().replace(Dependencies::default()));
+    let mut scope = Scope::begin();
     let result = f();
-    let inner = RECORDER.with(|recorder| recorder.borrow_mut().take()).unwrap_or_default();
-    RECORDER.with(|recorder| {
-        *recorder.borrow_mut() = outer.map(|mut deps| {
-            deps.absorb(&inner);
-            deps
-        });
-    });
-    (result, inner)
+    (result, scope.end())
 }
 
 /// Record `deps` into the current recording, as if the lookups behind them had run again.
@@ -101,10 +125,40 @@ pub(super) fn replay(deps: &Dependencies) {
     with_recorder(|current| current.absorb(deps));
 }
 
-/// Run `f` and return what it depended on. Not reentrant: resolution never nests a component inside another.
+/// Run `f` and return what it depended on: [`capturing`] outside any recording.
 pub(super) fn recording<T>(f: impl FnOnce() -> T) -> (T, Dependencies) {
-    RECORDER.with(|recorder| *recorder.borrow_mut() = Some(Dependencies::default()));
-    let result = f();
-    let deps = RECORDER.with(|recorder| recorder.borrow_mut().take()).unwrap_or_default();
-    (result, deps)
+    capturing(f)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn caught<T>(f: impl FnOnce() -> T) {
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err());
+    }
+
+    /// A panic that something catches inside a recording leaves that recording as it was, with what the panicking scope
+    /// had recorded added, and no recorder behind once the recording ends.
+    #[test]
+    fn a_caught_panic_neither_wipes_the_recording_nor_leaves_a_recorder() {
+        let ((), deps) = recording(|| {
+            record(Utf8Path::new("before.ts"));
+            caught(|| {
+                capturing(|| {
+                    record(Utf8Path::new("inside.ts"));
+                    panic!("caught below");
+                })
+            });
+            record(Utf8Path::new("after.ts"));
+        });
+        let mut files: Vec<&str> = deps.files.iter().map(std::borrow::Borrow::<str>::borrow).collect();
+        files.sort_unstable();
+        assert_eq!(files, ["after.ts", "before.ts", "inside.ts"]);
+
+        caught(|| recording(|| panic!("caught here")));
+        assert_eq!(RECORDER.with(|recorder| recorder.borrow().clone()), None);
+    }
 }
