@@ -135,11 +135,15 @@ pub(super) fn component_props_of(
         .component_mapping(&canonical_file, &canonical_name)
         // A dependency's component, from the loaded layer's value index; never emitted itself (ADR 0010).
         .or_else(|| ctx.dependencies.as_ref()?.component(&canonical_file, &canonical_name));
+    // A referenced component (`typeof Button`) is module-scoped: resolve its props at module scope so a caller's local
+    // `Props` declaration does not shadow the target component's own props type.
+    let module = DeclarationScope::default();
     match target {
         Some(target) => {
             // TypeScript instantiates an unbound generic callable with `unknown` in `ComponentProps<typeof X>`.
             let props_type_args = instantiated_props_args(target);
-            resolve_props_chain(
+            let prev = state.enter_declared_in(&module);
+            let chain = resolve_props_chain(
                 target.props_type_name.as_str(),
                 &props_type_args,
                 &target.file_path,
@@ -147,19 +151,29 @@ pub(super) fn component_props_of(
                 ctx,
                 state,
                 depth + 1,
-            )
+            );
+            state.leave_declared_in(prev);
+            chain
         }
         // `typeof Primitive.div`: a member of a value whose declared type is a mapped type over its keys.
-        None if let Some((props, props_file)) = name
+        None if let Some((props, props_file, props_scope)) = name
             .rsplit_once('.')
             .and_then(|(base, member)| super::callee::value_member_props(base, member, file, ctx)) =>
         {
-            super::alias::resolve_base_as_chain(&props, &props_file, mapping, ctx, state, depth + 1)
+            let prev = state.enter_declared_in(&props_scope);
+            let chain = super::alias::resolve_base_as_chain(&props, &props_file, mapping, ctx, state, depth + 1);
+            state.leave_declared_in(prev);
+            chain
         }
         // A value declared with a React component type and detected as no component: `declare const Memoed:
         // React.MemoExoticComponent<React.FC<Props>>`.
-        None if let Some((props, props_file)) = super::callee::component_props_of_typeof(name, file, ctx) => {
-            super::alias::resolve_base_as_chain(&props, &props_file, mapping, ctx, state, depth + 1)
+        None if let Some((props, props_file, props_scope)) =
+            super::callee::component_props_of_typeof(name, file, ctx) =>
+        {
+            let prev = state.enter_declared_in(&props_scope);
+            let chain = super::alias::resolve_base_as_chain(&props, &props_file, mapping, ctx, state, depth + 1);
+            state.leave_declared_in(prev);
+            chain
         }
         None => {
             state.diagnostics.push(

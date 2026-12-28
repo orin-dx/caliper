@@ -320,6 +320,11 @@ impl ResolveState {
         self.scope = previous;
     }
 
+    /// The lexical scope currently being resolved (module scope when none was entered).
+    pub(crate) fn current_scope(&self) -> &DeclarationScope {
+        self.declared_in.as_deref().unwrap_or(DeclarationScope::module())
+    }
+
     /// Read what follows as written in `scope`; give the scope it replaces back to `leave_declared_in`. A declaration is
     /// read in the scope it sits in, whoever refers to it.
     #[must_use]

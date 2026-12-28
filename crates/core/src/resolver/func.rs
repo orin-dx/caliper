@@ -99,9 +99,10 @@ pub(super) fn as_written(ct: &CollectedType) -> PropType {
             signatures: signatures.iter().map(resolve_signature).collect(),
             fields: fields_as_written(fields),
         },
-        CollectedType::Named { name, args } => {
-            PropType::Named { name: unmarked(name).into(), args: args.iter().map(as_written).collect() }
-        }
+        CollectedType::Named { name, args } => PropType::Named {
+            name: strip_local_key(unmarked(name)).into(),
+            args: args.iter().map(as_written).collect(),
+        },
         CollectedType::Function { type_params, params, param_names, param_kinds, return_type } => {
             resolve_function_type(type_params, params, param_names, param_kinds, return_type)
         }
@@ -122,13 +123,14 @@ pub(super) fn resolve_typeof(
     name: &CompactString,
     consuming_file: &Utf8Path,
     ctx: &ResolutionContext,
-    diagnostics: &mut Vec<Diagnostic>,
+    state: &mut ResolveState,
 ) -> PropType {
-    // `typeof X` — look for X in global.enums (for cva() results), via the
-    // precomputed bare-name index (O(1) instead of a linear scan over every
-    // enum/cva/tv/recipe entry in the project with a per-candidate allocation).
+    // `typeof X` — look for X in global.enums (for cva() results), checking local scope first before module-level
+    // and bare-name fallbacks.
     super::deps::record_bare_name(name);
-    let found_enum = ctx.enum_key_for(name.as_str(), consuming_file).and_then(|key| ctx.global.enums.get(key.as_str()));
+    let scope = state.current_scope();
+    let found_enum =
+        ctx.enum_key_for_in(name.as_str(), consuming_file, scope).and_then(|key| ctx.global.enums.get(key.as_str()));
 
     if found_enum.is_some() {
         // Has cva-like enum entries — the VariantProps<typeof X> pattern handles this.
@@ -137,16 +139,16 @@ pub(super) fn resolve_typeof(
     }
 
     // `const SHOW_PARENT = 'SHOW_PARENT'`: the literal TypeScript gives a `const`.
-    match super::evaluate::value_type(name, consuming_file, ctx) {
-        Some(CollectedType::StringLiteral(value)) => return PropType::StringLiteral(value.to_string()),
-        Some(CollectedType::NumberLiteral(value)) => return PropType::NumberLiteral(value),
-        Some(CollectedType::BoolLiteral(value)) => return PropType::BoolLiteral(value),
+    match super::evaluate::value_type(name, consuming_file, scope, ctx) {
+        Some((CollectedType::StringLiteral(value), _, _)) => return PropType::StringLiteral(value.to_string()),
+        Some((CollectedType::NumberLiteral(value), _, _)) => return PropType::NumberLiteral(value),
+        Some((CollectedType::BoolLiteral(value), _, _)) => return PropType::BoolLiteral(value),
         // `declare const brand: unique symbol`: the symbol type only that value has.
-        Some(CollectedType::UniqueSymbol) => return PropType::UniqueSymbol { name: name.clone() },
+        Some((CollectedType::UniqueSymbol, _, _)) => return PropType::UniqueSymbol { name: name.clone() },
         _ => {}
     }
 
-    diagnostics.push(Diagnostic {
+    state.diagnostics.push(Diagnostic {
         severity: DiagnosticSeverity::Info,
         message: format!("typeof '{}' in '{}' — could not statically evaluate", name, consuming_file),
         file: Some(consuming_file.to_string()),

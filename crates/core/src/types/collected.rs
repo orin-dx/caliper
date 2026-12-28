@@ -179,11 +179,14 @@ pub enum CollectedType {
     // lives in a different file. Every `CollectedType` the resolver's generic-alias
     // substitution (resolver/substitute.rs) splices into a callee's body gets
     // wrapped in this so later name lookups switch back to the correct file.
-    /// Resolver-internal; the extractor never produces it. A type argument pinned to the file it was written in, so a
-    /// name inside it resolves relative to that file after a generic alias substitutes it into another file's body.
+    /// Resolver-internal; the extractor never produces it. A type argument pinned to the file and lexical scope it was
+    /// written in, so any name, `typeof`, or `Enum.Member` inside it resolves relative to that site after a generic
+    /// alias substitutes it into another file or scope's body.
     AtFile {
         /// The file the wrapped type was written in.
         file: Utf8PathBuf,
+        /// The lexical scope the wrapped type was written in (empty = module scope).
+        scope: DeclarationScope,
         /// The wrapped type.
         inner: Box<CollectedType>,
     },
@@ -310,8 +313,9 @@ impl CollectedType {
                 name.hash(hasher);
                 all(hasher, args);
             }
-            CollectedType::AtFile { file, inner } => {
+            CollectedType::AtFile { file, scope, inner } => {
                 file.hash(hasher);
+                scope.hash(hasher);
                 inner.structural_hash(hasher);
             }
             CollectedType::IndexedAccess { obj, key } => {
@@ -1142,6 +1146,15 @@ pub struct ScopeStep {
 pub struct DeclarationScope(Vec<ScopeStep>);
 
 impl DeclarationScope {
+    /// Module-level scope (no enclosing function, block, `switch` case or namespace).
+    pub const MODULE: Self = Self(Vec::new());
+
+    /// Static reference to the module-level scope, avoiding allocation when no inner scope is active.
+    pub fn module() -> &'static Self {
+        static MODULE: DeclarationScope = DeclarationScope::MODULE;
+        &MODULE
+    }
+
     /// The scope that has the given enclosing regions, outermost first.
     pub fn new(steps: Vec<ScopeStep>) -> Self {
         Self(steps)
@@ -1173,10 +1186,35 @@ impl DeclarationScope {
             self.0.iter().map(|step| format!("{}{}", step.kind.tag(), step.ordinal)).collect();
         Some(format!("{LOCAL_KEY_MARK}{}", steps.join(".")))
     }
+    /// Inverse of [`Self::local_key_suffix`] on a stored name (`Props@f0.b1` → `("Props", scope)`).
+    pub(crate) fn parse_local_key(stored: &str) -> Option<(&str, Self)> {
+        let (written, suffix) = stored.split_once(LOCAL_KEY_MARK)?;
+        let steps: Option<Vec<ScopeStep>> = suffix
+            .split('.')
+            .map(|part| {
+                let mut chars = part.chars();
+                let kind = match chars.next()? {
+                    'n' => ScopeKind::Namespace,
+                    'f' => ScopeKind::FunctionBody,
+                    'b' => ScopeKind::Block,
+                    's' => ScopeKind::SwitchCase,
+                    _ => return None,
+                };
+                let ordinal = chars.as_str().parse::<u32>().ok()?;
+                Some(ScopeStep { kind, ordinal })
+            })
+            .collect();
+        Some((written, Self(steps?)))
+    }
 }
 
 /// Starts the scope suffix of a key (`Props@f0.b1`); no identifier or file path contains it.
 pub const LOCAL_KEY_MARK: char = '@';
+
+/// Strip any local scope suffix (`Row@f0` → `Row`) before emitting a name in user-facing output.
+pub(crate) fn strip_local_key(name: &str) -> &str {
+    name.split_once(LOCAL_KEY_MARK).map_or(name, |(written, _)| written)
+}
 
 impl ScopeKind {
     fn tag(self) -> char {
@@ -1260,12 +1298,14 @@ pub struct SourceData {
     /// bag, each with the scope the declaration sits in. An enum is a type of its own, not the union of its values.
     pub enum_declarations: FxHashMap<std::string::String, DeclarationScope>,
 
-    /// The scope each type alias declaration in this file sits in. Keyed as `type_aliases`; the last declaration of a
-    /// key wins, as it does there. Aliases the extractor synthesizes have no entry.
+    /// The scope each type alias declaration in this file sits in. Keyed as `type_aliases`, including
+    /// `DeclarationScope::local_key_suffix` for aliases in a function body, block or `switch` case. Aliases the
+    /// extractor synthesizes have no entry.
     pub type_alias_scopes: FxHashMap<std::string::String, DeclarationScope>,
 
-    /// The scope each named class in this file sits in. Keyed as the interface a class is recorded as when the file
-    /// declares no interface or alias of its name; the first class of a key wins. Nothing reads it yet.
+    /// The scope each named class in this file sits in. Keyed as the interface a class is recorded as (including
+    /// `DeclarationScope::local_key_suffix` when local) when the file declares no interface or alias of its name in
+    /// that scope; the first class of a key wins.
     pub class_scopes: FxHashMap<std::string::String, DeclarationScope>,
 
     /// The JSX elements of this file outside every component body the extractor reads facts from (pages, stories,
@@ -1430,8 +1470,9 @@ impl CollectedType {
                 CollectedType::KeyOf(Box::new(inner.rename_named_with(rename, stop_at_file)))
             }
             CollectedType::AtFile { .. } if stop_at_file => self.clone(),
-            CollectedType::AtFile { file, inner } => CollectedType::AtFile {
+            CollectedType::AtFile { file, scope, inner } => CollectedType::AtFile {
                 file: file.clone(),
+                scope: scope.clone(),
                 inner: Box::new(inner.rename_named_with(rename, stop_at_file)),
             },
             CollectedType::Object(fields) => CollectedType::Object(rename_fields(fields, rename, stop_at_file)),

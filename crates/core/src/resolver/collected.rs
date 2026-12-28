@@ -77,7 +77,7 @@ pub fn resolve_collected_type(
         CollectedType::Named { name, args } => resolve_named(name, args, consuming_file, ctx, state, depth),
 
         // ── typeof X ─────────────────────────────────────────────────────────
-        CollectedType::TypeOf(name) => resolve_typeof(name, consuming_file, ctx, &mut state.diagnostics),
+        CollectedType::TypeOf(name) => resolve_typeof(name, consuming_file, ctx, state),
 
         // ── keyof X — only meaningful as Omit's key argument (handled structurally
         // there, see resolver/alias.rs); standalone usage needs a general
@@ -86,8 +86,7 @@ pub fn resolve_collected_type(
             // `keyof typeof Icons` over a `const` object literal: its keys. Another operand would need the keys of an
             // interface with its index signatures and every parent, which a partly loaded dependency can't give.
             if let CollectedType::TypeOf(_) = unwrap_at_file(target)
-                && let Some(keys) =
-                    super::evaluate::keys_of(target, consuming_file, state.declared_in.as_deref(), ctx, 0)
+                && let Some(keys) = super::evaluate::keys_of(target, consuming_file, state.current_scope(), ctx, 0)
             {
                 return super::primitives::union_of(keys.into_iter().map(|key| PropType::StringLiteral(key.name)));
             }
@@ -98,8 +97,8 @@ pub fn resolve_collected_type(
         // ── Generic-alias substitution marker — switch file context to where
         // `inner` was actually written (see the `CollectedType::AtFile` doc
         // comment) and continue resolving from there.
-        CollectedType::AtFile { file, inner } => {
-            let site = state.enter_declared_in(&DeclarationScope::default());
+        CollectedType::AtFile { file, scope, inner } => {
+            let site = state.enter_declared_in(scope);
             let resolved = resolve_collected_type(inner, file, ctx, state, depth);
             state.leave_declared_in(site);
             resolved
@@ -124,10 +123,13 @@ pub fn resolve_collected_type(
             // first so a shadowing parameter (`function Box<T>` alongside `type T = string`) is not resolved through
             // the alias.
             let marked = super::substitute::mark_type_params(state, ct);
-            if let Some((branch, branch_file)) =
-                super::evaluate::reduce(&marked, consuming_file, state.declared_in.as_deref(), ctx, 0)
+            if let Some((branch, branch_file, branch_scope)) =
+                super::evaluate::reduce_declared(&marked, consuming_file, state.current_scope(), ctx, 0)
             {
-                return resolve_collected_type(&branch, &branch_file, ctx, state, depth + 1);
+                let site = state.enter_declared_in(&branch_scope);
+                let resolved = resolve_collected_type(&branch, &branch_file, ctx, state, depth + 1);
+                state.leave_declared_in(site);
+                return resolved;
             }
             let diag = opaque_diagnostic("a conditional type", ct, consuming_file);
             OpaqueDetail::give_up(state, ct.to_raw_string(), OpaqueReason::ConditionalType, diag)

@@ -100,7 +100,15 @@ impl Resolver<'_> {
                     Cow::Borrowed(alias)
                 } else {
                     let declared = (file.as_path(), key.as_str());
-                    Cow::Owned(apply_generic_args(alias.clone(), declared, args, from, ctx, &mut Vec::new()))
+                    Cow::Owned(apply_generic_args(
+                        alias.clone(),
+                        declared,
+                        args,
+                        from,
+                        &crate::types::DeclarationScope::default(),
+                        ctx,
+                        &mut Vec::new(),
+                    ))
                 })
             };
             lookup_interface(ctx, file.as_str(), &name)

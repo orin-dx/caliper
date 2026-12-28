@@ -11,12 +11,13 @@ use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
 
+use crate::named_type_index::LocalDeclaration;
 use crate::types::*;
 
 use super::ResolutionContext;
 use super::alias::resolve_base_as_chain;
-use super::import::{lookup_interface, lookup_type_alias, resolve_to_canonical};
-use super::substitute::{build_substitution, substitute_alias, substitute_type};
+use super::import::{lookup_interface_module, lookup_type_alias, lookup_type_alias_module, resolve_to_canonical};
+use super::substitute::{build_substitution_in, substitute_alias, substitute_type};
 
 /// React types whose first type argument is a component's props.
 const COMPONENT_TYPES: &[&str] =
@@ -34,9 +35,9 @@ pub(super) fn component_props_of_typeof(
     name: &str,
     file: &Utf8Path,
     ctx: &ResolutionContext,
-) -> Option<(CollectedType, Utf8PathBuf)> {
-    component_props_type(&CollectedType::TypeOf(name.into()), file, ctx, 0, &mut None)
-        .map(|(props, file, _)| (props, file))
+) -> Option<super::evaluate::Scoped> {
+    component_props_type(&CollectedType::TypeOf(name.into()), file, &DeclarationScope::MODULE, ctx, 0)
+        .map(|(props, file, scope, _)| (props, file, scope))
 }
 
 /// The props chain of the component a generic call builds, from its callee's result type. `None` when the callee is
@@ -50,7 +51,7 @@ pub(super) fn result_chain(
 ) -> Option<super::ResolvedChain> {
     let callee = mapping.wrapper_callee.as_ref()?;
     let (props, props_file, type_params, factory_params, written_in) =
-        result_props(callee, &mapping.file_path, ctx, 0)?;
+        result_props(callee, &mapping.file_path, &DeclarationScope::default(), ctx, 0)?;
     let mut attempt = state.branch();
     // The result names the declarations local to the factory from inside it.
     drop(attempt.enter_declared_in(&written_in));
@@ -121,6 +122,7 @@ type ResultProps = (CollectedType, Utf8PathBuf, Vec<TypeName>, Vec<TypeName>, De
 fn result_props(
     callee: &WrapperCallee,
     caller_file: &Utf8Path,
+    caller_scope: &DeclarationScope,
     ctx: &ResolutionContext,
     depth: u8,
 ) -> Option<ResultProps> {
@@ -146,7 +148,8 @@ fn result_props(
                 })
             })
             .collect();
-        let mut bindings = build_substitution(&function.type_params, &type_args, caller_file, &mut ignored);
+        let mut bindings =
+            build_substitution_in(&function.type_params, &type_args, caller_file, caller_scope, &mut ignored);
         // The parameters the call leaves unfilled stand for themselves in the result, whatever module types are named
         // alike.
         super::substitute::fill_placeholders(&mut bindings, &function.type_params);
@@ -155,11 +158,11 @@ fn result_props(
                 name: inner.name.clone(),
                 type_args: inner.type_args.iter().map(|arg| substitute_type(arg, &bindings)).collect(),
             };
-            return result_props(&inner, &file, ctx, depth + 1);
+            return result_props(&inner, &file, &function.scope, ctx, depth + 1);
         }
         let result = substitute_type(&function.result, &bindings);
-        let mut props_scope = None;
-        let (props, props_file, type_params) = component_props_type(&result, &file, ctx, 0, &mut props_scope)?;
+        let (props, props_file, written_in, type_params) =
+            component_props_type(&result, &file, &function.scope, ctx, 0)?;
         // The result's call signature binds type parameters of its own (`<C>(props: …)`), placeholders in the props.
         // An argument that names one is read again with it marked as a declaration, so the substitution leaves it be.
         let named_by_arguments: Vec<TypeName> =
@@ -174,8 +177,6 @@ fn result_props(
             continue;
         }
         let props = substitute_type(&props, &super::substitute::unfilled_substitution(&type_params));
-        // The props are read where the declaration that writes them is, or in the factory when its own result does.
-        let written_in = props_scope.unwrap_or_else(|| function.scope.clone());
         return Some((props, props_file, type_params, function.type_params.clone(), written_in));
     }
 }
@@ -189,7 +190,7 @@ pub(super) fn value_member_props(
     member: &str,
     file: &Utf8Path,
     ctx: &ResolutionContext,
-) -> Option<(CollectedType, Utf8PathBuf)> {
+) -> Option<super::evaluate::Scoped> {
     value_member_props_at_depth(base, member, file, ctx, 0)
 }
 
@@ -199,7 +200,7 @@ fn value_member_props_at_depth(
     file: &Utf8Path,
     ctx: &ResolutionContext,
     depth: u8,
-) -> Option<(CollectedType, Utf8PathBuf)> {
+) -> Option<super::evaluate::Scoped> {
     if depth > MAX_DEPTH {
         return None;
     }
@@ -229,11 +230,12 @@ fn value_member_props_at_depth(
     let (_, declared) = lookup_type_alias(ctx, base_file.as_str(), &format!("typeof {base_name}"))?;
     let name = match declared {
         CollectedTypeAlias::Passthrough { target: named @ CollectedType::Named { .. }, .. } => {
-            if let Some((member_type, member_file)) = super::evaluate::member(named, &member, &base_file, None, ctx, 0)
-                && let Some((props, file, _)) =
-                    component_props_type(&member_type, &member_file, ctx, depth + 1, &mut None)
+            if let Some(found) =
+                super::evaluate::member_declared(named, &member, &base_file, &DeclarationScope::MODULE, ctx, 0)
+                && let Some((props, file, scope, _)) =
+                    component_props_type(&found.0, &found.1, &found.2, ctx, depth + 1)
             {
-                return Some((props, file));
+                return Some((props, file, scope));
             }
             let CollectedType::Named { name, .. } = named else { return None };
             name
@@ -242,8 +244,10 @@ fn value_member_props_at_depth(
             return fields
                 .iter()
                 .find(|field| field.is_member() && field.name == member)
-                .and_then(|field| component_props_type(&field.collected_type, &base_file, ctx, depth + 1, &mut None))
-                .map(|(props, file, _)| (props, file));
+                .and_then(|field| {
+                    component_props_type(&field.collected_type, &base_file, &DeclarationScope::MODULE, ctx, depth + 1)
+                })
+                .map(|(props, file, scope, _)| (props, file, scope));
         }
         CollectedTypeAlias::Passthrough { target: CollectedType::Intersection(members), .. } => {
             return members.iter().find_map(|part| match part {
@@ -251,9 +255,15 @@ fn value_member_props_at_depth(
                     .iter()
                     .find(|field| field.is_member() && field.name == member)
                     .and_then(|field| {
-                        component_props_type(&field.collected_type, &base_file, ctx, depth + 1, &mut None)
+                        component_props_type(
+                            &field.collected_type,
+                            &base_file,
+                            &DeclarationScope::MODULE,
+                            ctx,
+                            depth + 1,
+                        )
                     })
-                    .map(|(props, file, _)| (props, file)),
+                    .map(|(props, file, scope, _)| (props, file, scope)),
                 _ => None,
             });
         }
@@ -275,7 +285,8 @@ fn value_member_props_at_depth(
     else {
         return None;
     };
-    let mapped_scope = ctx.named_types.lookup_local_alias_scope(&mapped_file, &matched_mapped);
+    let mapped_scope =
+        ctx.named_types.lookup_local_alias_scope(&mapped_file, &matched_mapped).unwrap_or(DeclarationScope::module());
     let keys = super::evaluate::mapped_keys(key_type, &mapped_file, mapped_scope, ctx, 0)?;
     if !keys.iter().any(|key| key.name == member) {
         return None;
@@ -283,24 +294,24 @@ fn value_member_props_at_depth(
     let mut bindings = super::substitute::Substitution::default();
     bindings.insert(param.as_str(), CollectedType::StringLiteral(member.into()));
     let value = substitute_type(value_type, &bindings);
-    component_props_type(&value, &mapped_file, ctx, depth + 1, &mut None).map(|(props, file, _)| (props, file))
+    component_props_type(&value, &mapped_file, mapped_scope, ctx, depth + 1)
+        .map(|(props, file, scope, _)| (props, file, scope))
 }
 
-/// The props parameter of the React component type `ty` describes, its file, and any callable type parameters in scope.
-/// `declared_in` is set to the scope of the declaration that writes the props when one does (an alias, an interface or
-/// a component), and left alone where they are written in `ty` itself.
+/// The props parameter of the React component type `ty` describes, its declaring file and concrete lexical scope, and
+/// any callable type parameters in scope.
 fn component_props_type(
     ty: &CollectedType,
     file: &Utf8Path,
+    read_in: &DeclarationScope,
     ctx: &ResolutionContext,
     depth: u8,
-    declared_in: &mut Option<DeclarationScope>,
-) -> Option<(CollectedType, Utf8PathBuf, Vec<TypeName>)> {
+) -> Option<(CollectedType, Utf8PathBuf, DeclarationScope, Vec<TypeName>)> {
     if depth > MAX_DEPTH {
         return None;
     }
     match ty {
-        CollectedType::AtFile { file, inner } => component_props_type(inner, file, ctx, depth + 1, declared_in),
+        CollectedType::AtFile { file, scope, inner } => component_props_type(inner, file, scope, ctx, depth + 1),
         CollectedType::TypeOf(name) => {
             let mut ignored = Vec::new();
             let (canonical_file, canonical_name) = resolve_to_canonical(name, file, ctx, &mut ignored)
@@ -310,55 +321,61 @@ fn component_props_type(
                 .or_else(|| ctx.dependencies.as_ref()?.component(&canonical_file, &canonical_name));
             let Some(mapping) = mapping else {
                 // A value declared with a React component type, `declare const Option: React.FC<OptionProps>`.
-                if let Some((_, CollectedTypeAlias::Passthrough { target, .. })) =
-                    lookup_type_alias(ctx, canonical_file.as_str(), &format!("typeof {canonical_name}"))
-                    && let Some(found) = component_props_type(target, &canonical_file, ctx, depth + 1, declared_in)
+                if let Some((target, val_file, val_scope)) = super::evaluate::value_type(name, file, read_in, ctx)
+                    && let Some(found) = component_props_type(&target, &val_file, &val_scope, ctx, depth + 1)
                 {
                     return Some(found);
                 }
                 let (base, member) = name.rsplit_once('.')?;
-                let (props, props_file) = value_member_props_at_depth(base, member, file, ctx, depth + 1)?;
-                return Some((props, props_file, Vec::new()));
+                let (props, props_file, props_scope) = value_member_props_at_depth(base, member, file, ctx, depth + 1)?;
+                return Some((props, props_file, props_scope, Vec::new()));
             };
-            *declared_in = Some(DeclarationScope::default());
             Some((
                 CollectedType::Named {
                     name: mapping.props_type_name.clone(),
                     args: super::extends::instantiated_props_args(mapping),
                 },
                 mapping.file_path.clone(),
+                DeclarationScope::MODULE,
                 mapping.type_params.clone(),
             ))
         }
-        CollectedType::Intersection(members) => members.iter().find_map(|member| {
-            let mut own = None;
-            let found = component_props_type(member, file, ctx, depth + 1, &mut own)?;
-            if own.is_some() {
-                *declared_in = own;
-            }
-            Some(found)
-        }),
+        CollectedType::Intersection(members) => {
+            members.iter().find_map(|member| component_props_type(member, file, read_in, ctx, depth + 1))
+        }
         CollectedType::Function { type_params, params, .. } => {
-            Some((params.first()?.clone(), file.to_owned(), type_params.clone()))
+            Some((params.first()?.clone(), file.to_owned(), read_in.clone(), type_params.clone()))
         }
         CollectedType::Named { name, args } => {
             if is_component_type(name.strip_prefix("React.").unwrap_or(name)) {
-                return Some((args.first()?.clone(), file.to_owned(), Vec::new()));
+                return Some((args.first()?.clone(), file.to_owned(), read_in.clone(), Vec::new()));
             }
             // `MemoExoticComponent<typeof Impl>` wraps a component, whose props are the component's.
             if name.strip_prefix("React.").unwrap_or(name) == "MemoExoticComponent" {
-                return component_props_type(args.first()?, file, ctx, depth + 1, declared_in);
+                return component_props_type(args.first()?, file, read_in, ctx, depth + 1);
             }
             let mut ignored = Vec::new();
-            let (alias_file, alias_name) = resolve_to_canonical(name, file, ctx, &mut ignored)
-                .unwrap_or_else(|| (file.to_owned(), name.to_string()));
+            // A local declaration in an enclosing scope shadows both module-level declarations and imports.
+            let local =
+                if !read_in.is_module() { ctx.named_types.lookup_local_declaration(file, name, read_in) } else { None };
+            let (alias_file, alias_name) = if local.is_some() {
+                (file.to_owned(), name.to_string())
+            } else {
+                resolve_to_canonical(name, file, ctx, &mut ignored)
+                    .unwrap_or_else(|| (file.to_owned(), name.to_string()))
+            };
             // `interface PrimitiveForwardRefComponent<E> extends React.ForwardRefExoticComponent<Props<E>> {}`.
-            if let Some(iface) = lookup_interface(ctx, alias_file.as_str(), &alias_name) {
-                *declared_in = Some(iface.scope.clone());
+            let iface = match local {
+                Some(LocalDeclaration::Interface(iface)) => Some(iface),
+                Some(LocalDeclaration::TypeAlias(..)) => None,
+                Some(LocalDeclaration::Enum) => return None,
+                None => lookup_interface_module(ctx, alias_file.as_str(), &alias_name),
+            };
+            if let Some(iface) = iface {
                 let bindings = ctx
                     .named_types
                     .lookup_interface_type_params_for(iface)
-                    .map(|params| build_substitution(params, args, file, &mut ignored));
+                    .map(|params| build_substitution_in(params, args, file, read_in, &mut ignored));
                 return iface.extends.iter().find_map(|extends| {
                     let (ExtendsRef::SameFile { name: base, type_args }
                     | ExtendsRef::Imported { local_name: base, type_args, .. }
@@ -368,12 +385,18 @@ fn component_props_type(
                     }
                     let props = type_args.first()?;
                     let props = bindings.as_ref().map_or_else(|| props.clone(), |b| substitute_type(props, b));
-                    Some((props, alias_file.clone(), Vec::new()))
+                    Some((props, alias_file.clone(), iface.scope.clone(), Vec::new()))
                 });
             }
-            let (matched, alias) = lookup_type_alias(ctx, alias_file.as_str(), &alias_name)?;
+            let (matched, alias) = match local {
+                Some(LocalDeclaration::TypeAlias(matched, alias)) => (matched, alias),
+                Some(LocalDeclaration::Interface(_) | LocalDeclaration::Enum) => return None,
+                None => lookup_type_alias_module(ctx, alias_file.as_str(), &alias_name)?,
+            };
             let alias = match ctx.named_types.lookup_type_alias_params(&alias_file, &matched) {
-                Some(params) => substitute_alias(alias, &build_substitution(params, args, file, &mut ignored)),
+                Some(params) => {
+                    substitute_alias(alias, &build_substitution_in(params, args, file, read_in, &mut ignored))
+                }
                 None => alias.clone(),
             };
             let body = match alias {
@@ -381,13 +404,9 @@ fn component_props_type(
                 CollectedTypeAlias::Intersection { members, .. } => CollectedType::Intersection(members),
                 _ => return None,
             };
-            let found = component_props_type(&body, &alias_file, ctx, depth + 1, declared_in)?;
-            // The props are written in the alias's body, unless the alias hands them on from another declaration.
-            if declared_in.is_none() {
-                *declared_in =
-                    Some(ctx.named_types.lookup_local_alias_scope(&alias_file, &matched).cloned().unwrap_or_default());
-            }
-            Some(found)
+            let body_scope =
+                ctx.named_types.lookup_local_alias_scope(&alias_file, &matched).cloned().unwrap_or_default();
+            component_props_type(&body, &alias_file, &body_scope, ctx, depth + 1)
         }
         _ => None,
     }

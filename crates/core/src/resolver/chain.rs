@@ -25,6 +25,7 @@ fn known_fallback(
     chain: ResolvedChain,
     attempt: ResolveState,
     type_name: &str,
+    type_args: &[CollectedType],
     resolved_args: &[PropType],
     consuming_file: &Utf8Path,
     mapping: &ComponentMapping,
@@ -34,7 +35,8 @@ fn known_fallback(
 ) -> ResolvedChain {
     if evaluated_to_nothing(&chain, &attempt) {
         let bare = type_name.strip_prefix("React.").unwrap_or(type_name);
-        let enum_key = |name: &str| ctx.enum_key_for(name, consuming_file);
+        let (arg_file, arg_scope) = super::first_arg_site(type_args, consuming_file, state.current_scope());
+        let enum_key = |name: &str| ctx.enum_key_for_in(name, arg_file, arg_scope);
         if let Some(result) = crate::known::resolve_known(bare, resolved_args, &ctx.global, &enum_key) {
             return known_chain(result, type_name, consuming_file, mapping, ctx, state, depth);
         }
@@ -69,7 +71,7 @@ pub(super) fn known_fallback_for_alias(
     }
     let resolved_args: Vec<PropType> =
         type_args.iter().map(|a| resolve_collected_type(a, consuming_file, ctx, state, depth + 1)).collect();
-    known_fallback(chain, attempt, type_name, &resolved_args, consuming_file, mapping, ctx, state, depth)
+    known_fallback(chain, attempt, type_name, type_args, &resolved_args, consuming_file, mapping, ctx, state, depth)
 }
 
 /// The props chain a known shortcut gives `type_name`.
@@ -204,15 +206,12 @@ pub(super) fn resolve_props_chain(
             &type_args[0],
             &type_args[1],
             consuming_file,
-            state.declared_in.as_deref(),
+            state.current_scope(),
             ctx,
         ) {
             let members = selected
                 .into_iter()
-                .map(|(inner, file, scope)| CollectedType::AtFile {
-                    inner: Box::new(super::evaluate::pin_local_type(&inner, &file, &scope, ctx)),
-                    file,
-                })
+                .map(|(inner, file, scope)| CollectedType::AtFile { file, scope, inner: Box::new(inner) })
                 .collect();
             return resolve_type_alias_chain(
                 &CollectedTypeAlias::Union { members, file_path: consuming_file.to_owned() },
@@ -245,11 +244,14 @@ pub(super) fn resolve_props_chain(
     // ── Step 0.6: React's `ComponentProps<typeof Button>` is `Button`'s props ─
     // `typeof` names a value, the component, so this finds the component instead of a type called `Button`, exactly as
     // the same reference does in an `extends` clause.
-    if let Some(CollectedType::TypeOf(component)) = type_args.first() {
+    if let Some(first) = type_args.first()
+        && let (CollectedType::TypeOf(component), arg_file, _) =
+            super::unwrap_at_file_site(first, consuming_file, DeclarationScope::module())
+    {
         let component_props =
             matches!(type_name_bare, "ComponentProps" | "ComponentPropsWithoutRef" | "ComponentPropsWithRef");
         if component_props && super::may_be_react_builtin(type_name, consuming_file, ctx) {
-            return super::extends::component_props_of(component, consuming_file, mapping, ctx, state, depth);
+            return super::extends::component_props_of(component, arg_file, mapping, ctx, state, depth);
         }
     }
 
@@ -268,19 +270,27 @@ pub(super) fn resolve_props_chain(
     let resolved_args: Vec<PropType> =
         type_args.iter().map(|a| resolve_collected_type(a, consuming_file, ctx, state, depth + 1)).collect();
 
-    let (canonical_file, canonical_name, matched) =
-        super::precedence::resolve_source_defined_or_known(type_name_bare, &resolved_args, consuming_file, ctx, state);
+    let (canonical_file, canonical_name, matched) = super::precedence::resolve_source_defined_or_known(
+        type_name_bare,
+        type_args,
+        &resolved_args,
+        consuming_file,
+        ctx,
+        state,
+    );
 
     match matched {
         Some(super::precedence::SourceOrKnownMatch::TypeAlias { matched_key, alias }) => {
             // As for interfaces and for aliases in a prop position: parameters left unfilled by the call site are
             // placeholders in the body, not unresolvable types.
+            let caller_scope = state.declared_in.as_deref().cloned().unwrap_or_default();
             let marked = super::substitute::mark_args(ctx, state, consuming_file, type_args);
             let alias = super::substitute::apply_generic_args(
                 alias,
                 (&canonical_file, &matched_key),
                 &marked,
                 consuming_file,
+                &caller_scope,
                 ctx,
                 &mut state.diagnostics,
             );
@@ -322,6 +332,7 @@ pub(super) fn resolve_props_chain(
                 chain,
                 attempt,
                 type_name,
+                type_args,
                 &resolved_args,
                 consuming_file,
                 mapping,
@@ -337,6 +348,7 @@ pub(super) fn resolve_props_chain(
                 chain,
                 attempt,
                 type_name,
+                type_args,
                 &resolved_args,
                 consuming_file,
                 mapping,
@@ -421,15 +433,16 @@ pub(super) fn resolve_props_chain(
     // Import resolution may have redirected `type_name` to a different name/file
     // (re-exports, barrel files) — surface that resolved location when it differs,
     // since "Cannot resolve X in file A" is confusing if X actually lives in file B.
-    let location_note = super::unresolved_location_note(type_name, consuming_file, &canonical_file, &canonical_name);
+    let display_name = strip_local_key(type_name);
+    let location_note = super::unresolved_location_note(display_name, consuming_file, &canonical_file, &canonical_name);
     state.diagnostics.push(Diagnostic {
         severity: DiagnosticSeverity::Warning,
-        message: format!("Cannot resolve type '{}' in '{}'{}", type_name, consuming_file, location_note),
+        message: format!("Cannot resolve type '{}' in '{}'{}", display_name, consuming_file, location_note),
         file: Some(consuming_file.to_string()),
         line: None,
         column: None,
         help: Some(super::unresolved_type_help(
-            type_name,
+            display_name,
             consuming_file,
             ctx,
             "Type may be in an unresolvable cross-package location. Check that the package is installed.",
@@ -437,7 +450,7 @@ pub(super) fn resolve_props_chain(
         code: DiagnosticCode::UnresolvableImport,
         affects: Vec::new(),
     });
-    ResolvedChain::empty_with_compose(type_name.to_owned())
+    ResolvedChain::empty_with_compose(display_name.to_owned())
 }
 
 /// Whether a collapsed source keeps `name` as a notable prop: the element-independent curated attributes. A member
@@ -529,9 +542,10 @@ fn resolve_interface_chain_uncached(
     // own parameters that no argument or default replaces (`interface Foo<TData>`): expected, unexpandable
     // placeholders wherever the body names them, not unresolvable types, and they shadow the module's names.
     let marked = super::substitute::mark_args(ctx, state, consuming_file, type_args);
+    let caller_scope = state.declared_in.as_deref().cloned().unwrap_or_default();
     let caller = state.enter_scope(TypeScope::default());
     let caller_site = state.enter_declared_in(&iface.scope);
-    let chain = resolve_interface_members(iface, &marked, consuming_file, mapping, ctx, state, depth);
+    let chain = resolve_interface_members(iface, &marked, consuming_file, &caller_scope, mapping, ctx, state, depth);
     state.leave_declared_in(caller_site);
     state.leave_scope(caller);
     chain
@@ -542,6 +556,7 @@ fn resolve_interface_members(
     iface: &CollectedInterface,
     type_args: &[CollectedType],
     consuming_file: &Utf8Path,
+    consuming_scope: &DeclarationScope,
     mapping: &ComponentMapping,
     ctx: &ResolutionContext,
     state: &mut ResolveState,
@@ -555,12 +570,14 @@ fn resolve_interface_members(
     let defaults = ctx.named_types.lookup_interface_param_defaults_for(iface);
     let substitution = match declared_params {
         Some(params) if !params.is_empty() && (!type_args.is_empty() || defaults.is_some()) => {
-            Some(super::substitute::bind_declared(
+            Some(super::substitute::bind_declared_in(
                 params,
                 defaults,
                 type_args,
                 consuming_file,
+                consuming_scope,
                 &iface.file_path,
+                &iface.scope,
                 &mut state.diagnostics,
             ))
         }

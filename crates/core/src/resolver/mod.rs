@@ -62,6 +62,37 @@ fn past_max_depth(state: &mut ResolveState, depth: u8) -> bool {
 /// Maximum named types being resolved at once: the declarations a reference passes through to reach another.
 const MAX_NAMED_NESTING: usize = 64;
 
+/// Peel any [`CollectedType::AtFile`] wrappers around `ty`, returning the inner type together with the file and
+/// concrete lexical scope in which it was written.
+pub(super) fn unwrap_at_file_site<'a>(
+    mut ty: &'a CollectedType,
+    mut file: &'a Utf8Path,
+    mut scope: &'a DeclarationScope,
+) -> (&'a CollectedType, &'a Utf8Path, &'a DeclarationScope) {
+    while let CollectedType::AtFile { file: at_file, scope: at_scope, inner } = ty {
+        ty = inner;
+        file = at_file.as_path();
+        scope = at_scope;
+    }
+    (ty, file, scope)
+}
+
+/// File and concrete lexical scope of the first generic argument (e.g. `VariantProps<typeof styles>`), falling back to
+/// the call site when the argument is absent or was not substituted from another scope.
+pub(super) fn first_arg_site<'a>(
+    args: &'a [CollectedType],
+    default_file: &'a Utf8Path,
+    default_scope: &'a DeclarationScope,
+) -> (&'a Utf8Path, &'a DeclarationScope) {
+    match args.first() {
+        Some(first) => {
+            let (_, file, scope) = unwrap_at_file_site(first, default_file, default_scope);
+            (file, scope)
+        }
+        None => (default_file, default_scope),
+    }
+}
+
 /// The most state reads a named type's recording may hold and still be kept (`memo::Memo::max_reads`).
 const NAMED_RESULT_MAX_READS: usize = 24;
 
@@ -366,6 +397,9 @@ impl ResolutionContext {
         enum_keys.sort();
         for key in enum_keys {
             let bare = key.rsplit_once(':').map(|(_, name)| name).unwrap_or(key.as_str());
+            if bare.contains(LOCAL_KEY_MARK) {
+                continue;
+            }
             enum_bare_index.entry(CompactString::from(bare)).or_insert_with(|| CompactString::from(key.as_str()));
         }
 
@@ -374,6 +408,9 @@ impl ResolutionContext {
         const_array_keys.sort();
         for key in const_array_keys {
             let bare = key.rsplit_once(':').map(|(_, name)| name).unwrap_or(key.as_str());
+            if bare.contains(LOCAL_KEY_MARK) {
+                continue;
+            }
             const_array_bare_index
                 .entry(CompactString::from(bare))
                 .or_insert_with(|| CompactString::from(key.as_str()));
@@ -431,6 +468,22 @@ impl ResolutionContext {
         for entry in from.react_types_files.iter() {
             self.react_types_files.insert(entry.key().clone(), entry.value().clone());
         }
+    }
+
+    /// [`Self::enum_key_for`], checking local value-namespace enums (`enum`, `as const` objects, and `cva`/`tv`/`defineRecipe`
+    /// variant bags) from `scope` outward before module-level and imported entries.
+    pub(crate) fn enum_key_for_in(
+        &self,
+        name: &str,
+        consuming_file: &Utf8Path,
+        scope: &DeclarationScope,
+    ) -> Option<String> {
+        if !scope.is_module()
+            && let Some(stored) = self.named_types.local_value_enum_key(consuming_file, name, scope)
+        {
+            return Some(format!("{consuming_file}:{stored}"));
+        }
+        self.enum_key_for(name, consuming_file)
     }
 
     /// The key in `global.enums` of the variants (`cva`, `tv`, recipes) `name` stands for as `consuming_file` writes

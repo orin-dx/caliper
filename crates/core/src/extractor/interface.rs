@@ -145,7 +145,8 @@ impl<'src> SourceDataCollector<'src> {
             .collect();
 
         if !entries.is_empty() {
-            let key = self.scoped_key(&name);
+            let mut key = self.scoped_key(&name);
+            key.extend(self.current_scope().local_key_suffix());
             self.data.enums.insert(key, entries);
         }
     }
@@ -183,7 +184,8 @@ impl<'src> SourceDataCollector<'src> {
             .collect();
 
         if !values.is_empty() {
-            let key = self.scoped_key(&name);
+            let mut key = self.scoped_key(&name);
+            key.extend(self.current_scope().local_key_suffix());
             self.data.const_arrays.insert(key, values);
         }
     }
@@ -207,7 +209,8 @@ impl<'src> SourceDataCollector<'src> {
         let values: Option<Vec<EnumValue>> =
             tuple.element_types.iter().map(|element| element.as_ts_type().and_then(literal_member)).collect();
         let Some(values) = values.filter(|values| !values.is_empty()) else { return };
-        let key = self.scoped_key(id.name.as_str());
+        let mut key = self.scoped_key(id.name.as_str());
+        key.extend(self.current_scope().local_key_suffix());
         self.data.const_arrays.insert(key, values);
     }
 
@@ -226,7 +229,8 @@ impl<'src> SourceDataCollector<'src> {
             })
             .next();
         if let Some(entries) = entries {
-            let scoped_key = self.scoped_key(name);
+            let mut scoped_key = self.scoped_key(name);
+            scoped_key.extend(self.current_scope().local_key_suffix());
             self.data.enums.insert(scoped_key, entries);
         }
     }

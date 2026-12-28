@@ -160,13 +160,25 @@ pub(super) fn resolve_named_to_string_literals(
     state: &mut ResolveState,
     depth: u8,
 ) -> Option<Vec<String>> {
-    let (canonical_file, canonical_name) = resolve_to_canonical(name, consuming_file, ctx, &mut state.diagnostics)
-        .unwrap_or_else(|| (consuming_file.to_owned(), name.to_owned()));
+    let imported = resolve_to_canonical(name, consuming_file, ctx, &mut state.diagnostics);
+    let local_alias = match (&imported, state.declared_in.as_deref()) {
+        (None, Some(scope)) => match ctx.named_types.lookup_local_declaration(consuming_file, name, scope) {
+            Some(crate::named_type_index::LocalDeclaration::TypeAlias(_, alias)) => Some(alias),
+            // A local interface, class or unfolded enum shadows any module-level string-literal alias.
+            Some(
+                crate::named_type_index::LocalDeclaration::Interface(_)
+                | crate::named_type_index::LocalDeclaration::Enum,
+            ) => return None,
+            None => None,
+        },
+        _ => None,
+    };
+    let (canonical_file, canonical_name) = imported.unwrap_or_else(|| (consuming_file.to_owned(), name.to_owned()));
 
     let scoped_key = format!("{}:{}", canonical_file, canonical_name);
 
     super::deps::record(&canonical_file);
-    if let Some(alias) = ctx.global.type_aliases.get(&scoped_key) {
+    if let Some(alias) = local_alias.or_else(|| ctx.global.type_aliases.get(&scoped_key)) {
         match alias {
             CollectedTypeAlias::LiteralUnion { members, .. } => {
                 return Some(members.clone());

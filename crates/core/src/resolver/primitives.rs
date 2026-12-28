@@ -137,8 +137,8 @@ pub(super) fn resolve_indexed_access(
 ) -> PropType {
     // A substituted argument (`T["_output"]` with `T = Parsed`) is looked up where it was written.
     match (obj, key) {
-        (CollectedType::AtFile { file, inner }, _) => {
-            let site = state.enter_declared_in(&DeclarationScope::default());
+        (CollectedType::AtFile { file, scope, inner }, _) => {
+            let site = state.enter_declared_in(scope);
             let resolved = resolve_indexed_access(inner, key, file, ctx, state, depth);
             state.leave_declared_in(site);
             return resolved;
@@ -161,11 +161,11 @@ pub(super) fn resolve_indexed_access(
     // csstype's `Property.ZIndex` when dependencies are loaded.
     let marked = (!key_str.is_empty()).then(|| super::substitute::mark_type_params(state, obj));
     if let Some(marked_obj) = marked.as_deref()
-        && let Some((found, scope)) =
-            super::evaluate::member_declared(marked_obj, key_str, consuming_file, state.declared_in.as_deref(), ctx, 0)
+        && let Some(found) =
+            super::evaluate::member_declared(marked_obj, key_str, consuming_file, state.current_scope(), ctx, 0)
     {
         // The member's type is read where its declaration is, not where the access is written.
-        let site = state.enter_declared_in(&scope);
+        let site = state.enter_declared_in(&found.2);
         let resolved = resolve_collected_type(&found.0, &found.1, ctx, state, depth + 1);
         state.leave_declared_in(site);
         return resolved;
@@ -215,9 +215,10 @@ pub(super) fn resolve_indexed_access(
     // `const`-asserted array of literals is exactly the array's own values.
     if let (CollectedType::TypeOf(name), CollectedType::Number) = (obj, key) {
         super::deps::record_bare_name(name);
-        if const_array_values(name, consuming_file, ctx).is_some() {
+        let scope = state.current_scope().clone();
+        if const_array_values(name, consuming_file, &scope, ctx).is_some() {
             let mut members = Vec::new();
-            collect_const_array_members(name, consuming_file, ctx, state, &mut members, &mut Vec::new());
+            collect_const_array_members(name, (consuming_file, &scope), ctx, state, &mut members, &mut Vec::new());
             return PropType::LiteralUnion { members, has_default: false };
         }
     }
@@ -276,18 +277,19 @@ fn read_from_props_chain(
     // and each read resolves all of `Button`'s props). What bounds a type that reads itself is the nesting of reads on
     // this call stack, since the state that would cut it is not shared.
     let _nesting = ReadNesting::enter()?;
+    let site = state.declared_in.as_deref().and_then(DeclarationScope::local_key_suffix).unwrap_or_default();
     let cache_key: PropsReadKey = {
         use std::hash::Hasher;
         let mut hasher = rustc_hash::FxHasher::default();
         args.iter().for_each(|arg| arg.structural_hash(&mut hasher));
-        (Box::from(consuming_file.as_str()), format!("{name}<{:x}>", hasher.finish()).into(), Box::from(key))
+        (Box::from(consuming_file.as_str()), format!("{name}<{:x}>{site}", hasher.finish()).into(), Box::from(key))
     };
     if let Some(read) = ctx.props_reads.get(&cache_key) {
         super::deps::replay(&read.deps);
         return Some(read.found.clone());
     }
     let mapping = ComponentMapping::of_no_component(consuming_file);
-    let mut asked = ResolveState::default();
+    let mut asked = ResolveState { declared_in: state.declared_in.clone(), ..ResolveState::default() };
     let (found, deps) = super::deps::capturing(|| {
         let chain = super::chain::resolve_props_chain(name, args, consuming_file, &mapping, ctx, &mut asked, 0);
         chain.props.iter().find(|prop| prop.name == key).map(|prop| prop.prop_type.clone())
@@ -354,36 +356,58 @@ impl PropsRead {
     }
 }
 
-/// The members of the array-typed const `name`, as the symbol in scope in `consuming_file` (TypeScript reads `typeof X`
-/// from the file that wrote it, project or dependency: Radix's `Align` is `(typeof ALIGN_OPTIONS)[number]` over
-/// `declare const ALIGN_OPTIONS: readonly [...]` in the same `.d.ts`), else the array of that name the project declares
-/// (an import of it, which this does not follow by file).
-fn const_array_values<'a>(
+/// The members of the array-typed const `name` as seen from `(consuming_file, scope)`, together with the declaring
+/// file and concrete lexical scope of the matched array.
+///
+/// Lookup order mirrors TypeScript lexical scoping: nearest enclosing local declaration in `consuming_file` (shadowing
+/// both module declarations and imports), then module-level declaration in `consuming_file`, then imported module-level
+/// declaration via `resolve_to_canonical`, and finally the project-wide bare-name fallback.
+pub(super) fn const_array_values<'a>(
     name: &str,
     consuming_file: &Utf8Path,
+    scope: &DeclarationScope,
     ctx: &'a ResolutionContext,
-) -> Option<&'a [EnumValue]> {
-    ctx.named_types.lookup_const_array(consuming_file, name).or_else(|| {
-        let key = ctx.const_array_bare_index.get(name)?;
-        ctx.global.const_arrays.get(key.as_str()).map(Vec::as_slice)
-    })
+) -> Option<(&'a [EnumValue], camino::Utf8PathBuf, DeclarationScope)> {
+    if !scope.is_module()
+        && let Some((values, decl_scope)) = ctx.named_types.lookup_const_array_from(consuming_file, name, scope)
+        && !decl_scope.is_module()
+    {
+        return Some((values, consuming_file.to_owned(), decl_scope));
+    }
+    if let Some((values, decl_scope)) =
+        ctx.named_types.lookup_const_array_from(consuming_file, name, &DeclarationScope::MODULE)
+    {
+        return Some((values, consuming_file.to_owned(), decl_scope));
+    }
+    if let Some((canonical_file, canonical_name)) =
+        super::import::resolve_to_canonical(name, consuming_file, ctx, &mut Vec::new())
+        && let Some((values, decl_scope)) =
+            ctx.named_types.lookup_const_array_from(&canonical_file, &canonical_name, &DeclarationScope::MODULE)
+    {
+        return Some((values, canonical_file, decl_scope));
+    }
+    let key = ctx.const_array_bare_index.get(name)?;
+    let values = ctx.global.const_arrays.get(key.as_str()).map(Vec::as_slice)?;
+    let (decl_file, _) = key.rsplit_once(':')?;
+    Some((values, camino::Utf8PathBuf::from(decl_file), DeclarationScope::MODULE))
 }
 
-/// The values of the `as const` array `name` in order, the elements of an array it spreads (`...PresetColors`) in
-/// place. A spread of an array that is not in the project, or that is already being read (a cycle), leaves its elements
-/// out and says so; the rest of the array stays.
+/// The values of the `as const` array `name` in order, expanding each spread (`...PresetColors`) in the declaring file
+/// and lexical scope of the array that contains it rather than the scope of the outer reference. A spread of an array
+/// that is not in the project, or that is already being read (a cycle), leaves its elements out and says so.
 fn collect_const_array_members(
     name: &str,
-    consuming_file: &Utf8Path,
+    (lookup_file, lookup_scope): (&Utf8Path, &DeclarationScope),
     ctx: &ResolutionContext,
     state: &mut ResolveState,
     members: &mut Vec<String>,
-    reading: &mut Vec<String>,
+    reading: &mut Vec<(camino::Utf8PathBuf, DeclarationScope, String)>,
 ) {
-    let Some(values) = const_array_values(name, consuming_file, ctx) else {
+    let Some((values, decl_file, decl_scope)) = const_array_values(name, lookup_file, lookup_scope, ctx) else {
         return;
     };
-    reading.push(name.to_owned());
+    let visit = (decl_file.clone(), decl_scope.clone(), name.to_owned());
+    reading.push(visit);
     for value in values {
         let EnumValue::Spread { spread } = value else {
             let Some(display) = value.to_display_string() else { continue };
@@ -393,15 +417,17 @@ fn collect_const_array_members(
             continue;
         };
         super::deps::record_bare_name(spread);
-        if reading.iter().any(|reading| reading == spread) {
-            state.diagnostics.push(const_array_spread_diagnostic(spread, "spreads itself", consuming_file));
-        } else if const_array_values(spread, consuming_file, ctx).is_some() {
-            collect_const_array_members(spread, consuming_file, ctx, state, members, reading);
+        if let Some((_, spread_file, spread_scope)) = const_array_values(spread, &decl_file, &decl_scope, ctx) {
+            if reading.iter().any(|(f, s, n)| f == &spread_file && s == &spread_scope && n == spread) {
+                state.diagnostics.push(const_array_spread_diagnostic(spread, "spreads itself", &decl_file));
+            } else {
+                collect_const_array_members(spread, (&decl_file, &decl_scope), ctx, state, members, reading);
+            }
         } else {
             state.diagnostics.push(const_array_spread_diagnostic(
                 spread,
                 "is not an array declared in the project",
-                consuming_file,
+                &decl_file,
             ));
         }
     }
