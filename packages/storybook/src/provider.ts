@@ -24,6 +24,7 @@ import {
   ResolverFailureError,
   type StoryFile,
   createComponentLocator,
+  documentEach,
   noComponent,
   storyFor,
   tagLists,
@@ -113,8 +114,9 @@ export function createDocgenProvider(
   function unwrapDoc(
     session: DocgenSession,
     { key, path }: LocatedComponent,
-    { documentation, answered }: { documentation: Documentation; answered: Answered },
+    { documentation, answered }: { documentation: Documentation | Error; answered: Answered },
   ): RdtComponentDoc {
+    if (documentation instanceof Error) throw documentation
     const { doc, degradedBy, awaitsChecker, revision } = documentation
     answered.revision = Math.max(answered.revision, revision)
     if (awaitsChecker && !answered.pending.includes(key)) answered.pending.push(key)
@@ -138,7 +140,7 @@ export function createDocgenProvider(
     declaration: { name: string; componentName: string }
     located: LocatedComponent | undefined
     locateError: Error | undefined
-    docsByKey: ReadonlyMap<string, Documentation>
+    docsByKey: ReadonlyMap<string, Documentation | Error>
     answered: Answered
   }): Promise<Subcomponent> {
     const { session, importPath, declaration, located, locateError, docsByKey, answered } = input
@@ -179,27 +181,6 @@ export function createDocgenProvider(
     return { csf, storyPath, importPath }
   }
 
-  /**
-   * One native batch for the keys; when it fails, each key alone, so a failing component is its own failure and the
-   * rest of the story is still documented.
-   */
-  async function documentKeys(session: DocgenSession, keys: string[]) {
-    try {
-      return { docsByKey: await session.documentationMany(keys), failures: new Map<string, Error>() }
-    } catch {
-      const docsByKey = new Map<string, Documentation>()
-      const failures = new Map<string, Error>()
-      for (const key of new Set(keys)) {
-        try {
-          docsByKey.set(key, await session.documentation(key))
-        } catch (error) {
-          failures.set(key, error as Error)
-        }
-      }
-      return { docsByKey, failures }
-    }
-  }
-
   async function document(entry: IndexEntry, importPath: string, answered: Answered): Promise<DocgenPayload> {
     const { csf, storyPath } = await storyFile(entry, importPath)
     const session = await freshSession()
@@ -227,25 +208,17 @@ export function createDocgenProvider(
     }
     const allKeys = locatedSubs.flatMap(({ located }) => (located ? [located.key] : []))
     if (locatedMain) allKeys.push(locatedMain.key)
-    const { docsByKey, failures } = await documentKeys(session, allKeys)
+    const docsByKey = await documentEach(session, allKeys)
 
     const subcomponents = Object.fromEntries(
       await Promise.all(
         locatedSubs.map(async (sub) => [
           sub.declaration.name,
-          await buildSubcomponent({
-            session,
-            importPath,
-            ...sub,
-            locateError: sub.locateError ?? (sub.located && failures.get(sub.located.key)),
-            docsByKey,
-            answered,
-          }),
+          await buildSubcomponent({ session, importPath, ...sub, docsByKey, answered }),
         ]),
       ),
     )
     if (mainLocateError) throw mainLocateError
-    if (locatedMain && failures.has(locatedMain.key)) throw failures.get(locatedMain.key)
     const doc = unwrapDoc(session, locatedMain!, { documentation: docsByKey.get(locatedMain!.key)!, answered })
     const { description, summary, jsDocTags } = extractComponentDescription(
       extractDescription(csf._metaStatement, csf.editor) || undefined,

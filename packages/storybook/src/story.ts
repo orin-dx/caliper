@@ -3,7 +3,7 @@
 import { createMetaComponentResolver } from 'storybook/internal/common'
 import { type CsfFile, loadCsf } from 'storybook/internal/csf-tools'
 import { canonicalPath } from './lookups.js'
-import type { DocgenSession } from './session.js'
+import type { Documentation, DocgenSession } from './session.js'
 
 export interface StoryFile {
   csf: CsfFile
@@ -100,4 +100,18 @@ export function noComponent(session: DocgenSession, name: string, path: string):
   const names = session.namesIn(path)
   const choice = names.length > 0 ? `; its components are ${names.join(', ')}` : ''
   return `caliper-docgen found no component ${name} in ${path}${choice}`
+}
+
+/** `session.documentationMany`, but when the batch fails each key is asked alone, so one failing key is only its own. */
+export async function documentEach(
+  session: DocgenSession,
+  keys: readonly string[],
+): Promise<Map<string, Documentation | Error>> {
+  try {
+    return await session.documentationMany(keys)
+  } catch {
+    const unique = [...new Set(keys)]
+    const each = await Promise.all(unique.map((key) => session.documentation(key).catch((error: Error) => error)))
+    return new Map(unique.map((key, i) => [key, each[i]!]))
+  }
 }
