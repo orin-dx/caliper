@@ -159,6 +159,22 @@ pub(super) fn decline_chain(
     ResolvedChain::give_up(written, Some(diagnostic), state)
 }
 
+/// The warning for a `factoryResult` component under the thin fallback: its props are only its callee's result, so it
+/// is left out, saying so.
+pub(super) fn callee_declined(mapping: &ComponentMapping) -> Diagnostic {
+    let (name, file) = (&mapping.component_name, &mapping.file_path);
+    Diagnostic::new(
+        DiagnosticSeverity::Warning,
+        DiagnosticCode::OpaqueType,
+        format!(
+            "'{name}' in '{file}' is built by a call, whose result the thin structural fallback leaves to the checker — \
+             it is not listed"
+        ),
+    )
+    .with_file(file.to_string())
+    .with_help("Run with the checker, which reads the call's result.")
+}
+
 fn diagnostic(
     severity: DiagnosticSeverity,
     form: CheckerForm,

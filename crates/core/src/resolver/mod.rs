@@ -1242,8 +1242,12 @@ pub(crate) fn resolve_component_shared(
         branch
     });
     // The thin fallback reads no callee's result: it is a generic instantiation, the checker's to answer. A component
-    // that is only that result is left out below, as one whose callee is not loaded is; any other keeps the props type
-    // the extractor chose.
+    // that is only that result is left out, with a warning naming it (no props are known to list as declined); any
+    // other keeps the props type the extractor chose.
+    if ctx.thin && mapping.rule == DetectionRule::FactoryResult {
+        let own = vec![thin::callee_declined(mapping)];
+        return (unpublished_entry(mapping), Attributes::default(), ResolvedDiagnostics { own, shared: Vec::new() });
+    }
     let result = if ctx.thin { None } else { callee::result_chain(mapping, ctx, &mut state) };
     // A call to a function whose result is no component is no component: nothing to document, nothing to report.
     if result.is_none() && mapping.rule == DetectionRule::FactoryResult {

@@ -856,6 +856,10 @@ impl Revision {
                 && entry.props.is_empty()
                 && entry.inheritance.is_empty()
             {
+                // Only the thin fallback says why it left one out (`resolver::thin::callee_declined`).
+                if options.thin_fallback {
+                    diagnostics.extend(resolved_diagnostics.own, None);
+                }
                 continue;
             }
             let base_name = entry.display_name.clone();
