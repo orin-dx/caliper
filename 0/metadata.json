@@ -1,0 +1,130 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ6RQ42E31NJ0K7B9RCTZH3",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T20:51:56.211823Z",
+  "branch": "wt-601",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "packages/storybook/src/provider.ts",
+    "packages/storybook/tests/fixtures/project/src/stories/Mixed.stories.tsx",
+    "packages/storybook/tests/unit/provider.test.ts"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "e70b81983322",
+  "previous_checkpoint_id": "01MAZ6F5E9XZ5KZER3W7SBPF6G",
+  "checkpoint_transcript_start": 834,
+  "transcript_lines_at_start": 834,
+  "compact_transcript_start": 46,
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 32512,
+    "cache_read_tokens": 2843159,
+    "output_tokens": 10572,
+    "api_call_count": 17,
+    "subagent_tokens": {
+      "input_tokens": 60,
+      "cache_creation_tokens": 132803,
+      "cache_read_tokens": 2306288,
+      "output_tokens": 13125,
+      "api_call_count": 30
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 98,
+    "cache_creation_tokens": 157948,
+    "cache_read_tokens": 6001248,
+    "output_tokens": 28997,
+    "api_call_count": 49,
+    "subagent_tokens": {
+      "input_tokens": 498,
+      "cache_creation_tokens": 773982,
+      "cache_read_tokens": 26854603,
+      "output_tokens": 155113,
+      "api_call_count": 247
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 74,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 72,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 4
+  },
+  "summary": {
+    "intent": "Address open Entire agent findings across three caliper trails: semantic-safety fixes on #558 (nesting checker, BOM/UTF-16 decode on validation, global augmentation snapshot), Storybook hardening on #557 (batch failure fallback, session closed flag), and diagnose the obsolete release PR #497 and make the release workflow regenerate callisto/version-packages from main.",
+    "outcome": "Partially done: findings were read, workers were launched for trails 602 and 601, and Storybook edits were made (provider.ts, a Mixed.stories.tsx fixture, provider.test.ts). Release investigation found every release run has failed since 2026-11-17 because release-candidate rejects its release source, so version-pr is skipped and #497 never refreshes. No fix to the workflow, checks, commits, pushes or finding resolutions are shown yet.",
+    "learnings": {
+      "repo": [
+        "Release workflow has a release-candidate job that gates the version-pr job; when release-candidate fails, version-pr is skipped, so callisto/version-packages (#497) goes stale.",
+        "release-candidate fails with 'release source is not one verified merged managed PR'; every release run has failed since 2026-11-17.",
+        "The pending release is determined by callisto's release pending implementation and a pending-from setting, which depend on the release merge commit being a verified merged managed PR.",
+        "main already released 0.10.0 and 0.11.0, so #497 (bumping to 0.10.0 with 27 pending changesets) is obsolete and must not be merged or rebased by hand.",
+        "Native Storybook binding wraps the whole documentationMany batch in one contain_panic (crates/binding/src/lib.rs:507), so one bad subcomponent fails the entire batch."
+      ],
+      "code": [
+        {
+          "path": "crates/semantic/src/checker.rs",
+          "line": 215,
+          "end_line": 244,
+          "finding": "nesting() skips the rest of a line after a quote and treats // as a comment but does not track regex or template literals, so deep nesting can go uncounted past MAX_NESTING (20000) and overflow the parser stack."
+        },
+        {
+          "path": "crates/semantic/src/kept.rs",
+          "line": 117,
+          "end_line": 152,
+          "finding": "Validation reads files with plain String::from_utf8, while recording uses decode_bytes (kept.rs:406-409), which strips BOM, decodes UTF-16 and replaces invalid UTF-8, so cached answers never validate for such files (reviewer only traced it; needs reproduction)."
+        },
+        {
+          "path": "crates/semantic/src/on_demand.rs",
+          "line": 414,
+          "end_line": 427,
+          "finding": "The snapshot is rooted at up to 32 recently viewed components, so a declare global/module augmentation in one can change answers for the current component (LOW, 0.55; confirm with a test)."
+        },
+        {
+          "path": "packages/storybook/src/provider.ts",
+          "line": 204,
+          "end_line": 210,
+          "finding": "documentationMany() batches main and subcomponent keys outside buildSubcomponent's try/catch, so one bad subcomponent sends the whole story to Storybook docgen."
+        },
+        {
+          "path": "packages/storybook/src/session.ts",
+          "line": 289,
+          "end_line": 296,
+          "finding": "close() clears ready, so after provider.dispose() a later getSession()/fresh() silently creates an untracked native session; needs a closed flag."
+        }
+      ],
+      "workflow": [
+        "Entire trail finding list and gh need network access outside the sandbox.",
+        "Parallelizing independent trail fixes across workers while investigating the release problem directly worked well for this multi-branch task.",
+        "The user asked to be consulted before closing PR #497, so that action must wait for approval."
+      ]
+    },
+    "friction": [
+      "Several Bash calls were needed to trace the release failure through logs, merge commits, tags and verification state.",
+      "Findings 1-3 and the run checks are not shown as completed, so the transcript lacks evidence of results for trail 602."
+    ],
+    "open_items": [
+      "Ask the user before closing PR #497.",
+      "Fix the release workflow so callisto/version-packages is regenerated from main, and handle the release-candidate verification failure.",
+      "Run cargo nextest/clippy, vitest and the AGENTS.md/CI checks, judge by exit code, and report which ran.",
+      "Commit and push per branch, then resolve fixed findings with entire trail finding resolve.",
+      "Reply with evidence to any finding that does not reproduce (notably finding 3 and the unrun finding 2).",
+      "Confirm the trail 602 worker covered the nesting tests and BOM test, and the trail 601 session.ts closed-flag change (session.ts is not in the modified file list)."
+    ]
+  }
+}
