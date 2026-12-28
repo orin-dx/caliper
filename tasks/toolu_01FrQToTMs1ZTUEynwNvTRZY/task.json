@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01FrQToTMs1ZTUEynwNvTRZY",
+  "agent_id": "abe121af70d43feeb",
+  "task_description": "Fix trail 601 storybook findings",
+  "token_usage": {
+    "input_tokens": 68,
+    "cache_creation_tokens": 92568,
+    "cache_read_tokens": 2791838,
+    "output_tokens": 15005,
+    "api_call_count": 34
+  },
+  "started_at": "2026-12-28T12:49:31.113203-08:00",
+  "completed_at": "2026-12-28T12:56:47.498608-08:00"
+}
