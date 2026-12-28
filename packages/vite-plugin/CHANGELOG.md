@@ -1,5 +1,66 @@
 # caliper-docgen-vite-plugin
 
+## 0.12.0
+
+_2026-12-28 · [compare](https://github.com/orin-dx/caliper/compare/caliper-docgen-vite-plugin@0.11.0...caliper-docgen-vite-plugin@0.12.0)_
+
+### Minor Changes
+
+- **Storybook Controls no longer list hundreds of inherited props.** A source too large to be a component API becomes one inheritance layer of names, so the Controls panel shows the props you care about.
+
+  **Breaking:** the Storybook addon's `collapseInheritedProps` now defaults to `'dependencies'` (it was `'none'`). A source of more than 200 props, or an ambient DOM, ARIA or style-system source of more than 30, is one layer of names instead of one Controls row per prop. Your own props and the notable inherited ones are still listed, but a prop inside a layer gets no Controls row, and a story `args` entry naming one shows as undocumented.
+
+  **Action:** set `collapseInheritedProps: 'none'` in the addon options to keep every inherited prop listed.
+
+  - Chakra's median props per component fall from 845 to 139, and `Button` from about 1,141 Controls rows to about 146.
+  - A source in your own code collapses by the same rule, so a design system's style props (Chakra's `SystemProperties` in Chakra's own repository) become a layer.
+  - A collapsed layer never repeats a prop that is listed, with the checker on or off.
+- **Components built by a factory call now list the props the call itself gives them.** Chakra's `chakra('div', { variants })` and `createLeafComponent(Node, function Divider(...) {})` no longer lose their own props.
+
+  - Why it matters: Spectrum's missing props fall from 2,216 to 359, and Chakra's from 13 to 11.
+  - Variants: a style recipe's variant keys become props. `variants: { inline: { true: {...} } }` gives `inline?: boolean`, and option names give a union of string literals.
+  - Render function: the annotated first parameter of the call's last argument is read as the props type, including destructuring defaults and discriminated unions. `function Divider({size}: {size?: Size})` gives `size`.
+  - Limit: only a render function proven to be the component's is read.
+  - Limit: only props the component's props type lacks are added, and a `ref` the factory adds through its result type is not.
+  - An existing declaration cache is rebuilt once.
+- Storybook Controls and the CLI now list a component's main props in full, plus the props the component itself uses, and leave large generated sets as names. Every prop of the component's props type and of the small interfaces it inherits from (Chakra's `loadingText`, `spinner`, `asChild`, `as`, `unstyled`, `css`, `variant`, `size`, the `html*` props) is a row, whether or not a story sets it. A DOM or ARIA attribute, or a style-system prop, becomes a row when the component's body reads it, destructures it or passes it on by name; spreading the props onto a DOM tag does not count. The hundreds of `@types/react` attributes and generated style props (Chakra's `SystemProperties` and conditions such as `_hover`) stay as names in their inheritance layer. A button over Chakra UI's `ButtonProps` goes from 437 Controls rows to 21, and a plain `ComponentProps<'span'>` badge from 280 to its 2 own props. React Aria and React Spectrum components list their documented props again (`id`, `aria-label`, `aria-labelledby`, `aria-describedby`, `aria-details`, `excludeFromTabOrder`, `routerOptions`, and props such as `onFocus` that a React Aria interface declares), while the global DOM events stay names; in Chakra UI's own repository a `Button` lists 17 props instead of 147, leaving the 130 style conditions as names. A prop the component reads from a large generated set (a style prop, a DOM attribute) is now a typed row, also when read through `const p = props`; a mapped copy of a 40-prop API is listed, while Chakra's style conditions stay names. `htmlAttributes` still says which DOM attributes are known, not how many become rows; `collapseInheritedProps: 'none'` lists every resolved prop as before, including the React props of a component whose props type the checker alone can read (`ReturnType<typeof makeProps>`).
+- **A collapsed inheritance layer now records which of its props your project uses.** Each layer gains `used`: the names of its ambient members (declared by `@types/react` or Spectrum's shared DOM types) that consumers pass at a call site or the component's body reads.
+
+  - Why it matters: a collapsed layer is no longer a blind spot, because the props your stories and call sites use are named. Which props are listed or collapsed does not change.
+
+  **Upgrading**
+
+  **Action:** the canonical JSON moves to schema version 8. Read version 8 in any consumer of the JSON; the Vite plugin, the Storybook addon and the scripts in this repository already do.
+
+  - Watch and lazy sessions count call sites again for each revision, so an edit to a consumer reaches every component it renders.
+  - For library users: `InheritedLayer` gains the public field `used`, so it can no longer be built with a struct expression that omits it.
+
+### Patch Changes
+
+- **Watch sessions, dependency export caching, and incremental enum deltas now stay consistent with cold extraction.**
+
+  - `WatchSession::component_in` resolves from the same captured revision that selected the key, eliminating wrong-file answers under concurrent duplicate-name churn.
+  - Explicit `tsconfig_path` files outside source ancestry, arbitrary extended/referenced tsconfig files, and `.gitignore`/`.ignore` rule files now trigger watch invalidation on edits.
+  - The persisted dependency export index now stamps consulted declaration files in addition to `package.json`, so editing a dependency barrel invalidates cached cold runs.
+  - `IncrementalUpdate` now includes `updatedEnums` and `removedEnums` so enum-only edits propagate cleanly through incremental updates and Vite HMR deltas.
+- **Props you declare stay listed beside a collapsed source.** A component typed `ComponentProps<'div'> & { className: 'mine' }` keeps its own `className` instead of losing it to the collapsed layer.
+
+  - Why it matters: your own props are the ones you document, so a collapse must not hide them.
+  - Limit: a source behind an `Omit` whose key set cannot be resolved is not collapsed, so its props are listed as before.
+- **Async NAPI session queries and Vite/Storybook hardening.** Component lookups no longer block the Node.js event loop, Vite outputs avoid leaking absolute paths or unsafe script sequences, and Storybook 11 builds wait for the type checker and clean up sessions cleanly.
+
+  **Breaking:** In `caliper-docgen-napi`, `sessionDocgenInfo`, `sessionComponentAnswers`, and `sessionComponentToon` now return a `Promise` and run off the main thread. Update direct callers of these NAPI functions to `await` them; `caliper-docgen-vite-plugin` and `caliper-docgen-storybook` are already updated.
+
+  - **Non-blocking and crash-safe NAPI sessions:** `initializeSession` borrows the session's cached output instead of cloning it, `sessionCheckerSettled` contains Rust panics, session IDs use a monotonic `u32` counter without 16-bit wraparound, and calling operations on a closed session now errors instead of resurrecting a leaked session.
+  - **Faster and safer Vite plugin:** Module transforms look up components per file in `O(1)`, `caliper-docgen:ready` HMR payloads include `props`, `propSets`, and `nameLists` alongside `components`, `.mts`/`.cts` modules and symlinked roots match reliably, bundled `filePath` and `parent.fileName` values are relativized against the project root, `__docgenInfo` injection skips `__proto__`/`prototype`/`constructor` member paths, and serialized JSON escapes `<`, `>`, U+2028, and U+2029.
+  - **Storybook 11 batching, lifecycle bounds, and static build support:** A story's main component and declared subcomponents are fetched in a single batched `sessionComponentAnswers` call, symlinked source and component paths canonicalize via `realpathSync`, long-lived sessions bound tracked clients and completion caches, peer dependencies target Storybook `^11.0.0`, static `storybook build` runs default `semanticWaitMs` to 30 seconds so the checker finishes before bundling, and providers expose `dispose()` and clean up sessions on worker exit.
+- **Vite plugin lifecycle, path matching, docgen injection, and Storybook lookup now stay accurate across dev sessions and re-exports.**
+
+  - The Vite plugin no longer closes its native session during `configureServer` startup; it closes once on server shutdown or build end.
+  - Relative source paths such as `./src`, `src/../src`, and `.` now normalize consistently for transforms and HMR updates.
+  - `__docgenInfo` injection resolves lexical export bindings instead of using `displayName`, and both injection and the virtual module preserve `__proto__` own keys via `JSON.parse`.
+  - The Storybook addon no longer falls back to an unrelated local component by global `displayName` when inspecting external imports.
+
 ## 0.11.0
 
 _2026-11-15 · [compare](https://github.com/orin-dx/caliper/compare/caliper-docgen-vite-plugin@0.10.0...caliper-docgen-vite-plugin@0.11.0)_

@@ -1,5 +1,156 @@
 # cargo/caliper-docgen
 
+## 0.12.0
+
+_2026-12-28 · [compare](https://github.com/orin-dx/caliper/compare/cargo/caliper-docgen@0.11.0...cargo/caliper-docgen@0.12.0)_
+
+### Minor Changes
+
+- **Pure-JSON config files, safer config discovery, `--no-config`, and safer atomic `--out` writes.** CLI runs no longer climb past a repository root looking for executable config files, and projects without Node or `tsx` can configure extraction in JSON.
+
+  - Add `docgen.config.json`, parsed directly in Rust with no Node startup or code execution; auto-discovered alongside `docgen.config.ts` (with `docgen.config.ts` taking precedence when both exist in the same directory) and accepted by `--config`.
+  - Stop upward config discovery at `.git` (both directories and worktree `.git` files) in addition to workspace markers, preventing execution of parent-directory configs outside a repository.
+  - Add `--no-config` across commands to skip config file discovery and loading completely.
+  - Preserve existing `NODE_OPTIONS` flags when spawning Node to evaluate `docgen.config.ts` instead of overwriting them.
+  - Stage `--out` writes through a unique temporary file in the target directory before persisting, preventing pre-existing `.tmp` symlink overwrites and concurrent-write collisions.
+- **Storybook Controls no longer list hundreds of inherited props.** A source too large to be a component API becomes one inheritance layer of names, so the Controls panel shows the props you care about.
+
+  **Breaking:** the Storybook addon's `collapseInheritedProps` now defaults to `'dependencies'` (it was `'none'`). A source of more than 200 props, or an ambient DOM, ARIA or style-system source of more than 30, is one layer of names instead of one Controls row per prop. Your own props and the notable inherited ones are still listed, but a prop inside a layer gets no Controls row, and a story `args` entry naming one shows as undocumented.
+
+  **Action:** set `collapseInheritedProps: 'none'` in the addon options to keep every inherited prop listed.
+
+  - Chakra's median props per component fall from 845 to 139, and `Button` from about 1,141 Controls rows to about 146.
+  - A source in your own code collapses by the same rule, so a design system's style props (Chakra's `SystemProperties` in Chakra's own repository) become a layer.
+  - A collapsed layer never repeats a prop that is listed, with the checker on or off.
+- **Components built by a factory call now list the props the call itself gives them.** Chakra's `chakra('div', { variants })` and `createLeafComponent(Node, function Divider(...) {})` no longer lose their own props.
+
+  - Why it matters: Spectrum's missing props fall from 2,216 to 359, and Chakra's from 13 to 11.
+  - Variants: a style recipe's variant keys become props. `variants: { inline: { true: {...} } }` gives `inline?: boolean`, and option names give a union of string literals.
+  - Render function: the annotated first parameter of the call's last argument is read as the props type, including destructuring defaults and discriminated unions. `function Divider({size}: {size?: Size})` gives `size`.
+  - Limit: only a render function proven to be the component's is read.
+  - Limit: only props the component's props type lacks are added, and a `ref` the factory adds through its result type is not.
+  - An existing declaration cache is rebuilt once.
+- Storybook Controls and the CLI now list a component's main props in full, plus the props the component itself uses, and leave large generated sets as names. Every prop of the component's props type and of the small interfaces it inherits from (Chakra's `loadingText`, `spinner`, `asChild`, `as`, `unstyled`, `css`, `variant`, `size`, the `html*` props) is a row, whether or not a story sets it. A DOM or ARIA attribute, or a style-system prop, becomes a row when the component's body reads it, destructures it or passes it on by name; spreading the props onto a DOM tag does not count. The hundreds of `@types/react` attributes and generated style props (Chakra's `SystemProperties` and conditions such as `_hover`) stay as names in their inheritance layer. A button over Chakra UI's `ButtonProps` goes from 437 Controls rows to 21, and a plain `ComponentProps<'span'>` badge from 280 to its 2 own props. React Aria and React Spectrum components list their documented props again (`id`, `aria-label`, `aria-labelledby`, `aria-describedby`, `aria-details`, `excludeFromTabOrder`, `routerOptions`, and props such as `onFocus` that a React Aria interface declares), while the global DOM events stay names; in Chakra UI's own repository a `Button` lists 17 props instead of 147, leaving the 130 style conditions as names. A prop the component reads from a large generated set (a style prop, a DOM attribute) is now a typed row, also when read through `const p = props`; a mapped copy of a 40-prop API is listed, while Chakra's style conditions stay names. `htmlAttributes` still says which DOM attributes are known, not how many become rows; `collapseInheritedProps: 'none'` lists every resolved prop as before, including the React props of a component whose props type the checker alone can read (`ReturnType<typeof makeProps>`).
+- **A collapsed inheritance layer now records which of its props your project uses.** Each layer gains `used`: the names of its ambient members (declared by `@types/react` or Spectrum's shared DOM types) that consumers pass at a call site or the component's body reads.
+
+  - Why it matters: a collapsed layer is no longer a blind spot, because the props your stories and call sites use are named. Which props are listed or collapsed does not change.
+
+  **Upgrading**
+
+  **Action:** the canonical JSON moves to schema version 8. Read version 8 in any consumer of the JSON; the Vite plugin, the Storybook addon and the scripts in this repository already do.
+
+  - Watch and lazy sessions count call sites again for each revision, so an edit to a consumer reaches every component it renders.
+  - For library users: `InheritedLayer` gains the public field `used`, so it can no longer be built with a struct expression that omits it.
+- **`ReactElement` and `JSX.Element` props keep their names.** The structural answer (`--no-checker`, and what the checker lane keeps from it) shows them as the checker does, instead of widening them to `reactNode`.
+
+  - Limit: structural `Partial`, `Required`, `Pick` and `Omit` are not expanded; the checker answers them.
+
+### Patch Changes
+
+- **An extract with the checker on no longer expands a huge type into megabytes of output.** A type made of more than 18,724 nested types is cut to its name, as types nested too deep already are.
+
+  - Why it matters: an extract of Chakra's own source took 42 GB on 0.11.0, because each style-system prop (`_hover`, `css`) expanded to about 25 MB.
+  - Limit: the cut shows as a depth truncation (`truncated`, limit `depth`).
+  - Limit: only types past that size change. Chakra's largest prop type left whole is 732 KB of JSON.
+- **CLI errors, exit codes, durations, and platform error messages now report failures accurately.** Commands no longer exit silently or report misleading status and recovery steps.
+
+  - `watch --out` now exits non-zero when writing the output file fails, and clears the error once a later write succeeds.
+  - `--quiet` suppresses summaries and non-error diagnostics while still printing errors to stderr, and `inspect` prints the error diagnostics responsible for a non-zero exit.
+  - `extract` and `check` now include semantic checker and merge time in `stats.duration_ms`.
+  - The npm CLI wrapper drops the unused Windows optional dependency, preserves child signal termination, and recommends `cargo build -p caliper-docgen` when developing locally.
+  - The native binding loader reports unsupported platforms clearly (with WSL guidance on Windows and a glibc vs. musl distinction on Linux) instead of advising lockfile deletion.
+- **Extraction with the checker uses less memory on large style systems: each converted type is kept once.** The output is unchanged.
+
+  - Why it matters: Chakra's style props convert to the same types thousands of times, and each copy was kept. Peak memory with `--load-dependencies`, median of 3: Chakra 1,690 to 1,366 MiB (-19%), Mantine 734 to 716 MiB, shadcn unchanged.
+  - Limit: a project whose props rarely share types (shadcn) does not change.
+- **Watch sessions, dependency export caching, and incremental enum deltas now stay consistent with cold extraction.**
+
+  - `WatchSession::component_in` resolves from the same captured revision that selected the key, eliminating wrong-file answers under concurrent duplicate-name churn.
+  - Explicit `tsconfig_path` files outside source ancestry, arbitrary extended/referenced tsconfig files, and `.gitignore`/`.ignore` rule files now trigger watch invalidation on edits.
+  - The persisted dependency export index now stamps consulted declaration files in addition to `package.json`, so editing a dependency barrel invalidates cached cold runs.
+  - `IncrementalUpdate` now includes `updatedEnums` and `removedEnums` so enum-only edits propagate cleanly through incremental updates and Vite HMR deltas.
+- **A checker outage or an unreadable dependency file no longer sticks to a component.** The next request or run asks again and gets the real answer.
+
+  - Why it matters: in a watch or Storybook session, one checker timeout, crash or rejected request left the component on its structural props until a source file changed.
+  - Why it matters: a rejected checker request was saved on disk as the checker's answer for later runs.
+  - Why it matters: a dependency `.d.ts` that could not be read once (too many open files, an install racing the run) counted as "not exported", for the rest of the session and for later runs.
+
+  **What you see now**
+
+  - Every answer a checker failure affects carries a warning that says so.
+  - A component the checker failed on now gets a warning, not an info note, so Storybook's `fallback: 'degraded'` takes the configured fallback for it.
+  - The checker is asked about the component again 30 seconds after it failed, or after the next source-file change.
+  - Until then, a request gets the structural props and the warning at once, without waiting on the checker.
+  - A component the checker skipped because it passed its memory budget is asked again the same way.
+  - A generic component (`as` props) whose request the checker rejected is asked again instead of being kept without its props.
+  - A rejected lookup of a component's module says what the checker rejected, instead of "not part of the checker's program".
+  - A dependency file that cannot be read is reported once in each answer it affects.
+  - The answer keeps every type the other files gave, including a package type's own props.
+  - Once the file reads, the component has its full props, including a prop a package type inherits from that file, and the warning is gone.
+  - A file that stays unreadable does not slow the session down, and components that never reach it are not affected.
+  - A run that cannot read one dependency file still remembers every other package lookup, so the next run is as fast as before.
+
+  **Limits**
+
+  - A dependency file fixed on disk (a `chmod`, a finished install) is picked up 30 seconds after the failed read or at the next source-file change, not at once.
+  - While an `export *` target of a barrel cannot be read, a type that would resolve through a later target of that barrel is reported unresolved, with the read warning. It resolves on the retry.
+  - React augmentations from a module whose search could not read every file are withheld, with the read warning, until the retry. That includes the augmentations in the files it did read.
+
+  **Breaking:** for Rust users of `caliper-docgen-core`, `SemanticOutcome` has a new field `unavailable` (set only by `SemanticOutcome::unavailable` for every target and by `SemanticOutcome::leave_unasked` for the keys a run did not ask about; `Unavailable::covers` tells which) and `SemanticFallback` a new field `transient`. A struct literal that names every field no longer compiles: add `unavailable: None` and `transient: false`, or build the outcome with `..Default::default()`. Put two outcomes together with `SemanticOutcome::merge`, which keeps the mark.
+- **`extract` with the checker on now stays within a memory budget.** It stops asking the checker once its heap passes 60% of the memory the process may use, at most 8 GiB.
+
+  - Why it matters: a project whose own source declares a very large style system (Chakra's `packages/react/src`) grew to 42 GB before and now finishes at the budget.
+  - What you see: components not yet answered keep their structural result, and one `SEMANTIC_BACKEND` warning says how many and why.
+  - On Linux the budget follows a lower cgroup limit, v1 (including comounted mounts) or v2.
+  - Limit: which components the checker answered before the budget was reached depends on timing, so such an output can differ between runs.
+  - Limit: projects we measure stay near 1 GiB, far under the budget, and their output is unchanged.
+- **A run no longer falls back to structural results because of a memory reading that wrapped below zero.** Output of the same project no longer changes from run to run for this reason.
+
+  - Why it matters: in one of 32 default runs on Chakra, the run's memory meter read a few MiB below zero, was taken for about 17 million TiB, and left 620 components with their structural result and a "past this run's budget" warning.
+  - Nothing to adopt: runs that stayed under the budget are unchanged, and a run past the real budget behaves as before.
+- **Extraction with the checker uses less memory: generic components no longer load the project a second time.** The output is unchanged.
+
+  - Why it matters: the peak of an extract with the checker on was when generic components (`<Box as="a">`) were answered. Peak memory with `--load-dependencies`: Chakra 1,886 to 1,690 MiB (-10%), shadcn 961 to 867 MiB (-10%), Mantine 856 to 740 MiB (-14%), antd 1,058 to 1,032 MiB.
+  - Limit: a project without generic components does not change.
+- **Props you declare stay listed beside a collapsed source.** A component typed `ComponentProps<'div'> & { className: 'mine' }` keeps its own `className` instead of losing it to the collapsed layer.
+
+  - Why it matters: your own props are the ones you document, so a collapse must not hide them.
+  - Limit: a source behind an `Omit` whose key set cannot be resolved is not collapsed, so its props are listed as before.
+- **Isolate local type aliases, enums, and classes by lexical scope.** Declarations inside function bodies, blocks, and `switch` cases now resolve from the reference's scope outward instead of colliding with module-level or sibling declarations of the same name.
+- **An ES-private class member keeps the name you wrote, not the checker's internal name.** A field written `#type` now shows as `#type` instead of `__#8@#type`.
+
+  - Why it matters: the number was the checker's symbol id and changed with the order it was asked, so the same project could give two different names from run to run.
+  - Limits: this changes the name of private members that reach a prop's type (for example through a class from a dependency, such as `CalendarDate`). Nothing else changes.
+- Cold extraction with generic components spends less time checking types by limiting generic-probe diagnostics to the generated file. Extracted output and fallback explanations are unchanged.
+- **Fix scoped type evaluation, multi-root ambient globals, and skipped symlink warnings.** Local interfaces now resolve correctly inside `keyof`, conditional, and mapped types; generic type parameters shadowing a same-named alias stay opaque inside tuple conditionals; multi-root `srcDirs` resolve TypeScript lib globals from whichever directory can find `typescript`; and file discovery emits a warning when skipping a symlinked directory instead of ignoring it silently.
+- **Props built from generic unions, local builtin names and utility types now come out right, or come with a diagnostic.** Several props types that used to list wrong or no props without saying so are fixed.
+
+  - A union of generic members (`Pick<Base, "a"> | Pick<Base, "b">`, `Variant<"a", string> | Variant<"b", number>`) resolves each member with its type arguments. It used to list no props, or the parameter names `K` and `V` as types.
+  - A mapped type that renames its keys (``{ [K in keyof Base as `on${Capitalize<K>}`]: … }``) is reported as a type that cannot be expanded. It used to list `Base`'s keys. An `as` clause that only filters keys (`K extends X ? never : K`) lists the keys it keeps.
+  - An `HTMLAttributes` or `Pick` declared inside a function body is that local declaration, not React's or TypeScript's.
+  - A function declared inside another function no longer replaces the module's factory of the same name.
+  - A component with inline props declared after an enum's second declaration with a computed member keeps its own props instead of the next component's.
+  - `NonNullable<Props>` as a props type has the props of `Props`. `ReturnType<…>` and other utility types caliper cannot evaluate now produce an `OpaqueType` warning instead of an empty prop list.
+- **Building from source now needs Rust 1.100.** Prebuilt binaries and npm packages are unaffected, and the output is unchanged.
+
+  - Adopt: run `rustup update stable`; the minimum supported Rust version in `Cargo.toml` is now 1.100.
+- **The built-in TypeScript checker now reloads compiler options after tsconfig changes and includes configured ambient declaration files.**
+
+  - Warm checker sessions re-read `tsconfig.json` (including extended configs, creation, and deletion) when a config change rebuilds the session, so updated `paths` aliases take effect without restarting.
+  - Unimported `.d.ts`/`.d.mts`/`.d.cts` files included by `tsconfig.json` are passed into both batch and on-demand checker programs so ambient global prop types resolve instead of degrading to `any`.
+- **Prebuilt binaries now ship serde_json 1.0.157, which fixes three published advisories.** They affect parsing of untrusted JSON, such as a malformed `tsconfig.json` or cache file.
+
+  - Adopt: upgrade; nothing to change.
+  - Fixed: RUSTSEC-2026-0649 (invalid `RawValue` accepted), RUSTSEC-2026-0650 (stack overflow on deeply nested input), RUSTSEC-2026-0659 (non-UTF-8 error message).
+- **With the checker on, extraction is faster and uses less memory on components with collapsed layers.** The checker no longer converts the types of props that a collapsed inheritance layer holds, since the layer lists only their names and where they are declared.
+
+  - Why it matters: a layer can hold hundreds of props whose types nobody reads.
+  - Output is unchanged.
+  - For library users: `SemanticTarget` gains a `layering` field (`None` converts every prop, as before), and `targets_collapsing` builds targets that carry it.
+- Dependency updates
+  - `caliper-docgen-core` → `0.12.0`
+  - `caliper-docgen-semantic` → `0.6.0`
+
 ## 0.11.0
 
 _2026-11-15 · [compare](https://github.com/orin-dx/caliper/compare/cargo/caliper-docgen@0.10.0...cargo/caliper-docgen@0.11.0)_

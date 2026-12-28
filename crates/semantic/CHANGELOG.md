@@ -1,5 +1,56 @@
 # caliper-docgen-semantic
 
+## 0.6.0
+
+_2026-12-28 · [compare](https://github.com/orin-dx/caliper/compare/caliper-docgen-semantic@0.5.0...caliper-docgen-semantic@0.6.0)_
+
+### Minor Changes
+
+- **With the checker on, extraction is faster and uses less memory on components with collapsed layers.** The checker no longer converts the types of props that a collapsed inheritance layer holds, since the layer lists only their names and where they are declared.
+
+  - Why it matters: a layer can hold hundreds of props whose types nobody reads.
+  - Output is unchanged.
+  - For library users: `SemanticTarget` gains a `layering` field (`None` converts every prop, as before), and `targets_collapsing` builds targets that carry it.
+
+### Patch Changes
+
+- **An extract with the checker on no longer expands a huge type into megabytes of output.** A type made of more than 18,724 nested types is cut to its name, as types nested too deep already are.
+
+  - Why it matters: an extract of Chakra's own source took 42 GB on 0.11.0, because each style-system prop (`_hover`, `css`) expanded to about 25 MB.
+  - Limit: the cut shows as a depth truncation (`truncated`, limit `depth`).
+  - Limit: only types past that size change. Chakra's largest prop type left whole is 732 KB of JSON.
+- **Extraction with the checker uses less memory on large style systems: each converted type is kept once.** The output is unchanged.
+
+  - Why it matters: Chakra's style props convert to the same types thousands of times, and each copy was kept. Peak memory with `--load-dependencies`, median of 3: Chakra 1,690 to 1,366 MiB (-19%), Mantine 734 to 716 MiB, shadcn unchanged.
+  - Limit: a project whose props rarely share types (shadcn) does not change.
+- **`extract` with the checker on now stays within a memory budget.** It stops asking the checker once its heap passes 60% of the memory the process may use, at most 8 GiB.
+
+  - Why it matters: a project whose own source declares a very large style system (Chakra's `packages/react/src`) grew to 42 GB before and now finishes at the budget.
+  - What you see: components not yet answered keep their structural result, and one `SEMANTIC_BACKEND` warning says how many and why.
+  - On Linux the budget follows a lower cgroup limit, v1 (including comounted mounts) or v2.
+  - Limit: which components the checker answered before the budget was reached depends on timing, so such an output can differ between runs.
+  - Limit: projects we measure stay near 1 GiB, far under the budget, and their output is unchanged.
+- **Extraction with the checker uses less memory: generic components no longer load the project a second time.** The output is unchanged.
+
+  - Why it matters: the peak of an extract with the checker on was when generic components (`<Box as="a">`) were answered. Peak memory with `--load-dependencies`: Chakra 1,886 to 1,690 MiB (-10%), shadcn 961 to 867 MiB (-10%), Mantine 856 to 740 MiB (-14%), antd 1,058 to 1,032 MiB.
+  - Limit: a project without generic components does not change.
+- Cold extraction with generic components spends less time checking types by limiting generic-probe diagnostics to the generated file. Extracted output and fallback explanations are unchanged.
+- **Building from source now needs Rust 1.100.** Prebuilt binaries and npm packages are unaffected, and the output is unchanged.
+
+  - Adopt: run `rustup update stable`; the minimum supported Rust version in `Cargo.toml` is now 1.100.
+- **The on-demand checker answers the story you are looking at first.** It works in three classes: the story shown, then the stories next to it, then warm-up and fill work, in arrival order within each.
+
+  - Why it matters: opening a story no longer waits behind work for other stories.
+  - A queued request nobody waits for is dropped before the checker converts it, when an edit supersedes its revision or the client no longer shows its component. A request already being converted finishes.
+  - A queued request waits at most a bounded number of picks, so lower classes are not starved.
+  - For library users: `Priority` has a new `Neighbour` variant, `SharedPriority` gains `raise_to`, `cancel` and `is_cancelled`, and `WatchSession` gains `components_as_neighbours` and `cancel_components`. A caller that names no priority is answered as before.
+- **The built-in TypeScript checker now reloads compiler options after tsconfig changes and includes configured ambient declaration files.**
+
+  - Warm checker sessions re-read `tsconfig.json` (including extended configs, creation, and deletion) when a config change rebuilds the session, so updated `paths` aliases take effect without restarting.
+  - Unimported `.d.ts`/`.d.mts`/`.d.cts` files included by `tsconfig.json` are passed into both batch and on-demand checker programs so ambient global prop types resolve instead of degrading to `any`.
+- Dependency updates
+  - `caliper-docgen-core` → `0.12.0`
+
 ## 0.5.0
 
 _2026-11-15 · [compare](https://github.com/orin-dx/caliper/compare/caliper-docgen-semantic@0.4.0...caliper-docgen-semantic@0.5.0)_
