@@ -111,8 +111,7 @@ fn resolve_named_uncycled(
     };
 
     if ctx.thin
-        && let Some(form) = super::thin::reference_form(name, args, consuming_file, ctx, state)
-            .filter(|form| !as_declaration || *form != CheckerForm::TypeParameter)
+        && let Some(form) = super::thin::reference_form(name, args, consuming_file, !as_declaration, ctx, state)
     {
         let written = CollectedType::Named { name: unmarked(name).into(), args: args.to_vec() }.to_raw_string();
         return super::thin::decline(form, written, consuming_file, state);

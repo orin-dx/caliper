@@ -42,6 +42,7 @@ export function Plain(props: PlainProps) { return null; }
 
 const FORMS: &str = r#"
 import { Base, Generic, Keys } from './types';
+import { Size } from '@/types';
 import type { Theme } from 'some-package';
 const sizes = { sm: 1, lg: 2 };
 interface FormsProps {
@@ -54,9 +55,16 @@ interface FormsProps {
   g: Partial<Base>;
   h: Theme;
   i: <T>(value: T) => T;
+  j?: Size;
+  k: { <T>(value: T): T };
 }
 export function Forms(props: FormsProps) { return null; }
 export function List<T>(props: { item: T; label: string }) { return null; }
+export function createTone() {
+  enum Tone { A = 'a' }
+  return function ToneBox(props: { tone: Tone }) { return null; };
+}
+export const ToneBox = createTone();
 "#;
 
 const BASES: &str = r#"
@@ -74,7 +82,10 @@ export function PickAlias(props: Aliased) { return null; }
 fn project() -> (ExtractionOutput, ExtractionOutput) {
     let tmp = TempDir::new_in(env!("CARGO_MANIFEST_DIR")).unwrap();
     let root = Utf8PathBuf::from_path_buf(tmp.path().to_owned()).unwrap();
-    for (name, body) in [("types.ts", TYPES), ("Plain.tsx", PLAIN), ("Forms.tsx", FORMS), ("Bases.tsx", BASES)] {
+    let tsconfig = r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./*"] }, "jsx": "react-jsx" } }"#;
+    let files = [("types.ts", TYPES), ("Plain.tsx", PLAIN), ("Forms.tsx", FORMS), ("Bases.tsx", BASES)];
+    std::fs::write(root.join("tsconfig.json"), tsconfig).unwrap();
+    for (name, body) in files {
         std::fs::write(root.join(name), body).unwrap();
     }
     let run = |thin: bool| {
@@ -149,9 +160,20 @@ fn each_form_outside_the_subset_is_opaque_and_names_it() {
         assert_eq!(degraded, &["needsChecker"], "Forms.{prop}");
     }
     assert_eq!(type_of(&thin, "List", "item"), needs_checker("T", "typeParameter"));
+    // A generic call signature is as generic as a generic function type.
+    assert_eq!(type_of(&thin, "Forms", "k")["reason"], json!({ "type": "needsChecker", "form": "generic" }));
+    // An enum declared in a function, as an interface or alias there is.
+    assert_eq!(type_of(&thin, "ToneBox", "tone")["reason"], json!({ "type": "needsChecker", "form": "functionLocal" }));
+    // A project enum through a tsconfig path is the project's, not a dependency's.
+    let size = json!({ "kind": "union", "members": [
+        { "kind": "stringLiteral", "value": "sm" }, { "kind": "stringLiteral", "value": "lg" }
+    ] });
+    assert_eq!(type_of(&thin, "Forms", "j"), size);
+    assert_eq!(type_of(&full, "Forms", "j"), size);
     assert_eq!(type_of(&thin, "List", "label"), json!({ "kind": "string" }));
     // One diagnostic per declined form.
-    assert_eq!(thin_messages(&thin, DiagnosticSeverity::Info).len(), expected.len() + 1);
+    // One diagnostic per declined form; `k` prints as `i` does, and a run reports a diagnostic once.
+    assert_eq!(thin_messages(&thin, DiagnosticSeverity::Info).len(), expected.len() + 2);
 
     // The full resolver reads them: the change is the thin fallback's alone.
     for (prop, ty) in &expected {

@@ -133,7 +133,7 @@ pub(super) fn resolve_props_chain(
     // The alias the extractor writes for an inline props type is the component's own, wherever it is declared.
     if ctx.thin
         && !is_synthesized_alias(type_name)
-        && let Some(form) = super::thin::reference_form(type_name, type_args, consuming_file, ctx, state)
+        && let Some(form) = super::thin::reference_form(type_name, type_args, consuming_file, true, ctx, state)
     {
         let written = CollectedType::Named { name: unmarked(type_name).into(), args: type_args.to_vec() };
         return super::thin::decline_chain(form, written.to_raw_string(), consuming_file, state);

@@ -23,6 +23,9 @@ pub(super) fn form_of(ct: &CollectedType) -> Option<CheckerForm> {
         CollectedType::Conditional { .. } => Some(CheckerForm::Conditional),
         CollectedType::Mapped { .. } => Some(CheckerForm::Mapped),
         CollectedType::Function { type_params, .. } if !type_params.is_empty() => Some(CheckerForm::Generic),
+        CollectedType::Callable { signatures, .. } if signatures.iter().any(|s| !s.type_params.is_empty()) => {
+            Some(CheckerForm::Generic)
+        }
         // The text an `extends` clause's arguments keep (`typeof Button`).
         CollectedType::Raw(text) if text.trim_start().starts_with("typeof ") => Some(CheckerForm::TypeOf),
         CollectedType::String
@@ -58,16 +61,18 @@ pub(super) fn form_of(ct: &CollectedType) -> Option<CheckerForm> {
 
 /// The form the reference `name<args>` in `file` is when the thin fallback declines it, `None` when it reads it: a
 /// React terminal (by its binding, as the full resolver recognizes it, whose arguments hold no declined form), a global
-/// (TypeScript's lib types), or a module-level, non-generic declaration of the project.
+/// (TypeScript's lib types), or a module-level, non-generic declaration of the project. `shadowed` is whether a type
+/// parameter in scope may shadow the name: not for a reference marked as a declaration's.
 pub(super) fn reference_form(
     name: &str,
     args: &[CollectedType],
     file: &Utf8Path,
+    shadowed: bool,
     ctx: &ResolutionContext,
     state: &mut ResolveState,
 ) -> Option<CheckerForm> {
     let bare = name.strip_prefix("React.").unwrap_or(name);
-    if args.is_empty() && state.has_type_param(name) {
+    if shadowed && args.is_empty() && state.has_type_param(name) {
         return Some(CheckerForm::TypeParameter);
     }
     if is_react_terminal(name, bare, file, ctx, state) {
@@ -95,10 +100,16 @@ pub(super) fn reference_form(
             let generic = ctx.named_types.lookup_interface_type_params_for(iface).is_some_and(|p| !p.is_empty());
             declined_declaration(dependency, generic || !args.is_empty(), !iface.scope.is_module(), false)
         }
-        // Not found: bound to a package the run loads nothing of (its declaration, or a library shortcut, is the
-        // checker's), one of TypeScript's utilities, or a global (TypeScript's lib types) read as the resolver reads it.
-        None => match super::name_binding(name, file, state.current_scope(), ctx) {
-            NameBinding::Imported(specifier) if !specifier.starts_with('.') => Some(CheckerForm::DependencyType),
+        // Not an interface or alias: an enum or class declared in a function; else bound to a package the run loads
+        // nothing of (its declaration, or a library shortcut, is the checker's), one of TypeScript's utilities, or a
+        // global (TypeScript's lib types) or project declaration read as the resolver reads it.
+        None if !scope.is_module() && ctx.named_types.lookup_local_declaration(file, name, &scope).is_some() => {
+            Some(CheckerForm::FunctionLocal)
+        }
+        None => match super::name_binding(name, file, &scope, ctx) {
+            NameBinding::Imported(specifier) if !specifier.starts_with('.') && !in_project(name, file, ctx) => {
+                Some(CheckerForm::DependencyType)
+            }
             NameBinding::Unbound if super::is_ts_utility_type(bare) => Some(CheckerForm::UtilityType),
             NameBinding::Imported(_) | NameBinding::Local | NameBinding::Unbound if !args.is_empty() => {
                 Some(CheckerForm::Generic)
@@ -106,6 +117,14 @@ pub(super) fn reference_form(
             NameBinding::Imported(_) | NameBinding::Local | NameBinding::Unbound => None,
         },
     }
+}
+
+/// Whether the import binding `name` in `file` leads into the project: a relative path, a tsconfig `paths` alias or a
+/// workspace package, not an installed one.
+fn in_project(name: &str, file: &Utf8Path, ctx: &ResolutionContext) -> bool {
+    super::import::resolve_to_canonical(name, file, ctx, &mut Vec::new()).is_some_and(|(declared, _)| {
+        !ctx.is_dependency_file(&declared) && !crate::types::options::in_node_modules(declared.as_str())
+    })
 }
 
 /// Which declined form a declaration is, the most telling first.
@@ -159,16 +178,15 @@ pub(super) fn decline_chain(
     ResolvedChain::give_up(written, Some(diagnostic), state)
 }
 
-/// The warning for a `factoryResult` component under the thin fallback: its props are only its callee's result, so it
-/// is left out, saying so.
+/// The warning for a `factoryResult` component under the thin fallback whose props are only a generic callee's result.
 pub(super) fn callee_declined(mapping: &ComponentMapping) -> Diagnostic {
     let (name, file) = (&mapping.component_name, &mapping.file_path);
     Diagnostic::new(
         DiagnosticSeverity::Warning,
         DiagnosticCode::OpaqueType,
         format!(
-            "'{name}' in '{file}' is built by a call, whose result the thin structural fallback leaves to the checker — \
-             it is not listed"
+            "'{name}' in '{file}' is built by a generic call, whose result the thin structural fallback leaves to the \
+             checker — its props are not listed"
         ),
     )
     .with_file(file.to_string())

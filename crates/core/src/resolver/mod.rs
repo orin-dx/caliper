@@ -1241,14 +1241,17 @@ pub(crate) fn resolve_component_shared(
         branch.scope = TypeScope::new(mapping.type_params.iter().chain(&mapping.factory_type_params));
         branch
     });
-    // The thin fallback reads no callee's result: it is a generic instantiation, the checker's to answer. A component
-    // that is only that result is left out, with a warning naming it (no props are known to list as declined); any
-    // other keeps the props type the extractor chose.
-    if ctx.thin && mapping.rule == DetectionRule::FactoryResult {
+    // The thin fallback reads no generic callee's result: that is an instantiation, the checker's to answer. A component
+    // that is only that result is kept with its props declined (the callee named in `composes`, and a warning), so a
+    // checker that runs still answers it; any other keeps the props type the extractor chose.
+    let declined = ctx.thin && callee::result_is_generic(mapping, ctx);
+    if declined && mapping.rule == DetectionRule::FactoryResult {
+        let mut entry = unpublished_entry(mapping);
+        entry.composes = mapping.wrapper_callee.iter().map(|callee| callee.name.to_string()).collect();
         let own = vec![thin::callee_declined(mapping)];
-        return (unpublished_entry(mapping), Attributes::default(), ResolvedDiagnostics { own, shared: Vec::new() });
+        return (entry, Attributes::default(), ResolvedDiagnostics { own, shared: Vec::new() });
     }
-    let result = if ctx.thin { None } else { callee::result_chain(mapping, ctx, &mut state) };
+    let result = if declined { None } else { callee::result_chain(mapping, ctx, &mut state) };
     // A call to a function whose result is no component is no component: nothing to document, nothing to report.
     if result.is_none() && mapping.rule == DetectionRule::FactoryResult {
         return (

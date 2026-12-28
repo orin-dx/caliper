@@ -113,7 +113,7 @@ fn a_call_to_a_function_that_returns_no_component_is_neither_published_nor_repor
 }
 
 #[test]
-fn the_thin_fallback_leaves_each_factory_result_out_with_a_warning_naming_it() {
+fn the_thin_fallback_keeps_a_generic_factory_result_with_its_props_declined() {
     let project = project();
     let output = extract(&PipelineOptions {
         src_dirs: vec![project.root.join("src")],
@@ -124,28 +124,27 @@ fn the_thin_fallback_leaves_each_factory_result_out_with_a_warning_naming_it() {
         load_dependencies: false,
         ..Default::default()
     });
-    let names = ["IconA", "Items", "Label", "Missing", "Panel"];
-    for name in names {
-        assert!(!output.components.contains_key(name), "{name}: {:?}", output.components.keys());
+    // `makePanel<T>`'s result is an instantiation, the checker's to read: kept, so a checker that runs answers it.
+    let panel = output.components.get("Panel").unwrap_or_else(|| panic!("missing: {:?}", output.components.keys()));
+    assert_eq!(panel.detected_by, DetectionRule::FactoryResult);
+    assert!(panel.props.is_empty() && panel.inheritance.is_empty(), "{panel:?}");
+    assert_eq!(panel.composes, ["makePanel"]);
+    // A non-generic factory's rendering function reads as before; a call returning no component is still no component.
+    let icon = output.components.get("IconA").unwrap_or_else(|| panic!("missing: {:?}", output.components.keys()));
+    assert_eq!(icon.props.keys().map(String::as_str).collect::<Vec<_>>(), ["name"]);
+    for name in ["Label", "Items", "Missing"] {
+        assert!(!output.components.contains_key(name), "{name}");
     }
-    // Its props are the callee's result, which only the checker reads: never an empty component, never silence.
     let file = project.root.join("src/use.tsx");
-    let mut warnings: Vec<(DiagnosticCode, String, Option<String>)> = output
+    let warnings: Vec<(DiagnosticCode, String, Option<String>)> = output
         .diagnostics
         .iter()
-        .filter(|d| d.severity == DiagnosticSeverity::Warning && d.message.contains("built by a call"))
+        .filter(|d| d.severity == DiagnosticSeverity::Warning && d.message.contains("built by a generic call"))
         .map(|d| (d.code.clone(), d.message.clone(), d.file.clone()))
         .collect();
-    warnings.sort_by(|a, b| a.1.cmp(&b.1));
-    let expected: Vec<_> = names
-        .iter()
-        .map(|name| {
-            let message = format!(
-                "'{name}' in '{file}' is built by a call, whose result the thin structural fallback leaves to the \
-                 checker — it is not listed"
-            );
-            (DiagnosticCode::OpaqueType, message, Some(file.to_string()))
-        })
-        .collect();
-    assert_eq!(warnings, expected);
+    let message = format!(
+        "'Panel' in '{file}' is built by a generic call, whose result the thin structural fallback leaves to the \
+         checker — its props are not listed"
+    );
+    assert_eq!(warnings, [(DiagnosticCode::OpaqueType, message, Some(file.to_string()))]);
 }
