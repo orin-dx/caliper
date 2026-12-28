@@ -199,9 +199,22 @@ pub(crate) fn arena_mib() -> Option<u64> {
 /// per bracket depth (skipping `??`, `?.` and optional markers such as `?:`), and consecutive unary/postfix operator
 /// runs (`!`, `~`, `+`, `-`, `typeof`, `void`, `delete`, `await`, `keyof`, `readonly`, `unique`). Line/block comments
 /// and single-line quoted strings are skipped so prose and banners do not trigger false positives; angles are counted
-/// apart because the `>` of every `=>` closes one.
+/// apart because the `>` of every `=>` closes one. Regex literals, template text and JSX text are not tracked, so the
+/// skipping above can swallow real nesting; the raw bracket depth, which skips nothing, bounds that miss (a false
+/// refusal only degrades to the fallback, a missed one overflows the parser's stack).
 pub(crate) fn nesting(text: &str) -> usize {
     let bytes = text.as_bytes();
+    let (mut raw, mut raw_deepest) = (0usize, 0usize);
+    for byte in bytes {
+        match byte {
+            b'(' | b'[' | b'{' => {
+                raw += 1;
+                raw_deepest = raw_deepest.max(raw);
+            }
+            b')' | b']' | b'}' => raw = raw.saturating_sub(1),
+            _ => {}
+        }
+    }
     let (mut brackets, mut angles, mut unary_run, mut deepest) = (0usize, 0usize, 0usize, 0usize);
     let mut conds: Vec<usize> = vec![0];
     let mut template_opens: Vec<usize> = Vec::new();
@@ -332,7 +345,7 @@ pub(crate) fn nesting(text: &str) -> usize {
         }
         i += 1;
     }
-    deepest
+    deepest.max(raw_deepest)
 }
 
 enum Job {
@@ -1209,8 +1222,8 @@ mod tests {
         assert_eq!(nesting(&ident_prefix), 0);
         // Comments and single-line strings are skipped so banners or prose do not false-positive.
         let banner_comment =
-            format!("// {}\n/* {} */\nconst s = \"{}\";\n", "!".repeat(over), "(".repeat(over), "-".repeat(over));
-        assert_eq!(nesting(&banner_comment), 0);
+            format!("// {}\n/* {} */\nconst s = \"{}\";\n", "!".repeat(over), "()".repeat(over), "-".repeat(over));
+        assert_eq!(nesting(&banner_comment), 1, "the raw bracket depth sees the balanced `()` pairs in the comment");
         // An apostrophe in JSX text stops at the newline and cannot hide real nesting on the following line.
         let jsx_then_deep = format!(
             "const x = <p>Don't panic</p>;\nexport type D = {}string{};\n",
@@ -1218,6 +1231,18 @@ mod tests {
             " }".repeat(over)
         );
         assert!(nesting(&jsx_then_deep) > MAX_NESTING);
+    }
+
+    /// Regex and template literals and JSX text are not tracked, so the skipping of quoted strings can swallow real
+    /// nesting on the rest of the line; the raw bracket depth still sees it.
+    #[test]
+    fn nesting_sees_deep_brackets_after_untracked_literals() {
+        let deep = format!("{}x{}", "(".repeat(30_000), ")".repeat(30_000));
+        let missed: Vec<&str> = ["x.replace(/'/g, \"\"); ", "const u = `https://a.b`; ", "const x = <p>Don't {"]
+            .into_iter()
+            .filter(|trigger| nesting(&format!("{trigger}{deep}\n")) <= MAX_NESTING)
+            .collect();
+        assert_eq!(missed, Vec::<&str>::new());
     }
 
     /// A non-snapshot request (`parseConfigFile`) that hits `MAX_NESTING` fails only that request and drains its
