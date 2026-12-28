@@ -1088,17 +1088,18 @@ impl<'src> SourceDataCollector<'src> {
                 let key_type = match &m.name_type {
                     None => constraint,
                     // `as K extends X ? never : K` keeps the keys `Exclude<Keys, X>` does, and `? K : never` those
-                    // `Extract` does. Any other `as` makes keys `Mapped` cannot say: the type is kept as written, and
-                    // the resolver diagnoses it where it is read as props.
+                    // `Extract` does. Any other `as` makes keys no type here can say: the keys are kept as written
+                    // (`Keys as Remap<K>`), which no key set evaluates, so the type is shown by name in a prop and
+                    // diagnosed where it is read as props.
                     Some(remap) => match key_filter(remap, m.key.name.as_str()) {
                         Some((utility, filter)) => CollectedType::Named {
                             name: utility.into(),
                             args: vec![constraint, self.ts_type_to_collected_at_depth(filter, depth + 1)],
                         },
                         None => {
-                            return CollectedType::Raw(
-                                self.source[m.span.start as usize..m.span.end as usize].to_owned(),
-                            );
+                            use oxc_span::GetSpan;
+                            let written = m.constraint.span().start as usize..remap.span().end as usize;
+                            CollectedType::Raw(self.source[written].to_owned())
                         }
                     },
                 };
