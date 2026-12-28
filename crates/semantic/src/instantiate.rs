@@ -147,7 +147,9 @@ pub(crate) async fn answer(
         Err(fatal) => return Err(fatal),
     };
     let answered = answer_layered(&layered, probe.as_str(), interner, reverse, &pending).await;
-    layered.release().await;
+    if !matches!(answered, Err(CallError::Timeout(_))) {
+        layered.release().await;
+    }
     match answered {
         Ok(answered) => Ok(answered),
         Err(CallError::Rejected(message)) => {
