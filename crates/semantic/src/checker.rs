@@ -1224,6 +1224,9 @@ mod tests {
         let banner_comment =
             format!("// {}\n/* {} */\nconst s = \"{}\";\n", "!".repeat(over), "()".repeat(over), "-".repeat(over));
         assert_eq!(nesting(&banner_comment), 1, "the raw bracket depth sees the balanced `()` pairs in the comment");
+        // The raw bracket depth skips nothing, so an unbalanced run in a comment is refused: the accepted price of never
+        // missing nesting that a regex, template or JSX text hid from the tracked count.
+        assert!(nesting(&format!("// {}\n", "(".repeat(over))) > MAX_NESTING);
         // An apostrophe in JSX text stops at the newline and cannot hide real nesting on the following line.
         let jsx_then_deep = format!(
             "const x = <p>Don't panic</p>;\nexport type D = {}string{};\n",

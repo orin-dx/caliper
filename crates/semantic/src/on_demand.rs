@@ -1391,7 +1391,8 @@ mod tests {
             runtime.block_on(checker.backend.take().unwrap().shutdown());
             props
         };
-        assert_eq!(answer(&["Augment"]), answer(&[]));
+        assert_eq!(answer(&[]), Vec::<String>::new(), "`Shared` is declared nowhere the program is rooted");
+        assert_eq!(answer(&["Augment"]), Vec::<String>::new());
     }
 
     /// A timed-out `tsrs` thread returns within one timeout (never double-waiting on `release`) and is detached so
