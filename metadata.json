@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZH3H313WK9SVBJBBYAZ0EP",
+  "strategy": "manual-commit",
+  "branch": "fix/input-safety-caps",
+  "checkpoints_count": 1,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 22,
+    "cache_creation_tokens": 27290,
+    "cache_read_tokens": 1913088,
+    "output_tokens": 4957,
+    "api_call_count": 11,
+    "subagent_tokens": {
+      "input_tokens": 188,
+      "cache_creation_tokens": 219607,
+      "cache_read_tokens": 16343772,
+      "output_tokens": 62285,
+      "api_call_count": 92
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 288,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 284,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "b8f244a2e6e07533d5a21b4893cd67db2df013e8"
+  ]
+}
