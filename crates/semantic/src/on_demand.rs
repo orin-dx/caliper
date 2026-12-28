@@ -68,10 +68,6 @@ const INTERACTIVE_STREAK: u32 = 4;
 /// Crashes or timeouts the checker may have before it stays down for the session.
 const MAX_RESTARTS: u32 = 3;
 
-/// Maximum number of recent component files kept in [`Live::roots`] so navigating between stories reuses the
-/// existing snapshot and its checker caches instead of re-rooting on every switch.
-const MAX_RECENT_ROOTS: usize = 32;
-
 /// What the checker may hold, in MiB, between requests, measured by its arenas: past it, it stops for the session. Its
 /// arenas reached 46 MiB over 2,000 Chakra edits and 165 MiB over 937 Chakra and MUI components (single-component
 /// programs peaked at 157 to 612 MiB in a `tsc` process); past this, it has loaded more than a story session needs.
@@ -396,11 +392,8 @@ struct Checker {
 /// A snapshot kept between requests, and what its program read.
 struct Live {
     rpc: Arc<Rpc>,
-    /// The files its program is rooted at (recent target roots plus configured ambient declaration roots).
+    /// The files its program is rooted at (the request's targets plus configured ambient declaration roots).
     roots: Vec<String>,
-    /// Recent component target files kept in this snapshot's program, oldest first, bounded to [`MAX_RECENT_ROOTS`]
-    /// (or the current request's target count when larger). Empty for the warm-up snapshot.
-    recent_targets: Vec<String>,
     /// When the files were compared with the disk, just before the snapshot was built or brought up to date.
     read_from: SystemTime,
     /// Every file the program read, as it was then; `None` until listed after the reply the snapshot built.
@@ -408,23 +401,6 @@ struct Live {
     /// Stamps from the snapshot this one was derived from, plus the files the update re-read, so [`Checker::stamp`]
     /// carries forward settled stamps without re-statting unchanged files.
     carry: Option<(SnapshotStamps, FxHashSet<Utf8PathBuf>)>,
-}
-
-/// Computes the bounded LRU working set of target roots after serving `requested` and dropping `deleted`.
-fn next_working_set(existing: &[String], requested: &[String], deleted: &[String]) -> Vec<String> {
-    let deleted: FxHashSet<&str> = deleted.iter().map(String::as_str).collect();
-    let requested_set: FxHashSet<&str> = requested.iter().map(String::as_str).collect();
-    let mut recent: Vec<String> = existing
-        .iter()
-        .filter(|file| !deleted.contains(file.as_str()) && !requested_set.contains(file.as_str()))
-        .cloned()
-        .collect();
-    recent.extend(requested.iter().cloned());
-    let limit = MAX_RECENT_ROOTS.max(requested.len());
-    if recent.len() > limit {
-        recent.drain(..recent.len() - limit);
-    }
-    recent
 }
 
 /// Whether two deduplicated root lists contain the exact same set of files, regardless of order.
@@ -543,14 +519,7 @@ impl Checker {
         match Rpc::open_in_memory(client, config.request_timeout, &options, &[(file.clone(), source)]).await {
             Ok(rpc) => {
                 self.gauges.created.fetch_add(1, Ordering::Relaxed);
-                self.live = Some(Live {
-                    rpc: Arc::new(rpc),
-                    roots: vec![file],
-                    recent_targets: Vec::new(),
-                    read_from,
-                    stamps: None,
-                    carry: None,
-                });
+                self.live = Some(Live { rpc: Arc::new(rpc), roots: vec![file], read_from, stamps: None, carry: None });
             }
             Err(error) => {
                 tracing::debug!(%error, "the warm-up snapshot was not built; the first request builds one");
@@ -649,10 +618,10 @@ impl Checker {
         }
     }
 
-    /// The snapshot to answer from, its program rooted at a bounded working set containing `target_roots` and
-    /// `ambient_roots`: the kept one reused as-is when every requested root is already in it and no file changed,
-    /// brought up to date with the files the checker was told about or newly requested, or built afresh when none is
-    /// kept, the kept one cannot be checked or updated, or a file it read changed with nobody telling the checker.
+    /// The snapshot to answer from, its program rooted at `target_roots` and `ambient_roots` alone, so an answer never
+    /// depends on the files viewed before it: the kept one reused as-is when it has those roots and no file changed,
+    /// brought up to date with the files the checker was told about or re-rooted, or built afresh when none is kept,
+    /// the kept one cannot be checked or updated, or a file it read changed with nobody telling the checker.
     async fn snapshot_for(
         &mut self,
         client: Client,
@@ -663,32 +632,26 @@ impl Checker {
         let read_from = SystemTime::now();
         let told = std::mem::take(&mut self.told);
         let mut warning = None;
+        let next_roots = program_roots(&target_roots, ambient_roots);
         if let Some(mut live) = self.live.take() {
             if let Some(stamps) = live.stamps.take() {
                 let drift = stamps::drift(&stamps, &told);
                 if drift.untold.is_empty() {
                     let reread: BTreeSet<Utf8PathBuf> = told.into_iter().chain(drift.unsure).collect();
-                    if reread.is_empty() {
-                        let next_recent = next_working_set(&live.recent_targets, &target_roots, &[]);
-                        let next_roots = program_roots(&next_recent, ambient_roots);
-                        if same_root_set(&live.roots, &next_roots) {
-                            let rpc = live.rpc.clone();
-                            let kept_roots = live.roots.clone();
-                            live.recent_targets = next_recent;
-                            live.stamps = Some(stamps);
-                            self.live = Some(live);
-                            return Ok((rpc, kept_roots, None));
-                        }
+                    if reread.is_empty() && same_root_set(&live.roots, &next_roots) {
+                        let rpc = live.rpc.clone();
+                        let kept_roots = live.roots.clone();
+                        live.stamps = Some(stamps);
+                        self.live = Some(live);
+                        return Ok((rpc, kept_roots, None));
                     }
                     let reread_set: FxHashSet<Utf8PathBuf> = reread.iter().cloned().collect();
                     let (changed, deleted): (Vec<String>, Vec<String>) = {
                         let (present, gone): (Vec<_>, Vec<_>) = reread.into_iter().partition(|file| file.exists());
                         (present.into_iter().map(String::from).collect(), gone.into_iter().map(String::from).collect())
                     };
-                    let next_recent = next_working_set(&live.recent_targets, &target_roots, &deleted);
-                    let next_roots = program_roots(&next_recent, ambient_roots);
                     let reroot = !same_root_set(&live.roots, &next_roots);
-                    let kept_roots = if reroot { next_roots } else { live.roots.clone() };
+                    let kept_roots = if reroot { next_roots.clone() } else { live.roots.clone() };
                     match live.rpc.updated(&changed, &deleted, reroot.then_some(kept_roots.as_slice())).await {
                         Ok(rpc) => {
                             live.rpc.release().await;
@@ -697,7 +660,6 @@ impl Checker {
                             self.live = Some(Live {
                                 rpc: rpc.clone(),
                                 roots: kept_roots.clone(),
-                                recent_targets: next_recent,
                                 read_from,
                                 stamps: None,
                                 carry: Some((stamps, reread_set)),
@@ -728,17 +690,10 @@ impl Checker {
             live.rpc.release().await;
         }
         let parsed = self.parsed.as_ref().ok_or_else(|| CallError::Fatal("the checker is not initialized".into()))?;
-        let roots = program_roots(&target_roots, ambient_roots);
+        let roots = next_roots;
         let rpc = Arc::new(Rpc::open_with(client, deadline, parsed, &roots, false).await?);
         self.gauges.created.fetch_add(1, Ordering::Relaxed);
-        self.live = Some(Live {
-            rpc: rpc.clone(),
-            roots: roots.clone(),
-            recent_targets: target_roots,
-            read_from,
-            stamps: None,
-            carry: None,
-        });
+        self.live = Some(Live { rpc: rpc.clone(), roots: roots.clone(), read_from, stamps: None, carry: None });
         Ok((rpc, roots, warning))
     }
 
@@ -1373,11 +1328,10 @@ mod tests {
         );
     }
 
-    /// Navigating A -> B -> A reuses the snapshot containing both roots instead of re-rooting on every switch;
-    /// deleting a cached root prunes it from the working set; and `next_working_set` bounds roots to
-    /// `MAX_RECENT_ROOTS` in LRU order.
+    /// Asking for the component the snapshot is rooted at again reuses it; asking for another re-roots it at that
+    /// component alone, so the answer does not depend on what was viewed before.
     #[test]
-    fn navigating_between_recent_files_reuses_the_snapshot_and_bounds_the_working_set() {
+    fn the_snapshot_is_reused_for_the_same_roots_and_rerooted_for_others() {
         let project = Warmed::new();
         project.write("Card.tsx", "export function Card(props: { title: string }) { return null; }\n");
         let card = || {
@@ -1400,42 +1354,44 @@ mod tests {
         runtime.block_on(checker.stamp());
         assert_eq!(props(&second), ["title"]);
         assert_eq!(gauges(&checker), (1, 1));
+        assert_eq!(checker.live.as_ref().unwrap().roots, [project.root.join("Card.tsx").to_string()]);
 
-        // Navigating back to Button and back to Card hits the existing snapshot with zero extra updates.
-        let back_to_button = runtime.block_on(checker.answer(&project.config, vec![project.button()]));
-        let back_to_card = runtime.block_on(checker.answer(&project.config, vec![card()]));
-        assert_eq!(props(&back_to_button), ["fromDep", "label"]);
-        assert_eq!(props(&back_to_card), ["title"]);
-        assert_eq!(gauges(&checker), (1, 1), "A -> B -> A -> B must not re-root");
-
-        // Deleting Card.tsx prunes it from the working set on the next update.
-        let card_path = project.root.join("Card.tsx");
-        std::fs::remove_file(&card_path).unwrap();
-        runtime.block_on(checker.take(
-            &project.config,
-            Job::Changed(SourceChange::Files(vec![card_path.clone()])),
-            &mut Queue::default(),
-        ));
-        let after_delete = runtime.block_on(checker.answer(&project.config, vec![project.button()]));
-        assert_eq!(props(&after_delete), ["fromDep", "label"]);
-        assert_eq!(checker.live.as_ref().unwrap().roots, [project.root.join("Button.tsx").to_string()]);
+        let again = runtime.block_on(checker.answer(&project.config, vec![card()]));
+        runtime.block_on(checker.stamp());
+        assert_eq!(props(&again), ["title"]);
+        assert_eq!(gauges(&checker), (1, 1), "the same roots must not re-root");
         runtime.block_on(checker.backend.take().unwrap().shutdown());
+    }
 
-        // LRU eviction bound unit check.
-        let mut recent = Vec::new();
-        for i in 0..40 {
-            recent = super::next_working_set(&recent, &[format!("/f{i}.ts")], &[]);
-        }
-        assert_eq!(recent.len(), super::MAX_RECENT_ROOTS);
-        assert_eq!(recent.first().map(String::as_str), Some("/f8.ts"));
-        assert_eq!(recent.last().map(String::as_str), Some("/f39.ts"));
-        // Touching the oldest entry moves it to MRU and protects it when a new root arrives (evicting `/f9.ts`).
-        recent = super::next_working_set(&recent, &["/f8.ts".to_string()], &[]);
-        recent = super::next_working_set(&recent, &["/f40.ts".to_string()], &[]);
-        assert_eq!(recent.len(), super::MAX_RECENT_ROOTS);
-        assert_eq!(recent.first().map(String::as_str), Some("/f10.ts"));
-        assert_eq!(recent[recent.len() - 2].as_str(), "/f8.ts");
-        assert_eq!(recent.last().map(String::as_str), Some("/f40.ts"));
+    /// An answer depends on the component asked about, not on which files were viewed before it: a `declare global`
+    /// in a component file viewed earlier must not change the answer for another component.
+    #[test]
+    fn an_answer_does_not_depend_on_the_components_viewed_before_it() {
+        let project = Warmed::new();
+        project.write(
+            "Augment.tsx",
+            "declare global { interface Shared { fromAugment?: string } }
+             export function Augment(props: { id: string }) { return null; }\n",
+        );
+        project.write("User.tsx", "export function User(props: Shared) { return null; }\n");
+        let target = |name: &str| {
+            let output =
+                extract(&PipelineOptions { src_dirs: vec![project.root.clone()], ..PipelineOptions::default() });
+            crate::targets_of(&output).into_iter().find(|target| target.display_name == name).unwrap()
+        };
+        let runtime = current_thread();
+        let answer = |before: &[&str]| {
+            let mut checker = Checker::default();
+            for name in before {
+                runtime.block_on(checker.answer(&project.config, vec![target(name)]));
+                runtime.block_on(checker.stamp());
+            }
+            let outcome = runtime.block_on(checker.answer(&project.config, vec![target("User")]));
+            let props: Vec<String> = props(&outcome).into_iter().map(str::to_string).collect();
+            runtime.block_on(checker.backend.take().unwrap().shutdown());
+            props
+        };
+        assert_eq!(answer(&["Augment"]), answer(&[]));
     }
 
     /// A timed-out `tsrs` thread returns within one timeout (never double-waiting on `release`) and is detached so
