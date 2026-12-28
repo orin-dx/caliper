@@ -1,12 +1,10 @@
-use std::borrow::Cow;
-use std::collections::BTreeMap;
 use std::io::IsTerminal;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use caliper_docgen_core::pipeline::{ComponentAnswer, PipelineOptions, WatchSession, awaits_checker};
+use caliper_docgen_core::pipeline::{CheckerAnswers, PipelineOptions, WatchSession};
 use caliper_docgen_core::types::{Diagnostic, DiagnosticCode, DiagnosticSeverity, ExtractionOutput};
 use camino::Utf8PathBuf;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -23,134 +21,28 @@ fn watch_exit_code(output: &ExtractionOutput) -> i32 {
 
 /// The checker's answers over the session's structural output (ADR 0022, ADR 0026).
 ///
-/// Every change is applied and published structurally first. The checker is asked afterwards for the components the
-/// change re-resolved, and what it answers is published as a second output, so a slow checker delays the checker's
-/// props and nothing else. A component keeps its last answer until a change re-resolves it: the structural pass names
-/// the components a file's edit reaches, and the checker reads the same imports.
+/// Every change is applied and published structurally first. The checker is asked afterwards, the components the change
+/// re-resolved first and then every other, and what it answers is published over the structural output, so a slow
+/// checker delays the checker's props and nothing else. Every answer is dropped by a change: the checker's program may
+/// reach the edited file where the structural pass does not (`CheckerAnswers`).
 pub(crate) struct Checked {
     enabled: bool,
-    held: Mutex<BTreeMap<String, ComponentAnswer>>,
-}
-
-/// What asking the checker for some components came to.
-struct Refined {
-    /// The components the checker answered for, which are now held.
-    keys: Vec<String>,
-    /// What those answers say that a person should read: warnings and errors.
-    diagnostics: Vec<Diagnostic>,
+    answers: CheckerAnswers,
 }
 
 impl Checked {
     /// Nothing is asked: the session has no checker, so its structural output is what is published.
     pub(crate) fn off() -> Self {
-        Self { enabled: false, held: Mutex::default() }
+        Self { enabled: false, answers: CheckerAnswers::default() }
     }
 
     fn on() -> Self {
-        Self { enabled: true, held: Mutex::default() }
-    }
-
-    fn held(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ComponentAnswer>> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Drops the answers for `keys`: a change re-resolved them, and until the checker answers again they stay structural.
-    fn forget(&self, keys: &[String]) {
-        let mut held = self.held();
-        for key in keys {
-            held.remove(key);
-        }
-    }
-
-    fn forget_all(&self) {
-        self.held().clear();
-    }
-
-    /// Asks the checker for `keys` and waits for it, as `extract` does. An answer that is the structural one because the
-    /// checker did not answer in time is not held, so the next change or `r` asks again. Nothing is held when a change
-    /// was applied meanwhile: the components it re-resolved are asked for after it.
-    fn refine(&self, session: &WatchSession, keys: &[String]) -> Refined {
-        let none = Refined { keys: Vec::new(), diagnostics: Vec::new() };
-        if !self.enabled || keys.is_empty() {
-            return none;
-        }
-        let revision = session.revision();
-        let answered = session.components(keys);
-        if session.revision() != revision {
-            return none;
-        }
-        let mut refined = Refined { keys: Vec::new(), diagnostics: Vec::new() };
-        let mut held = self.held();
-        for (key, answer) in keys.iter().zip(answered) {
-            let Some(answer) = answer.filter(|answer| !awaits_checker(answer)) else { continue };
-            refined.diagnostics.extend(
-                answer.diagnostics.iter().filter(|diagnostic| diagnostic.severity != DiagnosticSeverity::Info).cloned(),
-            );
-            refined.keys.push(key.clone());
-            held.insert(key.clone(), answer);
-        }
-        refined
-    }
-
-    /// `output` with each held component in place of the structural one, and the diagnostics the checker's answers
-    /// replace: what a cold `extract` with the checker publishes for the same files.
-    fn over<'a>(&self, output: &'a ExtractionOutput) -> Cow<'a, ExtractionOutput> {
-        use caliper_docgen_core::types::Superseded;
-
-        let held = self.held();
-        let answered: Vec<(&String, &ComponentAnswer)> =
-            held.iter().filter(|(key, _)| output.components.contains_key(*key)).collect();
-        if answered.is_empty() {
-            return Cow::Borrowed(output);
-        }
-        let mut merged = output.clone();
-        // A structural diagnostic about how the props' types were read goes once the checker has read them, as in the
-        // whole-project merge; one left naming no component goes with them.
-        merged.diagnostics.retain_mut(|diagnostic| {
-            if diagnostic.affects.is_empty() || diagnostic.code.superseded_by_checker() != Superseded::Yes {
-                return true;
-            }
-            diagnostic.affects.retain(|key| !held.contains_key(key));
-            !diagnostic.affects.is_empty()
-        });
-        // The checker's per-component notes, grouped as the whole-project merge groups them: "N component(s) ...",
-        // one per message and severity, naming every component it is about.
-        let mut notes: BTreeMap<(bool, String, String), Vec<String>> = BTreeMap::new();
-        for (key, answer) in answered {
-            merged.components.insert(key.clone(), answer.entry.clone());
-            for diagnostic in &answer.diagnostics {
-                match diagnostic.message.strip_prefix("1 component(s) ") {
-                    Some(rest) if diagnostic.code == DiagnosticCode::SemanticBackend => {
-                        let warns = diagnostic.severity != DiagnosticSeverity::Info;
-                        notes
-                            .entry((warns, rest.to_owned(), diagnostic.help.clone().unwrap_or_default()))
-                            .or_default()
-                            .push(key.clone());
-                    }
-                    _ => merged.diagnostics.push(diagnostic.clone()),
-                }
-            }
-        }
-        for ((warns, rest, help), keys) in notes {
-            let severity = if warns { DiagnosticSeverity::Warning } else { DiagnosticSeverity::Info };
-            let mut note = Diagnostic::new(
-                severity,
-                DiagnosticCode::SemanticBackend,
-                format!("{} component(s) {rest}", keys.len()),
-            );
-            note.help = (!help.is_empty()).then_some(help);
-            note.affects = keys;
-            merged.diagnostics.push(note);
-        }
-        Cow::Owned(merged)
+        Self { enabled: true, answers: CheckerAnswers::default() }
     }
 
     /// The session's cumulative output with the checker's answers over it.
     fn output(&self, session: &WatchSession) -> ExtractionOutput {
-        match session.current_output() {
-            Some(output) => self.over(&output).into_owned(),
-            None => session.snapshot(),
-        }
+        self.answers.output(session)
     }
 }
 
@@ -184,28 +76,36 @@ fn session_for(options: &PipelineOptions) -> (Arc<WatchSession>, Checked) {
     }
 }
 
-/// Asks the checker for `keys` and publishes the output with its answers, when it gave any: the second output of a
-/// change, after the structural one.
+/// Asks the checker for `first` and then for every other component, publishing the output with its answers after each
+/// batch that gave any: the second output of a change, after the structural one.
 fn follow_with_checker(
     session: &WatchSession,
     checked: &Checked,
-    keys: &[String],
+    first: &[String],
     quiet: bool,
     out: Option<&str>,
     exit_code: &AtomicI32,
 ) {
-    let refined = checked.refine(session, keys);
-    if refined.keys.is_empty() {
+    if !checked.enabled {
         return;
     }
-    if quiet {
-        print_error_diagnostics(&refined.diagnostics);
-    } else {
-        use owo_colors::OwoColorize;
-        println!("  {}  {}", "checker".dimmed(), refined.keys.join(", ").bold());
-        print_diagnostics(&refined.diagnostics);
-    }
-    publish(&checked.output(session), out, exit_code);
+    let ask = |keys: &[String]| {
+        let refined = checked.answers.refine(session, keys);
+        if refined.keys.is_empty() {
+            return;
+        }
+        if quiet {
+            print_error_diagnostics(&refined.diagnostics);
+        } else {
+            use owo_colors::OwoColorize;
+            println!("  {}  {}", "checker".dimmed(), refined.keys.join(", ").bold());
+            print_diagnostics(&refined.diagnostics);
+        }
+        publish(&checked.output(session), out, exit_code);
+    };
+    ask(first);
+    let rest: Vec<String> = session.component_keys().into_iter().filter(|key| !first.contains(key)).collect();
+    ask(&rest);
 }
 
 /// Builds the options, prints the banner, and runs the first extraction. Key shortcuts are advertised only when
@@ -273,10 +173,7 @@ fn start_session(
 
     let exit_code = Arc::new(AtomicI32::new(0));
     publish(&first, args.out.as_deref(), &exit_code);
-    if checked.enabled {
-        let keys: Vec<String> = first.components.keys().cloned().collect();
-        follow_with_checker(&session, &checked, &keys, quiet, args.out.as_deref(), &exit_code);
-    }
+    follow_with_checker(&session, &checked, &[], quiet, args.out.as_deref(), &exit_code);
     Ok((options, session, checked, exit_code))
 }
 
@@ -304,7 +201,7 @@ fn handle_key(
         KeyCode::Char('q') => Some(exit_code.load(Ordering::Relaxed)),
         KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(exit_code.load(Ordering::Relaxed)),
         KeyCode::Char('r') => {
-            checked.forget_all();
+            checked.answers.forget();
             let output = session.rebuild();
             if quiet {
                 print_error_diagnostics(&output.diagnostics);
@@ -313,8 +210,7 @@ fn handle_key(
                 print_diagnostics(&output.diagnostics);
             }
             publish(&output, out, exit_code);
-            let keys: Vec<String> = output.components.keys().cloned().collect();
-            follow_with_checker(session, checked, &keys, quiet, out, exit_code);
+            follow_with_checker(session, checked, &[], quiet, out, exit_code);
             None
         }
         _ => None,
@@ -441,19 +337,11 @@ fn handle_change(
     let Ok(path) = camino::Utf8PathBuf::from_path_buf(path.to_owned()) else { return };
 
     let before = session.revision();
-    // A tsconfig, `package.json` or lockfile changes every answer the checker gave; the update carries only the
-    // components whose structural props changed.
-    let rebuilds = session.is_resolution_config(&path);
     let update = session.update_file(&path);
     if update.revision == before {
         return;
     }
-    if rebuilds {
-        checked.forget_all();
-    } else {
-        checked.forget(&update.removed_keys);
-        checked.forget(&update.updated_keys);
-    }
+    checked.answers.forget();
 
     if quiet {
         print_error_diagnostics(&update.diagnostics);
@@ -472,11 +360,7 @@ fn handle_change(
     // an earlier file in the session still has an unresolved error.
     publish(&checked.output(session), out, exit_code);
 
-    let asked = match rebuilds {
-        true => session.component_keys(),
-        false => update.updated_keys,
-    };
-    follow_with_checker(session, checked, &asked, quiet, out, exit_code);
+    follow_with_checker(session, checked, &update.updated_keys, quiet, out, exit_code);
 }
 
 /// The source directories, and the tsconfigs, `package.json` files and lockfiles above them: editing one rebuilds the
@@ -642,11 +526,11 @@ mod tests {
 
         // Structural until the checker is asked: the published output is the structural one.
         assert_eq!(held(&checked.output(&session)), held(&first));
-        checked.refine(&session, &all);
+        checked.answers.refine(&session, &all);
         assert_eq!(held(&checked.output(&session)), cold(&options), "the first output");
 
-        // An edit to the file two components read: both are asked again, and `Plain`, which does not read it, keeps
-        // the answer it had.
+        // An edit to the file two components read: every component is asked again, not only the two the structural
+        // pass names.
         let types = options.src_dirs[0].join("types.ts");
         std::fs::write(
             &types,
@@ -655,10 +539,10 @@ mod tests {
         .unwrap();
         let update = session.update_file(&types);
         assert_eq!(update.updated_keys, ["Other", "Widget"]);
-        checked.forget(&update.updated_keys);
+        checked.answers.forget();
         let structural = held(&checked.output(&session));
         assert_ne!(structural, cold(&options), "between the two outputs of a change, the checker's props are missing");
-        checked.refine(&session, &update.updated_keys);
+        checked.answers.refine(&session, &session.component_keys());
         assert_eq!(held(&checked.output(&session)), cold(&options), "the output after an edit to a dependency");
 
         // An edit to a component: only it is asked.
@@ -670,15 +554,97 @@ mod tests {
         .unwrap();
         let update = session.update_file(&widget);
         assert_eq!(update.updated_keys, ["Widget"]);
-        checked.forget(&update.updated_keys);
-        checked.refine(&session, &update.updated_keys);
+        checked.answers.forget();
+        checked.answers.refine(&session, &session.component_keys());
         assert_eq!(held(&checked.output(&session)), cold(&options), "the output after an edit to a component");
 
         // A removal leaves nothing of the component behind.
         std::fs::remove_file(&widget).unwrap();
-        let update = session.update_file(&widget);
-        checked.forget(&update.removed_keys);
+        session.update_file(&widget);
+        checked.answers.forget();
+        checked.answers.refine(&session, &session.component_keys());
         assert_eq!(held(&checked.output(&session)), cold(&options), "the output after a removal");
+    }
+
+    /// Counts what the session asks of the checker it wraps.
+    struct Counting {
+        inner: Arc<caliper_docgen_semantic::OnDemand>,
+        requests: std::sync::atomic::AtomicUsize,
+        targets: std::sync::atomic::AtomicUsize,
+    }
+
+    impl caliper_docgen_core::types::semantic::SemanticProvider for Counting {
+        fn request(
+            &self,
+            targets: Vec<caliper_docgen_core::types::semantic::SemanticTarget>,
+        ) -> std::sync::mpsc::Receiver<caliper_docgen_core::types::semantic::SemanticOutcome> {
+            self.requests.fetch_add(1, Ordering::Relaxed);
+            self.targets.fetch_add(targets.len(), Ordering::Relaxed);
+            self.inner.request(targets)
+        }
+
+        fn request_at(
+            &self,
+            targets: Vec<caliper_docgen_core::types::semantic::SemanticTarget>,
+            priority: caliper_docgen_core::types::semantic::SharedPriority,
+            delivery: caliper_docgen_core::types::semantic::Delivery,
+        ) {
+            self.requests.fetch_add(1, Ordering::Relaxed);
+            self.targets.fetch_add(targets.len(), Ordering::Relaxed);
+            self.inner.request_at(targets, priority, delivery);
+        }
+
+        fn changed(&self, change: caliper_docgen_core::types::semantic::SourceChange) {
+            self.inner.changed(change);
+        }
+    }
+
+    /// `A` takes the type of a value a declaration file it references gives a module, which the structural pass does not
+    /// follow: an edit to that file does not name `A`, and the checker's answer for it must still be asked for again.
+    #[test]
+    fn an_edit_reaches_a_component_the_structural_pass_does_not_connect_to_it() {
+        let root = TempDir::new().unwrap();
+        let options = checked_project(&root);
+        let src = &options.src_dirs[0];
+        let ambient = |size: &str| format!("declare module 'virt' {{ export const value: {{ size: {size} }}; }}\n");
+        std::fs::write(src.join("ambient.d.ts"), ambient("number")).unwrap();
+        std::fs::write(
+            src.join("a.tsx"),
+            "/// <reference path=\"./ambient.d.ts\" />\nimport { value } from 'virt';\nexport function A(props: { v: typeof value }) { return null; }\n",
+        )
+        .unwrap();
+        let counting = Arc::new(Counting {
+            inner: warm_checker(&options).unwrap(),
+            requests: Default::default(),
+            targets: Default::default(),
+        });
+        let session = WatchSession::new(options.clone()).with_semantic(counting.clone(), CHECKER_WAIT);
+        let checked = Checked::on();
+        let first = session.initialize();
+        let all: Vec<String> = first.components.keys().cloned().collect();
+        checked.answers.refine(&session, &all);
+        assert_eq!(counting.requests.load(Ordering::Relaxed), all.len(), "one request per component the first time");
+
+        std::fs::write(src.join("ambient.d.ts"), ambient("string")).unwrap();
+        let update = session.update_file(&src.join("ambient.d.ts"));
+        assert!(
+            !update.updated_keys.contains(&"A".to_owned()),
+            "the structural pass must miss A: {:?}",
+            update.updated_keys
+        );
+        checked.answers.forget();
+        let before = counting.requests.load(Ordering::Relaxed);
+        checked.answers.refine(&session, &session.component_keys());
+
+        // Every component is asked again, one request each: the cost of not knowing which programs the edit reached.
+        assert_eq!(counting.requests.load(Ordering::Relaxed) - before, all.len());
+        let held_now = held(&checked.output(&session));
+        assert_eq!(held_now, cold(&options), "A's props are what a cold extract gives");
+        let output = checked.output(&session);
+        let props = serde_json::to_value(&output.components["A"]).unwrap();
+        let set = held_now["components"]["A"]["props"][0].as_str().unwrap().to_owned();
+        let prop = held_now["props"][held_now["propSets"][&set]["v"].as_str().unwrap()].clone();
+        assert_eq!(prop["type"]["fields"][0]["propType"]["kind"], "string", "A: {props}");
     }
 
     #[test]
@@ -687,7 +653,7 @@ mod tests {
         let options = checked_project(&root);
         let (session, checked) = session_for(&options);
         let first = session.initialize();
-        checked.refine(&session, &first.components.keys().cloned().collect::<Vec<_>>());
+        checked.answers.refine(&session, &first.components.keys().cloned().collect::<Vec<_>>());
         let out = root.path().join("out.json");
         let types = options.src_dirs[0].join("types.ts");
         std::fs::write(
@@ -697,7 +663,7 @@ mod tests {
         .unwrap();
 
         let update = session.update_file(&types);
-        checked.forget(&update.updated_keys);
+        checked.answers.forget();
         publish(&checked.output(&session), out.to_str(), &AtomicI32::new(0));
         let structural = std::fs::read_to_string(&out).unwrap();
         follow_with_checker(&session, &checked, &update.updated_keys, true, out.to_str(), &AtomicI32::new(0));

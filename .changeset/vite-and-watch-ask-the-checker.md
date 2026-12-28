@@ -10,8 +10,8 @@ npm/caliper-docgen-napi: minor
 - Why it matters: a prop whose type only the checker evaluates (`ReturnType<typeof make>`, `Omit` through an alias, a factory's props) was kept as written in the virtual module and in `watch --out`.
 - Structural first: every change is applied and published structurally as before; the checker's props follow as a second output once it has answered, so an edit is never held up by it. In `watch`, `--out` is rewritten twice per change and a `checker` line lists the components it answered. The plugin sends a second `caliper-docgen:update` at the same revision, which a client applies like any other.
 - Builds: `vite build` waits for the checker, so the module a build serves is its answer. If the checker cannot answer, the build keeps the structural props and warns.
-- Cost: the checker holds the project's program in memory next to the dev server or `watch`. Numbers are in `docs/gate-measurements.md`.
-- Limit: after an edit, the checker is asked again for the components the structural pass re-resolved. A component whose props reach the edited file only through a path the structural pass does not follow keeps its earlier answer until it is edited or `r` is pressed in `watch`.
+- Memory: the checker holds the project's program in memory next to the dev server or `watch`.
+- Cost: after every edit the checker is asked again for every component, the edited ones first, because the structural pass cannot say which components' checker programs the edit reached (a global declaration, a `typeof` of an imported value). The warm checker keeps its snapshot, so it is one cheap request per component; a large project pays that on each save, and `--no-checker` or `checker: false` avoids it.
 
 **Action:** to keep the structural resolver alone (faster, and it misses what only the checker evaluates), pass `--no-checker` to `watch`, or `checker: false` to `caliperDocgen({ ... })` or in `docgen.config.ts`. Nothing else changes: `checker` is the same option `extract` and the Storybook addon use.
 

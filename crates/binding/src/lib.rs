@@ -16,7 +16,7 @@ use dashmap::DashMap;
 use napi_derive::napi;
 
 use caliper_docgen_core::pipeline::{
-    PipelineOptions, WatchSession, extraction_output_to_json, incremental_update_to_json,
+    CheckerAnswers, PipelineOptions, WatchSession, extraction_output_to_json, incremental_update_to_json,
 };
 
 #[global_allocator]
@@ -56,7 +56,7 @@ static CLOSED_SESSIONS: LazyLock<Mutex<ClosedSessions>> = LazyLock::new(Default:
 static IN_FLIGHT: LazyLock<DashMap<u32, Arc<in_flight::InFlight>>> = LazyLock::new(DashMap::new);
 /// The checker's answers over each eager session with the checker on, by session id (lazy sessions answer per
 /// component instead).
-static CHECKED: LazyLock<DashMap<u32, Arc<checked::Checked>>> = LazyLock::new(DashMap::new);
+static CHECKED: LazyLock<DashMap<u32, Arc<CheckerAnswers>>> = LazyLock::new(DashMap::new);
 static NEXT_SESSION_ID: AtomicU32 = AtomicU32::new(1);
 
 /// Src-dir value that trips a simulated panic inside `create_session`'s real
@@ -139,7 +139,7 @@ fn live_session(session_id: u32) -> napi::Result<Arc<WatchSession>> {
 }
 
 /// The checker's answers over `session`'s structural output, for an eager session with the checker on.
-fn checked_over(session_id: u32, session: &WatchSession) -> Option<Arc<checked::Checked>> {
+fn checked_over(session_id: u32, session: &WatchSession) -> Option<Arc<CheckerAnswers>> {
     (!session.is_lazy() && IN_FLIGHT.contains_key(&session_id)).then(|| CHECKED.entry(session_id).or_default().clone())
 }
 
@@ -388,18 +388,14 @@ pub async fn extract_file_incremental(
             }
 
             let path = Utf8Path::new(&file_path);
-            // A tsconfig, `package.json` or lockfile changes every answer the checker gave; the update carries only
-            // the components whose structural props changed.
-            let rebuilds = session.is_resolution_config(path);
+            let before = session.revision();
             let update = session.update_file(path);
-            if let Some(checked) = checked_over(session_id, &session) {
-                match rebuilds {
-                    true => checked.forget_all(),
-                    false => {
-                        checked.forget(&update.removed_keys);
-                        checked.forget(&update.updated_keys);
-                    }
-                }
+            // A change may reach any component's checker program, not only the ones the structural pass re-resolved
+            // (a global declaration, a `typeof` of an imported value), so every answer is asked for again.
+            if update.revision != before
+                && let Some(checked) = checked_over(session_id, &session)
+            {
+                checked.forget();
             }
             incremental_update_to_json(&update).map_err(|e| napi::Error::from_reason(e.to_string()))
         }) {
@@ -581,7 +577,7 @@ pub async fn session_refine(session_id: u32) -> napi::Result<Option<String>> {
         match caliper_docgen_core::panic_guard::contain_panic("session_refine", move || {
             let session = live_session(session_id)?;
             let Some(checked) = checked_over(session_id, &session) else { return Ok(None) };
-            match checked.refine(&session) {
+            match checked::refine(&checked, &session) {
                 Some(update) => {
                     incremental_update_to_json(&update).map(Some).map_err(|e| napi::Error::from_reason(e.to_string()))
                 }
@@ -1551,7 +1547,8 @@ mod tests {
         assert_eq!(held(id, project.options()).await, project.cold(), "the first output");
         assert_eq!(session_refine(id).await.unwrap(), None, "nothing is left to ask");
 
-        // An edit to the file two components read: those two are asked again, `Plain` keeps its answer.
+        // An edit to the file two components read: every component is asked again, since the structural pass cannot say
+        // which checker programs the edit reached.
         project.write(
             "types.ts",
             "export const make = () => ({ size: 'one', unit: 'px' });\nexport type Made = ReturnType<typeof make>;\n",
@@ -1570,7 +1567,7 @@ mod tests {
         assert_ne!(held(id, project.options()).await, project.cold(), "between the two outputs of a change");
         let update: serde_json::Value =
             serde_json::from_str(&session_refine(id).await.unwrap().expect("the checker answered")).unwrap();
-        assert_eq!(update["updatedKeys"], serde_json::json!(["Other", "Widget"]));
+        assert_eq!(update["updatedKeys"], serde_json::json!(["Other", "Plain", "Widget"]));
         assert_eq!(held(id, project.options()).await, project.cold(), "the output after an edit to a dependency");
 
         // A removal leaves nothing of the component behind.
@@ -1582,6 +1579,9 @@ mod tests {
         )
         .await
         .unwrap();
+        let update: serde_json::Value =
+            serde_json::from_str(&session_refine(id).await.unwrap().expect("the checker answered")).unwrap();
+        assert_eq!(update["updatedKeys"], serde_json::json!(["Other", "Plain"]));
         assert_eq!(held(id, project.options()).await, project.cold(), "the output after a removal");
 
         let docgen: serde_json::Value =
