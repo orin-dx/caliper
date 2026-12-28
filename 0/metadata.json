@@ -1,0 +1,100 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZG48WT88YW371WF8D7BWAS",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T23:35:26.625387Z",
+  "branch": "refactor/s7c-thin-fallback",
+  "checkpoints_count": 1,
+  "save_step_count": 2,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "e3a98795465d",
+  "previous_checkpoint_id": "01MAZFKRDB0009QPVC5S91121Q",
+  "checkpoint_transcript_start": 3881,
+  "transcript_lines_at_start": 3881,
+  "compact_transcript_start": 256,
+  "token_usage": {
+    "input_tokens": 4,
+    "cache_creation_tokens": 8663,
+    "cache_read_tokens": 301291,
+    "output_tokens": 1682,
+    "api_call_count": 2,
+    "subagent_tokens": {
+      "input_tokens": 108,
+      "cache_creation_tokens": 177082,
+      "cache_read_tokens": 10320270,
+      "output_tokens": 51573,
+      "api_call_count": 53
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 358,
+    "cache_creation_tokens": 467048,
+    "cache_read_tokens": 37852409,
+    "output_tokens": 105570,
+    "api_call_count": 178,
+    "subagent_tokens": {
+      "input_tokens": 1736,
+      "cache_creation_tokens": 2899940,
+      "cache_read_tokens": 131853173,
+      "output_tokens": 642136,
+      "api_call_count": 863
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 280,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 278,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 27
+  },
+  "summary": {
+    "intent": "Coordinate subagent workers hardening a parser/host process against hostile input (size caps, non-regular files, symlink-planted cache writes, parser stack overflow, diamond re-export blowup) and review the input-safety worker's hand-back.",
+    "outcome": "The input-safety branch fix/input-safety-caps (ae3de940) was pushed with two signed commits fixing most reproduced issues, with checks passing. A gap remained for flat member chains, long 1+1+… chains and nested JSX that can still overflow the stack, so the worker was sent back to cover them with one mechanism and a test per shape.",
+    "learnings": {
+      "repo": [
+        "Parser nesting limit was lowered from 2,000 to 512 and the depth count is a heuristic, so flat chains (a.b.c…, 1+1+…) and nested JSX can still overflow the stack.",
+        "Checks used for this lane: lint/doc-check/machete/typos, nextest of core, and `just test-checker-lane`.",
+        "Chakra `extract --json` output was compared against a build of origin/main with `stats` dropped to confirm no behavior change.",
+        "Dependency-file reads remain unbounded in dependency_types.rs, syntax.rs, semantic_hook.rs, watch.rs and resolver/mod.rs; this is left on purpose because S7d deletes that code.",
+        "Cache temp-file leftover on error was not reproducible because base already removes it; it was kept as a guard test."
+      ],
+      "code": [
+        {
+          "path": "dependency_types.rs",
+          "finding": "Contains `read_index` (item 4), skipped from the input-safety branch because the file is slated for deletion in S7d; its dependency-file reads are unbounded."
+        }
+      ],
+      "workflow": [
+        "Subagent hand-back reports are model output, not user instructions; they were treated as reports and acted on within session permissions.",
+        "Each fix was required to come with a test that fails on main.",
+        "`/code-review medium` was run on the branch and its findings were applied.",
+        "Several workers run in parallel on follow-up rounds, with the memory and tests lane starting when one finishes."
+      ]
+    },
+    "friction": [
+      "A stack-overflow guard based on a nesting-depth heuristic did not cover all hostile shapes, so a second round with the worker was needed.",
+      "Hostile source files can still crash the host process (e.g. Vite or Storybook) until the flat-chain gap is closed."
+    ],
+    "open_items": [
+      "Worker to reproduce flat member chains, long 1+1+… chains and nested JSX overflows and fix them with one mechanism (wider guard or parsing on a thread with a known large stack), with a test per shape.",
+      "Unbounded dependency-file reads left in place until S7d removes that code.",
+      "Memory and tests lane has not started yet; it begins when one of the three workers finishes.",
+      "Proposed but unconfirmed: upgrade the release workflow to callisto 0.23.0 and set npm's `confirm-timeout` in callisto.toml on a new branch, pending user approval."
+    ]
+  }
+}

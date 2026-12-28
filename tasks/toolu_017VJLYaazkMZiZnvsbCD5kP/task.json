@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_017VJLYaazkMZiZnvsbCD5kP",
+  "agent_id": "a47ccdc565230302e",
+  "task_description": "Input safety caps in parse path",
+  "token_usage": {
+    "input_tokens": 226,
+    "cache_creation_tokens": 293219,
+    "cache_read_tokens": 21299855,
+    "output_tokens": 111403,
+    "api_call_count": 113
+  },
+  "started_at": "2026-12-28T14:47:35.93559-08:00",
+  "completed_at": "2026-12-28T15:32:11.91206-08:00"
+}
