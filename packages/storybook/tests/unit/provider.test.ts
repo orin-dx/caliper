@@ -157,6 +157,24 @@ describe('createDocgenProvider', () => {
     expect(linkClosed).toBe(true)
   })
 
+  it('keeps the main component and the other subcomponent documented when one subcomponent fails to resolve', async () => {
+    const fake = binding()
+    const answer = fake.sessionComponentAnswers
+    fake.sessionComponentAnswers = async (id, keys) => {
+      if (keys.includes('Button')) throw new Error('panic while resolving Button')
+      return answer(id, keys)
+    }
+    const { payload, nextCalls } = await request(fake, story('Mixed'))
+    expect(nextCalls).toBe(0)
+    expect(Object.keys(payload?.argTypes ?? {})).toEqual(['ordered'])
+    expect(Object.keys(payload?.subcomponents?.ListItem?.argTypes ?? {})).toEqual(['bullet'])
+    expect(payload?.subcomponents?.ListItem?.error).toBeUndefined()
+    expect(payload?.subcomponents?.Button?.error).toEqual({
+      name: 'No component import found',
+      message: 'Button: panic while resolving Button',
+    })
+  })
+
   it('channel() makes close() idempotent and turns post() after close() into a safe no-op', () => {
     const link = channel<ToDevServer, ToProvider>()
     expect(() => link.close?.()).not.toThrow()
