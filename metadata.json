@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAYYQWV0MT3JNVRAGN5WX3X5",
+  "strategy": "manual-commit",
+  "branch": "subagent-Lexical-Scope-Bug-Fixer-self-6434d1c9-caliper",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "crates/core/src/extractor/interface.rs",
+    "crates/core/src/extractor/mod.rs",
+    "crates/core/src/extractor/scope_tests.rs",
+    "crates/core/src/extractor/visit.rs",
+    "crates/core/src/extractor/wrapper.rs",
+    "crates/core/src/named_type_index.rs",
+    "crates/core/src/pipeline/mod.rs",
+    "crates/core/src/resolver/alias.rs",
+    "crates/core/src/resolver/callee.rs",
+    "crates/core/src/resolver/import.rs",
+    "crates/core/src/resolver/mod.rs",
+    "crates/core/src/resolver/named.rs",
+    "crates/core/src/resolver/precedence.rs",
+    "crates/core/src/resolver/primitives.rs",
+    "crates/core/src/resolver/substitute.rs",
+    "crates/core/src/resolver/template.rs",
+    "crates/core/src/types/collected.rs",
+    "docs/edge-cases.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 330005,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 11156671,
+    "output_tokens": 90419,
+    "api_call_count": 58
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
