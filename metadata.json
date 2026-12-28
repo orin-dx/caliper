@@ -1,0 +1,59 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ8N8XVKG91S339D9VR6AAH",
+  "strategy": "manual-commit",
+  "branch": "wt-578",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "crates/core/src/resolver/alias.rs",
+    "crates/core/src/resolver/chain.rs",
+    "crates/core/src/resolver/evaluate.rs",
+    "crates/core/src/resolver/extends.rs",
+    "crates/core/src/resolver/mod.rs",
+    "crates/core/src/resolver/named.rs",
+    "crates/core/src/resolver/template.rs",
+    "crates/core/src/resolver/tests.rs",
+    "crates/core/tests/local_builtin_names.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 36397,
+    "cache_read_tokens": 3053186,
+    "output_tokens": 9021,
+    "api_call_count": 13,
+    "subagent_tokens": {
+      "input_tokens": 84,
+      "cache_creation_tokens": 117256,
+      "cache_read_tokens": 4351092,
+      "output_tokens": 24305,
+      "api_call_count": 42
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 119,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 117,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "7a27accef69cac77ad89e25fb066b2b88647eeb9"
+  ]
+}

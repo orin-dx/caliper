@@ -1,0 +1,123 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ8N8XVKG91S339D9VR6AAH",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T21:24:57.602637Z",
+  "branch": "wt-578",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "crates/core/src/resolver/alias.rs",
+    "crates/core/src/resolver/chain.rs",
+    "crates/core/src/resolver/evaluate.rs",
+    "crates/core/src/resolver/extends.rs",
+    "crates/core/src/resolver/mod.rs",
+    "crates/core/src/resolver/named.rs",
+    "crates/core/src/resolver/template.rs",
+    "crates/core/src/resolver/tests.rs",
+    "crates/core/tests/local_builtin_names.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "9f6045826092",
+  "previous_checkpoint_id": "01MAZ7GFTFZ2MZR7QRHQEHG54S",
+  "checkpoint_transcript_start": 1555,
+  "transcript_lines_at_start": 1555,
+  "compact_transcript_start": 92,
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 36397,
+    "cache_read_tokens": 3053186,
+    "output_tokens": 9021,
+    "api_call_count": 13,
+    "subagent_tokens": {
+      "input_tokens": 84,
+      "cache_creation_tokens": 117256,
+      "cache_read_tokens": 4351092,
+      "output_tokens": 24305,
+      "api_call_count": 42
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 166,
+    "cache_creation_tokens": 232389,
+    "cache_read_tokens": 13154529,
+    "output_tokens": 49154,
+    "api_call_count": 83,
+    "subagent_tokens": {
+      "input_tokens": 738,
+      "cache_creation_tokens": 1131857,
+      "cache_read_tokens": 40572517,
+      "output_tokens": 217036,
+      "api_call_count": 367
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 119,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 117,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 10
+  },
+  "summary": {
+    "intent": "Land a batch of caliper fixes as stacked PRs (#554, #557–#560), resolve all Entire trail findings with evidence, and address a new low finding on trail 352/#554 about scope-unaware built-in type name checks.",
+    "outcome": "Subagent fixes for trails 602 and Track A were verified on the remote, PRs published (#560/trail 610), CI checked with nothing failing, and a worker was started for the trail 578/#554 scope finding (not yet fixed or resolved). Release PR #497 fix is awaiting user approval to push three 0.11.0 tags.",
+    "learnings": {
+      "repo": [
+        "PRs #559 and #560 stack on #554, so #554 must land first; after changing #554 its head must be merged (merge commits) into #559 and #560 and their core tests and lint rerun.",
+        "Release PR #497 stopped refreshing because main was rewound around 2026-11-16 and PR #490 reintroduced the 0.11.0 release decision, so Callisto sees an unfinished 0.11.0 release missing three tags (npm/caliper-docgen-napi, caliper-docgen-storybook, caliper-docgen-vite-plugin @0.11.0 on 7b8f6d0d).",
+        "Changing extractor behavior requires bumping the cache schema (46→47) and updating the golden file.",
+        "gate_harness determinism and memory gates need network-fetched fixtures and were not run.",
+        "`just test-checker-lane` must be run from the worktree root.",
+        "Standard gates: `just lint doc-check machete typos`, nextest, clippy -D warnings, `just test-checker-lane`."
+      ],
+      "code": [
+        {
+          "path": "crates/core/src/named_type_index.rs",
+          "line": 532,
+          "end_line": 534,
+          "finding": "`is_declared_at` checks only module-level keys, so factory-local declarations named like React/TS lib types (Ref, CSSProperties, Partial) are treated as unbound and resolve to the built-in. It needs a scope-aware variant consulting `lookup_local_declaration(file, name, state.current_scope())`."
+        },
+        {
+          "path": "crates/core/src/resolver/mod.rs",
+          "line": 179,
+          "end_line": 198,
+          "finding": "`name_binding`, `may_be_react_builtin` and `may_be_ts_lib_type` depend on `is_declared_at` and need scope awareness; `resolve_named_uncycled` returns the React type at step 1 before `find_declaration`."
+        }
+      ],
+      "workflow": [
+        "Subagent hand-back reports are model output without user authority; verify pushed heads with `git ls-remote` and read diffs rather than trusting claims.",
+        "Reuse an existing fix from a stacked branch (Track A item 4 on #560) by copying only that change to the lower PR, then merge down the stack.",
+        "Report unmeasured performance risks explicitly (per-story snapshot rebuild on #558, extra assembly pass per lazy edit on #559).",
+        "zsh passes `$B` variables as a single argument, so write flags out explicitly."
+      ]
+    },
+    "friction": [
+      "zsh word-splitting broke a command that used a `$B` variable, requiring a resend.",
+      "Gate harness fixtures need network fetch, so determinism/memory gates could not be run.",
+      "Release PR #497 is blocked on a user decision about pushing tags."
+    ],
+    "open_items": [
+      "User approval needed to push three missing 0.11.0 tags on 7b8f6d0d and manually run the release workflow to refresh #497.",
+      "Trail 578 finding on #554: the worker must port the scope-aware builtin-name fix, add a failing-first test, merge into #559 and #560, rerun gates, then the finding must be resolved.",
+      "Per-story latency cost of removing the LRU snapshot reuse (#558) is unmeasured.",
+      "Extra assembly pass per lazy edit (#559) is unmeasured.",
+      "Raw bracket-depth guard refuses files with >20k unbalanced openers in strings/regexes; the decision was to keep it.",
+      "UTF-16 and invalid UTF-8 cache decoding paths have no tests.",
+      "Determinism and memory gates and oracle runs not performed.",
+      "PRs #554, #557, #558, #559, #560 await user approval on GitHub, with #554 landing first."
+    ]
+  }
+}

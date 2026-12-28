@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_019fGuKyZALdiWhJFx3fnDfV",
+  "agent_id": "ab650a033a3529d47",
+  "task_description": "Fix trail 602 semantic findings",
+  "token_usage": {
+    "input_tokens": 94,
+    "cache_creation_tokens": 120531,
+    "cache_read_tokens": 4438195,
+    "output_tokens": 21683,
+    "api_call_count": 47
+  },
+  "started_at": "2026-12-28T12:49:31.035818-08:00",
+  "completed_at": "2026-12-28T13:04:55.722433-08:00"
+}
