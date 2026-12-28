@@ -1,5 +1,33 @@
-import { resolve } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import type { ComponentEntry, ComponentExport, Diagnostic } from 'caliper-docgen-napi'
+
+/**
+ * Resolves `path` (against `base` when given) and follows symlinks such as macOS `/var` -> `/private/var` or
+ * symlinked monorepo workspaces, falling back cleanly to `resolve` when the path does not exist on disk.
+ */
+export function canonicalPath(path: string, base?: string): string {
+  const resolved = base === undefined ? resolve(path) : resolve(base, path)
+  try {
+    // oxlint-disable-next-line node/no-sync -- path canonicalization runs in synchronous lookup methods
+    return realpathSync.native(resolved)
+  } catch {
+    let current = resolved
+    const tail: string[] = []
+    while (true) {
+      const parent = dirname(current)
+      if (parent === current) return resolved
+      tail.unshift(basename(current))
+      current = parent
+      try {
+        // oxlint-disable-next-line node/no-sync -- ancestor canonicalization runs in synchronous lookup methods
+        return join(realpathSync.native(current), ...tail)
+      } catch {
+        // Keep walking up until an existing ancestor directory is reached.
+      }
+    }
+  }
+}
 
 /** Where a component is declared, what it is called, and how its module exports it. */
 export interface ComponentRef {
@@ -9,7 +37,7 @@ export interface ComponentRef {
 }
 
 export function refOf(entry: Pick<ComponentEntry, 'filePath' | 'displayName' | 'exports'>): ComponentRef {
-  return { filePath: resolve(entry.filePath), displayName: entry.displayName, exports: entry.exports }
+  return { filePath: canonicalPath(entry.filePath), displayName: entry.displayName, exports: entry.exports }
 }
 
 /** The only key of `keys`: no key among several is the one asked for. */

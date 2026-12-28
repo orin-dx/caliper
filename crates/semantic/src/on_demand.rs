@@ -45,13 +45,13 @@ use caliper_docgen_core::types::semantic::{
 };
 use caliper_docgen_core::types::{Diagnostic, DiagnosticCode, DiagnosticSeverity};
 use camino::{Utf8Path, Utf8PathBuf};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::checker::{Backend, Client};
 use crate::rpc::{CallError, ParsedConfig, Rpc, is_declaration_file, program_roots};
-use crate::stamps::{self, Stamp};
+use crate::stamps::{self, SnapshotStamps};
 use crate::{SemanticRequest, answer_on, group_by_file, root_files};
 
 /// The file a warm-up snapshot's program is rooted at, in the project's root: held in the checker's memory, never
@@ -65,7 +65,7 @@ const UNTOLD_NAMED: usize = 5;
 /// class goes next: a waiting request goes behind at most this many picks of the classes before it.
 const INTERACTIVE_STREAK: u32 = 4;
 
-/// Crashes the checker may have before it stays down for the session.
+/// Crashes or timeouts the checker may have before it stays down for the session.
 const MAX_RESTARTS: u32 = 3;
 
 /// What the checker may hold, in MiB, between requests, measured by its arenas: past it, it stops for the session. Its
@@ -392,12 +392,24 @@ struct Checker {
 /// A snapshot kept between requests, and what its program read.
 struct Live {
     rpc: Arc<Rpc>,
-    /// The files its program is rooted at.
+    /// The files its program is rooted at (the request's targets plus configured ambient declaration roots).
     roots: Vec<String>,
     /// When the files were compared with the disk, just before the snapshot was built or brought up to date.
     read_from: SystemTime,
     /// Every file the program read, as it was then; `None` until listed after the reply the snapshot built.
-    stamps: Option<FxHashMap<Utf8PathBuf, Stamp>>,
+    stamps: Option<SnapshotStamps>,
+    /// Stamps from the snapshot this one was derived from, plus the files the update re-read, so [`Checker::stamp`]
+    /// carries forward settled stamps without re-statting unchanged files.
+    carry: Option<(SnapshotStamps, FxHashSet<Utf8PathBuf>)>,
+}
+
+/// Whether two deduplicated root lists contain the exact same set of files, regardless of order.
+fn same_root_set(a: &[String], b: &[String]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let set: FxHashSet<&str> = a.iter().map(String::as_str).collect();
+    b.iter().all(|file| set.contains(file.as_str()))
 }
 
 /// The warning an answer carries when files the snapshot read changed and the checker was not told.
@@ -494,6 +506,7 @@ impl Checker {
             Ok(parsed) => parsed.options.clone(),
             Err(error) => {
                 tracing::debug!(%error, "could not read tsconfig for warm-up; the first request retries");
+                self.recover_from(&error).await;
                 return;
             }
         };
@@ -506,10 +519,11 @@ impl Checker {
         match Rpc::open_in_memory(client, config.request_timeout, &options, &[(file.clone(), source)]).await {
             Ok(rpc) => {
                 self.gauges.created.fetch_add(1, Ordering::Relaxed);
-                self.live = Some(Live { rpc: Arc::new(rpc), roots: vec![file], read_from, stamps: None });
+                self.live = Some(Live { rpc: Arc::new(rpc), roots: vec![file], read_from, stamps: None, carry: None });
             }
             Err(error) => {
                 tracing::debug!(%error, "the warm-up snapshot was not built; the first request builds one");
+                self.recover_from(&error).await;
                 return;
             }
         }
@@ -527,6 +541,36 @@ impl Checker {
         reason
     }
 
+    /// Detaches a checker whose thread timed out and may still be blocked inside a synchronous `tsrs` call. Sends
+    /// `Stop` without waiting so this request returns at once (no double-wait on `release`) and the next request starts
+    /// a fresh backend, up to [`MAX_RESTARTS`].
+    async fn abandon_wedged(&mut self) {
+        self.live = None;
+        self.parsed = None;
+        self.told.clear();
+        if let Some(wedged) = self.backend.take() {
+            wedged.shutdown().await;
+        }
+        self.restarts += 1;
+        if self.restarts > MAX_RESTARTS {
+            self.stay_down("the checker kept timing out".to_string());
+        }
+    }
+
+    /// Recovers from a failed checker call without double-waiting on a wedged or dead thread.
+    async fn recover_from(&mut self, error: &CallError) {
+        match error {
+            CallError::Timeout(_) => self.abandon_wedged().await,
+            CallError::Fatal(_) if self.backend.as_ref().is_some_and(|backend| !backend.is_alive()) => {
+                self.live = None;
+                self.told.clear();
+            }
+            CallError::Fatal(_) | CallError::Rejected(_) | CallError::OverBudget => {
+                self.forget().await;
+            }
+        }
+    }
+
     async fn answer(&mut self, config: &OnDemandConfig, targets: Vec<SemanticTarget>) -> SemanticOutcome {
         if let Err(reason) = self.ensure(config).await {
             return SemanticOutcome::unavailable(reason);
@@ -541,26 +585,20 @@ impl Checker {
         if target_roots.is_empty() {
             return group_by_file(&request).0;
         }
-        let roots = match self.ensure_config(config).await {
-            Ok(parsed) => program_roots(&target_roots, &parsed.ambient_roots),
+        let ambient_roots = match self.ensure_config(config).await {
+            Ok(parsed) => parsed.ambient_roots.clone(),
             Err(error) => {
-                self.forget().await;
+                self.recover_from(&error).await;
                 self.served += 1;
                 return SemanticOutcome::request_failed(format!("the checker stopped answering: {error}"));
             }
         };
-        let answered = match self.snapshot_for(client, config.request_timeout, roots.clone()).await {
-            Ok((rpc, warning)) => {
-                // Converted on the checker's thread, where each request is answered in place: the answer waits for
-                // every request anyway, and none crosses a channel there and back.
-                let converted = rpc.run_on_thread(move |rpc| {
-                    let runtime =
-                        tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|error| {
-                            CallError::Fatal(format!(
-                                "could not start an async runtime on the checker's thread: {error}"
-                            ))
-                        })?;
-                    runtime.block_on(answer_on(std::slice::from_ref(&rpc), &request, &roots))
+        let answered = match self.snapshot_for(client, config.request_timeout, target_roots, &ambient_roots).await {
+            Ok((rpc, snapshot_roots, warning)) => {
+                // Converted on the checker's thread using its persistent runtime, where each request is answered in
+                // place instead of crossing a channel there and back.
+                let converted = rpc.run_on_thread(move |rpc, runtime| {
+                    runtime.block_on(answer_on(std::slice::from_ref(&rpc), &request, &snapshot_roots))
                 });
                 converted.await.and_then(|answered| answered).map(|mut outcome| {
                     outcome.diagnostics.extend(warning);
@@ -573,54 +611,74 @@ impl Checker {
         match answered {
             Ok(outcome) => outcome,
             Err(error) => {
-                self.forget().await;
+                self.recover_from(&error).await;
                 // This request failed; the backend may answer the next one, so it is not refused for every component.
                 SemanticOutcome::request_failed(format!("the checker stopped answering: {error}"))
             }
         }
     }
 
-    /// The snapshot to answer from, its program rooted at `roots`: the kept one brought up to date with the files the
-    /// checker was told about, or a fresh one when none is kept, the kept one cannot be checked or updated, or a file
-    /// it read changed with nobody telling the checker. The last comes with a warning that names the files.
+    /// The snapshot to answer from, its program rooted at `target_roots` and `ambient_roots` alone, so an answer never
+    /// depends on the files viewed before it: the kept one reused as-is when it has those roots and no file changed,
+    /// brought up to date with the files the checker was told about or re-rooted, or built afresh when none is kept,
+    /// the kept one cannot be checked or updated, or a file it read changed with nobody telling the checker.
     async fn snapshot_for(
         &mut self,
         client: Client,
         deadline: Duration,
-        roots: Vec<String>,
-    ) -> Result<(Arc<Rpc>, Option<Diagnostic>), CallError> {
+        target_roots: Vec<String>,
+        ambient_roots: &[String],
+    ) -> Result<(Arc<Rpc>, Vec<String>, Option<Diagnostic>), CallError> {
         let read_from = SystemTime::now();
         let told = std::mem::take(&mut self.told);
         let mut warning = None;
-        if let Some(live) = self.live.take() {
-            if let Some(stamps) = &live.stamps {
-                let drift = stamps::drift(stamps, &told);
+        let next_roots = program_roots(&target_roots, ambient_roots);
+        if let Some(mut live) = self.live.take() {
+            if let Some(stamps) = live.stamps.take() {
+                let drift = stamps::drift(&stamps, &told);
                 if drift.untold.is_empty() {
                     let reread: BTreeSet<Utf8PathBuf> = told.into_iter().chain(drift.unsure).collect();
-                    if reread.is_empty() && live.roots == roots {
+                    if reread.is_empty() && same_root_set(&live.roots, &next_roots) {
                         let rpc = live.rpc.clone();
+                        let kept_roots = live.roots.clone();
+                        live.stamps = Some(stamps);
                         self.live = Some(live);
-                        return Ok((rpc, None));
+                        return Ok((rpc, kept_roots, None));
                     }
+                    let reread_set: FxHashSet<Utf8PathBuf> = reread.iter().cloned().collect();
                     let (changed, deleted): (Vec<String>, Vec<String>) = {
                         let (present, gone): (Vec<_>, Vec<_>) = reread.into_iter().partition(|file| file.exists());
                         (present.into_iter().map(String::from).collect(), gone.into_iter().map(String::from).collect())
                     };
-                    let rerooted = (live.roots != roots).then_some(roots.as_slice());
-                    match live.rpc.updated(&changed, &deleted, rerooted).await {
+                    let reroot = !same_root_set(&live.roots, &next_roots);
+                    let kept_roots = if reroot { next_roots.clone() } else { live.roots.clone() };
+                    match live.rpc.updated(&changed, &deleted, reroot.then_some(kept_roots.as_slice())).await {
                         Ok(rpc) => {
                             live.rpc.release().await;
                             let rpc = Arc::new(rpc);
                             self.gauges.updated.fetch_add(1, Ordering::Relaxed);
-                            self.live = Some(Live { rpc: rpc.clone(), roots, read_from, stamps: None });
-                            return Ok((rpc, None));
+                            self.live = Some(Live {
+                                rpc: rpc.clone(),
+                                roots: kept_roots.clone(),
+                                read_from,
+                                stamps: None,
+                                carry: Some((stamps, reread_set)),
+                            });
+                            return Ok((rpc, kept_roots, None));
                         }
                         Err(CallError::Rejected(message)) => {
                             tracing::debug!(%message, "the checker could not update its snapshot; building a fresh one");
                         }
+                        Err(error @ CallError::Timeout(_)) => {
+                            // Do not call `release()` on a timed-out lane: it would wait another full timeout.
+                            return Err(error);
+                        }
                         Err(fatal) => {
-                            // The kept snapshot is no longer held anywhere else: release it before giving up on it.
-                            live.rpc.release().await;
+                            // The kept snapshot is no longer held anywhere else: release it before giving up on it,
+                            // unless the backend already died.
+                            if self.backend.as_ref().is_some_and(Backend::is_alive) {
+                                live.rpc.release().await;
+                            }
                             return Err(fatal);
                         }
                     }
@@ -632,10 +690,11 @@ impl Checker {
             live.rpc.release().await;
         }
         let parsed = self.parsed.as_ref().ok_or_else(|| CallError::Fatal("the checker is not initialized".into()))?;
+        let roots = next_roots;
         let rpc = Arc::new(Rpc::open_with(client, deadline, parsed, &roots, false).await?);
         self.gauges.created.fetch_add(1, Ordering::Relaxed);
-        self.live = Some(Live { rpc: rpc.clone(), roots, read_from, stamps: None });
-        Ok((rpc, warning))
+        self.live = Some(Live { rpc: rpc.clone(), roots: roots.clone(), read_from, stamps: None, carry: None });
+        Ok((rpc, roots, warning))
     }
 
     /// Files changed on disk: the kept snapshot reads them again at the next request, or, when anything may have
@@ -682,11 +741,16 @@ impl Checker {
             Ok(files) => {
                 // The warm-up's file is not on the disk: there is nothing to compare it with.
                 let files = files.into_iter().map(Utf8PathBuf::from).filter(|file| file.file_name() != Some(WARM_FILE));
-                live.stamps = Some(stamps::record(files.collect(), live.read_from))
+                let carry = live.carry.take();
+                let (kept, reread) = match &carry {
+                    Some((kept, reread)) => (Some(kept), reread.clone()),
+                    None => (None, FxHashSet::default()),
+                };
+                live.stamps = Some(stamps::record_carrying(files.collect(), live.read_from, kept, &reread));
             }
             Err(error) => {
                 tracing::debug!(%error, "could not list the snapshot's files; the next request builds a fresh one");
-                self.forget().await;
+                self.recover_from(&error).await;
             }
         }
     }
@@ -1262,5 +1326,138 @@ mod tests {
             drain(&mut queue),
             ["story 1", "story 2", "story 3", "next 1", "fill", "next 2", "next 3", "next 4", "next 5"]
         );
+    }
+
+    /// Asking for the component the snapshot is rooted at again reuses it; asking for another re-roots it at that
+    /// component alone, so the answer does not depend on what was viewed before.
+    #[test]
+    fn the_snapshot_is_reused_for_the_same_roots_and_rerooted_for_others() {
+        let project = Warmed::new();
+        project.write("Card.tsx", "export function Card(props: { title: string }) { return null; }\n");
+        let card = || {
+            let output =
+                extract(&PipelineOptions { src_dirs: vec![project.root.clone()], ..PipelineOptions::default() });
+            crate::targets_of(&output).into_iter().find(|target| target.display_name == "Card").unwrap()
+        };
+        let runtime = current_thread();
+        let mut checker = Checker::default();
+        let gauges = |checker: &Checker| {
+            (checker.gauges.created.load(Ordering::Relaxed), checker.gauges.updated.load(Ordering::Relaxed))
+        };
+
+        let first = runtime.block_on(checker.answer(&project.config, vec![project.button()]));
+        runtime.block_on(checker.stamp());
+        assert_eq!(props(&first), ["fromDep", "label"]);
+        assert_eq!(gauges(&checker), (1, 0));
+
+        let second = runtime.block_on(checker.answer(&project.config, vec![card()]));
+        runtime.block_on(checker.stamp());
+        assert_eq!(props(&second), ["title"]);
+        assert_eq!(gauges(&checker), (1, 1));
+        assert_eq!(checker.live.as_ref().unwrap().roots, [project.root.join("Card.tsx").to_string()]);
+
+        let again = runtime.block_on(checker.answer(&project.config, vec![card()]));
+        runtime.block_on(checker.stamp());
+        assert_eq!(props(&again), ["title"]);
+        assert_eq!(gauges(&checker), (1, 1), "the same roots must not re-root");
+        runtime.block_on(checker.backend.take().unwrap().shutdown());
+    }
+
+    /// An answer depends on the component asked about, not on which files were viewed before it: a `declare global`
+    /// in a component file viewed earlier must not change the answer for another component.
+    #[test]
+    fn an_answer_does_not_depend_on_the_components_viewed_before_it() {
+        let project = Warmed::new();
+        project.write(
+            "Augment.tsx",
+            "declare global { interface Shared { fromAugment?: string } }
+             export function Augment(props: { id: string }) { return null; }\n",
+        );
+        project.write("User.tsx", "export function User(props: Shared) { return null; }\n");
+        let target = |name: &str| {
+            let output =
+                extract(&PipelineOptions { src_dirs: vec![project.root.clone()], ..PipelineOptions::default() });
+            crate::targets_of(&output).into_iter().find(|target| target.display_name == name).unwrap()
+        };
+        let runtime = current_thread();
+        let answer = |before: &[&str]| {
+            let mut checker = Checker::default();
+            for name in before {
+                runtime.block_on(checker.answer(&project.config, vec![target(name)]));
+                runtime.block_on(checker.stamp());
+            }
+            let outcome = runtime.block_on(checker.answer(&project.config, vec![target("User")]));
+            let props: Vec<String> = props(&outcome).into_iter().map(str::to_string).collect();
+            runtime.block_on(checker.backend.take().unwrap().shutdown());
+            props
+        };
+        assert_eq!(answer(&[]), Vec::<String>::new(), "`Shared` is declared nowhere the program is rooted");
+        assert_eq!(answer(&["Augment"]), Vec::<String>::new());
+    }
+
+    /// A timed-out `tsrs` thread returns within one timeout (never double-waiting on `release`) and is detached so
+    /// subsequent requests start a fresh backend and succeed even while the wedged thread remains blocked.
+    #[test]
+    fn a_timed_out_backend_does_not_double_wait_or_wedge_subsequent_requests() {
+        use crate::checker::{Backend, Failure, Served};
+
+        struct Wedged {
+            gate: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+        }
+
+        impl Served for Wedged {
+            fn handle(&self, method: &str, _params: &[u8]) -> Result<String, Failure> {
+                match method {
+                    "initialize" => Ok("null".to_string()),
+                    "parseConfigFile" => Ok(r#"{"options":{"strict":true},"fileNames":[]}"#.to_string()),
+                    "createSnapshot" => Ok(r#"{"snapshot":1,"projects":[{"id":"p1"}]}"#.to_string()),
+                    // Block until the test drops the gate sender, simulating a permanently hung tsrs call.
+                    _ => {
+                        self.gate.lock().unwrap().recv().ok();
+                        Ok("null".to_string())
+                    }
+                }
+            }
+
+            fn discard(&self, _method: &str, _answer: &str) {}
+            fn close(&self) {}
+        }
+
+        let project = Warmed::new();
+        let runtime = current_thread();
+        let (unblock, held) = std::sync::mpsc::channel();
+        let wedged = Backend::spawn(1, move || Wedged { gate: std::sync::Mutex::new(held) }).unwrap();
+
+        let mut short_config = project.config.clone();
+        short_config.request_timeout = Duration::from_millis(80);
+        let mut checker = Checker { backend: Some(wedged), ..Checker::default() };
+
+        let started = std::time::Instant::now();
+        let timed_out = runtime.block_on(checker.answer(&short_config, vec![project.button()]));
+        let elapsed = started.elapsed();
+
+        assert!(timed_out.unavailable.is_some(), "{timed_out:?}");
+        assert!(
+            timed_out.diagnostics.iter().any(|d| d.message.contains("timed out")),
+            "expected timeout diagnostic: {:?}",
+            timed_out.diagnostics
+        );
+        // Must complete in ~1x timeout (80ms), NOT 2x timeout (160ms) from a blocking `release()` call.
+        assert!(
+            elapsed < Duration::from_millis(145),
+            "timeout waited {elapsed:?} (expected single timeout, not 2x double-wait)"
+        );
+        assert!(checker.backend.is_none(), "wedged backend must be detached immediately");
+        assert_eq!(checker.restarts, 1);
+
+        // Even while the old wedged thread is STILL blocked (`unblock` held open), the next request starts a fresh
+        // real backend and succeeds cleanly.
+        let recovered = runtime.block_on(checker.answer(&project.config, vec![project.button()]));
+        assert_eq!(recovered.diagnostics, []);
+        assert_eq!(props(&recovered), ["fromDep", "label"]);
+        assert!(checker.backend.is_some());
+
+        drop(unblock);
+        runtime.block_on(checker.backend.take().unwrap().shutdown());
     }
 }

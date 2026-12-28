@@ -3,7 +3,8 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { createServer, parseAst } from 'vite'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { jsonExpression } from '../../src/docgen-info.js'
+import { ComponentFiles, jsonExpression, resolveDocgenTarget } from '../../src/docgen-info.js'
+import { createRelativizer, relativizePath } from '../../src/paths.js'
 import { SUPPORTED_SCHEMA_VERSION } from '../../src/schema.js'
 
 const SNAPSHOT = JSON.stringify({
@@ -15,6 +16,26 @@ const SNAPSHOT = JSON.stringify({
       exports: [{ name: 'Button', members: [] }],
     },
   },
+  props: {},
+  propSets: {},
+  nameLists: {},
+  enums: {},
+  diagnostics: [],
+  stats: {},
+})
+
+const RELATIVIZED_SNAPSHOT = JSON.stringify({
+  schemaVersion: SUPPORTED_SCHEMA_VERSION,
+  components: {
+    Button: {
+      displayName: 'Button',
+      filePath: 'src/Button.tsx',
+      exports: [{ name: 'Button', members: [] }],
+    },
+  },
+  props: {},
+  propSets: {},
+  nameLists: {},
   enums: {},
   diagnostics: [],
   stats: {},
@@ -112,9 +133,10 @@ describe('caliperDocgen', () => {
   // ── load ───────────────────────────────────────────────────────────────────
 
   describe('load', () => {
-    it("serves the session's current output", async () => {
+    it("serves the session's current output with relativized paths", async () => {
       const code = await (plugin.load as Function).call(pluginContext(), '\0virtual:caliper-docgen')
-      expect(code).toBe(`export default ${jsonExpression(SNAPSHOT)}`)
+      expect(code).toBe(`export default ${jsonExpression(RELATIVIZED_SNAPSHOT)}`)
+      expect(code).not.toContain('/project/')
       expect(napi.initializeSession).toHaveBeenCalledWith(42, expect.objectContaining({ srcDirs: ['/project/src'] }))
     })
 
@@ -184,7 +206,45 @@ describe('caliperDocgen', () => {
   // ── configureServer ────────────────────────────────────────────────────────
 
   describe('configureServer', () => {
-    it('runs the cold extraction and announces it', async () => {
+    it('runs the cold extraction and announces components with schema v8 tables', async () => {
+      const richSnapshot = JSON.stringify({
+        schemaVersion: SUPPORTED_SCHEMA_VERSION,
+        components: {
+          Button: {
+            displayName: 'Button',
+            filePath: '/project/src/Button.tsx',
+            props: ['ps1'],
+            inheritance: [
+              {
+                typeName: 'BaseProps',
+                fileName: '/project/src/types.ts',
+                omitted: 'nl1',
+                htmlElement: null,
+                totalProps: 1,
+              },
+            ],
+            exports: [{ name: 'Button', members: [] }],
+          },
+        },
+        props: {
+          p1: {
+            name: 'label',
+            type: { kind: 'string' },
+            required: true,
+            defaultValue: null,
+            description: '',
+            tags: {},
+            parent: { name: 'ButtonProps', fileName: '/project/src/Button.tsx' },
+            declarations: [{ name: 'ButtonProps', fileName: '/project/src/Button.tsx' }],
+          },
+        },
+        propSets: { ps1: { label: 'p1' } },
+        nameLists: { nl1: ['className'] },
+        enums: {},
+        diagnostics: [],
+        stats: {},
+      })
+      ;(napi.initializeSession as any).mockResolvedValueOnce(richSnapshot)
       const send = vi.fn()
       ;(plugin.configureServer as Function)(server({ send }))
       await vi.waitUntil(() => send.mock.calls.length > 0)
@@ -193,10 +253,34 @@ describe('caliperDocgen', () => {
         components: {
           Button: {
             displayName: 'Button',
-            filePath: '/project/src/Button.tsx',
+            filePath: 'src/Button.tsx',
+            props: ['ps1'],
+            inheritance: [
+              {
+                typeName: 'BaseProps',
+                fileName: 'src/types.ts',
+                omitted: 'nl1',
+                htmlElement: null,
+                totalProps: 1,
+              },
+            ],
             exports: [{ name: 'Button', members: [] }],
           },
         },
+        props: {
+          p1: {
+            name: 'label',
+            type: { kind: 'string' },
+            required: true,
+            defaultValue: null,
+            description: '',
+            tags: {},
+            parent: { name: 'ButtonProps', fileName: 'src/Button.tsx' },
+            declarations: [{ name: 'ButtonProps', fileName: 'src/Button.tsx' }],
+          },
+        },
+        propSets: { ps1: { label: 'p1' } },
+        nameLists: { nl1: ['className'] },
       })
     })
 
@@ -249,7 +333,7 @@ describe('caliperDocgen', () => {
           stats: {},
         })
       })
-      ;(napi.sessionDocgenInfo as any).mockImplementation((id: number, keys: string[]) => {
+      ;(napi.sessionDocgenInfo as any).mockImplementation(async (id: number, keys: string[]) => {
         if (!liveSessions.has(id)) throw new Error('unknown or closed session')
         return JSON.stringify(
           Object.fromEntries(
@@ -290,7 +374,7 @@ describe('caliperDocgen', () => {
         ;(napi.createSession as any).mockReturnValue(42)
         ;(napi.closeSession as any).mockImplementation(() => {})
         ;(napi.resolutionConfigFiles as any).mockImplementation(() => ['/project/tsconfig.json'])
-        ;(napi.sessionDocgenInfo as any).mockImplementation(() => '{}')
+        ;(napi.sessionDocgenInfo as any).mockImplementation(async () => '{}')
       }
     })
   })
@@ -336,16 +420,16 @@ describe('caliperDocgen', () => {
       )
     })
 
-    it('sends the keyed update over HMR', async () => {
+    it('sends the keyed update over HMR with relativized paths', async () => {
       ;(napi.extractFileIncremental as any).mockResolvedValueOnce(update(2, ['Panel'], ['Card']))
       const ctx = clientEnv()
       await (plugin.hotUpdate as Function).call(ctx, makeOpts('/project/src/Card.tsx'))
       expect(sentUpdates(ctx)).toEqual([
         {
-          file: '/project/src/Card.tsx',
+          file: 'src/Card.tsx',
           revision: 2,
           updatedKeys: ['Panel'],
-          updatedComponents: [component('Panel')],
+          updatedComponents: [{ ...component('Panel'), filePath: 'src/Panel.tsx' }],
           props: {},
           propSets: {},
           nameLists: {},
@@ -401,15 +485,19 @@ describe('caliperDocgen', () => {
       expect(napi.extractFileIncremental).not.toHaveBeenCalled()
     })
 
-    // A project's own .d.ts declarations can affect prop resolution for components declared elsewhere.
-    it('treats a .d.ts file inside srcDirs as a valid extraction target', async () => {
-      await (plugin.hotUpdate as Function).call(clientEnv(), makeOpts('/project/src/types.d.ts'))
-      expect(napi.extractFileIncremental).toHaveBeenCalledWith(
-        '/project/src/types.d.ts',
-        42,
-        expect.objectContaining({ srcDirs: ['/project/src'] }),
-      )
-    })
+    // A project's own .d.ts declarations and .mts/.cts modules can affect prop resolution for components declared elsewhere.
+    it.each(['types.d.ts', 'util.mts', 'util.cts', 'types.d.mts'])(
+      'treats %s inside srcDirs as a valid extraction target',
+      async (fileName) => {
+        const target = `/project/src/${fileName}`
+        await (plugin.hotUpdate as Function).call(clientEnv(), makeOpts(target))
+        expect(napi.extractFileIncremental).toHaveBeenCalledWith(
+          target,
+          42,
+          expect.objectContaining({ srcDirs: ['/project/src'] }),
+        )
+      },
+    )
 
     it('skips files in a sibling directory that shares the srcDir prefix', async () => {
       await (plugin.hotUpdate as Function).call(clientEnv(), makeOpts('/project/src-generated/Button.tsx'))
@@ -543,7 +631,7 @@ describe('caliperDocgen', () => {
     const transform = (code: string, id: string) => (plugin.transform as any).handler.call(pluginContext(), code, id)
 
     beforeEach(async () => {
-      ;(napi.sessionDocgenInfo as any).mockImplementation((_id: number, keys: string[]) =>
+      ;(napi.sessionDocgenInfo as any).mockImplementation(async (_id: number, keys: string[]) =>
         JSON.stringify(Object.fromEntries(keys.map((key) => [key, doc(key)]))),
       )
       plugin = caliperDocgen({ srcDirs: ['src'], injectDocgenInfo: true })
@@ -630,7 +718,7 @@ describe('caliperDocgen', () => {
         stats: {},
       })
       ;(napi.initializeSession as any).mockResolvedValueOnce(renamedSnapshot)
-      ;(napi.sessionDocgenInfo as any).mockReturnValueOnce(JSON.stringify({ PublicButton: doc('PublicButton') }))
+      ;(napi.sessionDocgenInfo as any).mockResolvedValueOnce(JSON.stringify({ PublicButton: doc('PublicButton') }))
 
       const p = caliperDocgen({ srcDirs: ['src'], injectDocgenInfo: true })
       ;(p.configResolved as Function)({ root: '/project', command: 'build' })
@@ -668,7 +756,7 @@ describe('caliperDocgen', () => {
         stats: {},
       })
       ;(napi.initializeSession as any).mockResolvedValueOnce(aliasedSnapshot)
-      ;(napi.sessionDocgenInfo as any).mockReturnValueOnce(JSON.stringify({ Card: doc('Card') }))
+      ;(napi.sessionDocgenInfo as any).mockResolvedValueOnce(JSON.stringify({ Card: doc('Card') }))
 
       const p = caliperDocgen({ srcDirs: ['src'], injectDocgenInfo: true })
       ;(p.configResolved as Function)({ root: '/project', command: 'build' })
@@ -706,7 +794,7 @@ describe('caliperDocgen', () => {
         stats: {},
       })
       ;(napi.initializeSession as any).mockResolvedValueOnce(menuSnapshot)
-      ;(napi.sessionDocgenInfo as any).mockReturnValueOnce(
+      ;(napi.sessionDocgenInfo as any).mockResolvedValueOnce(
         JSON.stringify({ Menu: doc('PublicMenu'), Item: doc('PublicMenu.Item') }),
       )
 
@@ -738,7 +826,7 @@ describe('caliperDocgen', () => {
         stats: {},
       })
       ;(napi.initializeSession as any).mockResolvedValueOnce(unexportedSnapshot)
-      ;(napi.sessionDocgenInfo as any).mockReturnValueOnce(JSON.stringify({ PublicButton: doc('PublicButton') }))
+      ;(napi.sessionDocgenInfo as any).mockResolvedValueOnce(JSON.stringify({ PublicButton: doc('PublicButton') }))
 
       const p = caliperDocgen({ srcDirs: ['src'], injectDocgenInfo: true })
       ;(p.configResolved as Function)({ root: '/project', command: 'build' })
@@ -753,13 +841,161 @@ describe('caliperDocgen', () => {
       const protoDoc = JSON.parse(
         '{"displayName":"Button","description":"","props":{"__proto__":{"name":"__proto__","type":{"name":"string"},"required":false,"defaultValue":null,"description":"","parent":null}},"methods":[],"tags":{},"composes":[]}',
       )
-      ;(napi.sessionDocgenInfo as any).mockReturnValueOnce(JSON.stringify({ Button: protoDoc }))
+      ;(napi.sessionDocgenInfo as any).mockResolvedValueOnce(JSON.stringify({ Button: protoDoc }))
 
       const transformed = await transform('export function Button() {}', '/project/src/Button.tsx')
       const mod = await import(`data:text/javascript,${encodeURIComponent(transformed.code)}`)
       expect(Object.keys(mod.Button.__docgenInfo.props)).toEqual(['__proto__'])
       expect(Object.hasOwn(mod.Button.__docgenInfo.props, '__proto__')).toBe(true)
       expect(Object.getPrototypeOf(mod.Button.__docgenInfo.props)).toBe(Object.prototype)
+    })
+
+    it('relativizes parent.fileName in injected __docgenInfo and escapes </script> sequences', async () => {
+      const dangerousDoc = {
+        displayName: 'Button',
+        description: '</script><script>alert(1)</script>\u2028\u2029',
+        props: {
+          label: {
+            name: 'label',
+            type: { name: 'string' },
+            required: true,
+            defaultValue: null,
+            description: 'Uses <Button> & </script>',
+            parent: { name: 'ButtonProps', fileName: '/project/src/Button.tsx' },
+          },
+        },
+        methods: [],
+        tags: {},
+        composes: [],
+      }
+      ;(napi.sessionDocgenInfo as any).mockResolvedValueOnce(JSON.stringify({ Button: dangerousDoc }))
+
+      const transformed = await transform('export function Button() {}', '/project/src/Button.tsx')
+      expect(transformed.code).not.toContain('</script>')
+      expect(transformed.code).not.toContain('\u2028')
+      expect(transformed.code).not.toContain('\u2029')
+      expect(transformed.code).not.toContain('/project/')
+
+      const mod = await import(`data:text/javascript,${encodeURIComponent(transformed.code)}`)
+      expect(mod.Button.__docgenInfo).toEqual({
+        ...dangerousDoc,
+        props: {
+          label: {
+            ...dangerousDoc.props.label,
+            parent: { name: 'ButtonProps', fileName: 'src/Button.tsx' },
+          },
+        },
+      })
+    })
+
+    it('rejects __proto__, prototype, and constructor members in resolveDocgenTarget', () => {
+      const bindings = new Map([['Menu', 'Menu']])
+      for (const bad of ['__proto__', 'prototype', 'constructor']) {
+        expect(resolveDocgenTarget([{ name: 'Menu', members: [bad] }], bindings)).toBeUndefined()
+        expect(resolveDocgenTarget([{ name: 'Menu', members: ['Item', bad] }], bindings)).toBeUndefined()
+      }
+      expect(
+        resolveDocgenTarget(
+          [
+            { name: 'Menu', members: ['__proto__'] },
+            { name: 'Menu', members: ['Item'] },
+          ],
+          bindings,
+        ),
+      ).toBe('Menu.Item')
+    })
+
+    it('escapes </script>, <, >, U+2028, and U+2029 in bracketed resolveDocgenTarget members', () => {
+      const bindings = new Map([['Menu', 'Menu']])
+      const member = '</script><img src=x>\u2028\u2029'
+      const target = resolveDocgenTarget([{ name: 'Menu', members: [member] }], bindings)
+      expect(target).toBe(String.raw`Menu["\u003c/script\u003e\u003cimg src=x\u003e\u2028\u2029"]`)
+      expect(target).not.toContain('</script>')
+      expect(target).not.toContain('\u2028')
+      expect(target).not.toContain('\u2029')
+      const obj = { [member]: {} as Record<string, unknown> }
+      new Function('Menu', `${target}.__docgenInfo = { ok: true }`)(obj)
+      expect(obj[member].__docgenInfo).toEqual({ ok: true })
+    })
+
+    it('leaves already-relative paths untouched even when process.cwd() differs from root', () => {
+      // `package.json` exists in process.cwd() (`packages/vite-plugin`), which differs from `/other/root`.
+      expect(relativizePath('package.json', '/other/root')).toBe('package.json')
+      expect(relativizePath('./src/Button.tsx', '/other/root')).toBe('src/Button.tsx')
+      const relativize = createRelativizer('/other/root')
+      expect(relativize('package.json')).toBe('package.json')
+      expect(relativize('/other/root/src/Button.tsx')).toBe('src/Button.tsx')
+      expect(relativize('/other/root/src/Button.tsx')).toBe('src/Button.tsx')
+    })
+
+    it('indexes and updates ComponentFiles by file in O(1), including moves and removals', () => {
+      const files = new ComponentFiles()
+      files.index(JSON.parse(SNAPSHOT))
+      expect(files.keysIn('/project/src/Button.tsx')).toEqual(['Button'])
+      expect(files.keysIn('/project/src/Other.tsx')).toEqual([])
+
+      // Move Button to another file and add Card.
+      files.apply({
+        ...JSON.parse(update(2, ['Button', 'Card'])),
+        updatedComponents: [{ ...component('Button'), filePath: '/project/src/MovedButton.tsx' }, component('Card')],
+      })
+      expect(files.keysIn('/project/src/Button.tsx')).toEqual([])
+      expect(files.keysIn('/project/src/MovedButton.tsx')).toEqual(['Button'])
+      expect(files.keysIn('/project/src/Card.tsx')).toEqual(['Card'])
+
+      // Remove Card.
+      files.apply(JSON.parse(update(3, [], ['Card'])))
+      expect(files.keysIn('/project/src/Card.tsx')).toEqual([])
+    })
+
+    it('canonicalizes symlinked roots and files so hotUpdate and transform match', async () => {
+      const base = fs.mkdtempSync(path.join(os.tmpdir(), 'caliper-symlink-'))
+      const rawRealRoot = path.join(base, 'real-project')
+      const symlinkRoot = path.join(base, 'link-project')
+      try {
+        fs.mkdirSync(path.join(rawRealRoot, 'src'), { recursive: true })
+        const realRoot = fs.realpathSync(rawRealRoot)
+        const realButton = path.join(realRoot, 'src', 'Button.tsx')
+        fs.writeFileSync(realButton, 'export function Button() {}\n')
+        fs.symlinkSync(realRoot, symlinkRoot)
+
+        ;(napi.initializeSession as any).mockResolvedValueOnce(
+          JSON.stringify({
+            schemaVersion: SUPPORTED_SCHEMA_VERSION,
+            components: {
+              Button: {
+                displayName: 'Button',
+                filePath: realButton,
+                exports: [{ name: 'Button', members: [] }],
+              },
+            },
+            props: {},
+            propSets: {},
+            nameLists: {},
+            enums: {},
+            diagnostics: [],
+            stats: {},
+          }),
+        )
+        ;(napi.sessionDocgenInfo as any).mockResolvedValueOnce(JSON.stringify({ Button: doc('Button') }))
+
+        const p = caliperDocgen({ srcDirs: ['src'], injectDocgenInfo: true })
+        ;(p.configResolved as Function)({ root: symlinkRoot, command: 'build' })
+        await (p.buildStart as Function).call(pluginContext())
+
+        const linkedButton = path.join(symlinkRoot, 'src', 'Button.tsx')
+        const transformed = await (p.transform as any).handler.call(
+          pluginContext(),
+          'export function Button() {}',
+          linkedButton,
+        )
+        expect(transformed).toEqual({
+          code: `export function Button() {}\n${assignment('Button')}\n`,
+          map: null,
+        })
+      } finally {
+        fs.rmSync(base, { recursive: true, force: true })
+      }
     })
   })
 
@@ -822,7 +1058,7 @@ describe('caliperDocgen', () => {
       ])
       expect(napi.initializeSession).toHaveBeenCalledTimes(1)
       const code = await (p.load as Function).call(pluginContext(), '\0virtual:caliper-docgen')
-      expect(code).toBe(`export default ${jsonExpression(SNAPSHOT)}`)
+      expect(code).toBe(`export default ${jsonExpression(RELATIVIZED_SNAPSHOT)}`)
     })
   })
 

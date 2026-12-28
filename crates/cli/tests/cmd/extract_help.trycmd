@@ -55,7 +55,7 @@ Options:
           Suppress all non-error output
 
       --config <CONFIG>
-          Path to docgen.config.ts
+          Path to docgen.config.ts or docgen.config.json
 
   -j, --json
           Machine-readable JSON output: the canonical schema, compact, always to
@@ -66,6 +66,9 @@ Options:
           Load the type declarations props reference from installed packages (on
           by default; this flag turns it back on over a config that sets
           `loadDependencies: false`)
+
+      --no-config
+          Skip config file discovery and loading
 
       --no-load-dependencies
           Do not load the type declarations props reference from installed
@@ -85,10 +88,10 @@ Options:
           - none:         List every prop
 
       --no-checker
-          Do not ask the built-in TypeScript checker (`tsrs`): the structural
-          resolver answers alone, as it does wherever the checker cannot. By
-          default every component's props come from the checker, all in one
-          program, waited for
+          Do not ask the built-in TypeScript checker: the structural resolver
+          answers alone, as it does wherever the checker cannot. By default
+          every component's props come from the checker, all in one program,
+          waited for
 
       --semantic-timeout-ms <SEMANTIC_TIMEOUT_MS>
           How long the checker may take to start or to answer any one request,

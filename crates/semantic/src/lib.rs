@@ -216,7 +216,7 @@ pub fn resolve_cached_early(
     let file = cache_dir.join(kept::FILE);
     let key = kept::request_key(&request);
     let started = std::time::Instant::now();
-    if let Some(outcome) = kept::load(&file, key) {
+    if let Some(outcome) = kept::load(&file, key, &request.project_root, request.tsconfig.as_deref()) {
         discard(early);
         tracing::debug!(ms = started.elapsed().as_millis() as u64, "the checker's kept answer still holds");
         return outcome;
@@ -588,12 +588,14 @@ async fn answer_opened(
     );
     let answered = answer_lanes(&programs, request, files, lanes).await;
     match request.teardown {
-        Teardown::Session => {
+        Teardown::Session if !matches!(answered, Err(CallError::Timeout(_))) => {
             if let Some(first) = programs.first() {
                 first.release().await;
             }
             lanes.release_beside(&programs).await;
         }
+        // A timed-out lane may still be blocked inside the checker, and the caller shuts down the checker next anyway.
+        Teardown::Session => {}
         // The checker's shutdown, next, takes the snapshot down with it.
         Teardown::OneShot => std::mem::forget(programs),
     }

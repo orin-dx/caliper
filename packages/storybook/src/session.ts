@@ -1,9 +1,10 @@
-import { dirname, resolve } from 'node:path'
+import { dirname } from 'node:path'
 import type * as Napi from 'caliper-docgen-napi'
 import type { Diagnostic, IncrementalUpdate, RdtComponentDoc, SessionIndex } from 'caliper-docgen-napi'
 import { toNapiOptions, type SessionOptions } from './options.js'
 import {
   buildLookups,
+  canonicalPath,
   exportKey,
   incompleteMessages,
   only,
@@ -55,18 +56,15 @@ interface Answer {
 }
 
 /**
- * One watch session over the source directories, created on first use. Storybook gives no file events to a docgen
- * worker, so `fresh()` has the native session compare every source file's mtime and size with the last look and apply
- * the changed ones before a request is answered: an answer never trails a saved edit. The session holds the props and
- * decides each answer; this class holds only where each component lives. A lazy session (the default) resolves a
- * component when `documentation` asks, and holds no answers.
+ * One watch session over the source directories, created on first use. `fresh()` asks the native session to check
+ * file mtime/size and apply changes before answering; a lazy session (the default) resolves components on demand.
  */
 export class DocgenSession {
   private readonly components = new Map<string, ComponentRef>()
-  /** Rebuilt from `components` on the first lookup after it changes. */
   private index: Lookups | undefined
   private sessionId: number | undefined
   private ready: Promise<void> | undefined
+  private closed = false
   private checking: Promise<void> | undefined
   private queued: Promise<void> | undefined
   private latestRevision = 0
@@ -78,7 +76,6 @@ export class DocgenSession {
     this.napi = napi
   }
 
-  /** The revision of the files the session last looked at; it rises with every look that found a change. */
   get revision(): number {
     return this.latestRevision
   }
@@ -96,7 +93,6 @@ export class DocgenSession {
     await this.reindex()
   }
 
-  /** Reads where every component is declared. */
   private async reindex(): Promise<void> {
     const json = await this.napi.initializeSessionIndex(this.sessionId!, this.napiOptions())
     const output = assertSchemaVersion(JSON.parse(json) as SessionIndex, 'session index')
@@ -122,8 +118,6 @@ export class DocgenSession {
     const json = await this.napi.ensureFresh(this.sessionId!)
     const update = assertSchemaVersion(JSON.parse(json) as IncrementalUpdate, 'update')
     if (this.lazy) {
-      // A lazy update names the keys an edit can change but carries no component to place them, so look again at where
-      // the components are; resolving none of them, that costs a parse-level listing.
       if (update.revision > this.latestRevision) {
         this.latestRevision = update.revision
         if (update.updatedKeys.length > 0 || update.removedKeys.length > 0) await this.reindex()
@@ -133,19 +127,13 @@ export class DocgenSession {
     this.apply(update)
   }
 
-  /**
-   * Resolves once the session holds every edit saved before the call. Concurrent callers share one look at the
-   * files; a caller arriving while a look is under way waits for it and then takes its own, since that look may
-   * have started before the caller's edit.
-   */
   async fresh(): Promise<void> {
+    if (this.closed) throw new Error('the docgen session is closed')
     this.ready ??= this.initialize()
     const attempt = this.ready
     try {
       await attempt
     } catch (error) {
-      // A failed start is not kept: the next request starts again, with nothing left over from this attempt. Of
-      // several callers that shared it, the first to see it fail clears it.
       if (this.ready === attempt) {
         this.ready = undefined
         this.discard()
@@ -157,7 +145,6 @@ export class DocgenSession {
     return this.queued
   }
 
-  /** Releases the native session a failed start created, if it got that far. */
   private discard(): void {
     if (this.sessionId === undefined) return
     try {
@@ -178,7 +165,6 @@ export class DocgenSession {
     return this.look()
   }
 
-  /** Starts a look and publishes it in `checking` before yielding, so a caller arriving next sees it. */
   private async look(): Promise<void> {
     const look = this.check()
     this.checking = look
@@ -198,7 +184,7 @@ export class DocgenSession {
    * the sub-component reached through them (`Menu.Item` beside `export default Menu` is `default`, `['Item']`).
    */
   keyOfExport(path: string, exportName: string, members: readonly string[] = []): string | undefined {
-    const at = exportKey(resolve(path), exportName, members)
+    const at = exportKey(canonicalPath(path), exportName, members)
     return only(this.lookups().byExport.get(at))
   }
 
@@ -217,7 +203,7 @@ export class DocgenSession {
   resolveExport(path: string, exportName: string, importedAs?: string): string | undefined {
     const key = this.keyOf(path, exportName)
     if (key || exportName !== 'default' || importedAs === undefined) return key
-    const inFile = this.lookups().byFile.get(resolve(path))
+    const inFile = this.lookups().byFile.get(canonicalPath(path))
     return only(inFile?.filter((each) => this.components.get(each)?.displayName === importedAs))
   }
 
@@ -229,34 +215,56 @@ export class DocgenSession {
     const names = [namespace.localName, namespace.exportName]
     const matches = [...new Set(names.flatMap((name) => byName.get(`${name}.${property}`) ?? []))]
     if (matches.length <= 1) return matches[0]
-    const dir = dirname(resolve(near))
+    const dir = dirname(canonicalPath(near))
     const beside = matches.filter((key) => dirname(this.components.get(key)?.filePath ?? '') === dir)
     return beside.length === 1 ? beside[0] : undefined
   }
 
   /** The display names of the components in `path`, to say what a failed lookup had to choose from. */
   namesIn(path: string): string[] {
-    const keys = this.lookups().byFile.get(resolve(path)) ?? []
+    const keys = this.lookups().byFile.get(canonicalPath(path)) ?? []
     return keys.flatMap((key) => this.components.get(key)?.displayName ?? [])
   }
 
   /**
-   * The documentation of `key`, why its props may be incomplete and whether the checker is still answering, as the
-   * binding decided them: one call for a lazy and an eager session. A lazy session resolves the component now, or
-   * answers from what an earlier story resolved; nothing is kept here, so an edit cannot leave a stale answer behind.
+   * The documentation of every key in `keys`, fetched in one native `sessionComponentAnswers` call so the binding can
+   * resolve a story's component and its declared subcomponents in parallel.
    */
-  documentation(key: string): Documentation {
-    const none = { doc: undefined, degradedBy: [], awaitsChecker: false, revision: this.latestRevision }
-    if (this.sessionId === undefined) return none
-    const answers = JSON.parse(this.napi.sessionComponentAnswers(this.sessionId, [key])) as Record<string, Answer>
-    const answer = answers[key]
-    if (!answer) {
-      // The listing includes a re-export of a package component that has nothing to show; it is no component.
-      if (this.components.delete(key)) this.index = undefined
-      return none
+  async documentationMany(keys: readonly string[]): Promise<Map<string, Documentation>> {
+    const result = new Map<string, Documentation>()
+    const unique = [...new Set(keys)]
+    const none = (): Documentation => ({
+      doc: undefined,
+      degradedBy: [],
+      awaitsChecker: false,
+      revision: this.latestRevision,
+    })
+    if (this.sessionId === undefined || unique.length === 0) {
+      for (const key of unique) result.set(key, none())
+      return result
     }
-    const { docgenInfo: doc, diagnostics, awaitsChecker, revision } = answer
-    return { doc, degradedBy: incompleteMessages(diagnostics), awaitsChecker, revision }
+    const answers = JSON.parse(await this.napi.sessionComponentAnswers(this.sessionId, unique)) as Record<
+      string,
+      Answer
+    >
+    let pruned = false
+    for (const key of unique) {
+      if (!Object.hasOwn(answers, key)) {
+        // The listing includes a re-export of a package component that has nothing to show; it is no component.
+        if (this.components.delete(key)) pruned = true
+        result.set(key, none())
+        continue
+      }
+      const { docgenInfo: doc, diagnostics, awaitsChecker, revision } = answers[key]!
+      result.set(key, { doc, degradedBy: incompleteMessages(diagnostics), awaitsChecker, revision })
+    }
+    if (pruned) this.index = undefined
+    return result
+  }
+
+  async documentation(key: string): Promise<Documentation> {
+    const docs = await this.documentationMany([key])
+    return docs.get(key)!
   }
 
   /**
@@ -281,6 +289,12 @@ export class DocgenSession {
   }
 
   close(): void {
-    if (this.sessionId !== undefined) this.napi.closeSession(this.sessionId)
+    this.closed = true
+    if (this.sessionId !== undefined) {
+      const id = this.sessionId
+      this.sessionId = undefined
+      this.ready = undefined
+      this.napi.closeSession(id)
+    }
   }
 }

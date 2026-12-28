@@ -42,4 +42,12 @@ describe('expandDiagnostics', () => {
       'The caliper-docgen output refers to name list abc, which its nameLists lacks.',
     )
   })
+
+  it('rejects Object.prototype property names not present as own keys in nameLists', () => {
+    for (const protoKey of ['toString', 'constructor', '__proto__']) {
+      expect(() => expandDiagnostics([{ ...diagnostic, affects: protoKey }], {})).toThrow(
+        `The caliper-docgen output refers to name list ${protoKey}, which its nameLists lacks.`,
+      )
+    }
+  })
 })

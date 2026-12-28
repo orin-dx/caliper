@@ -2,14 +2,14 @@ use std::io::Write;
 
 use miette::{IntoDiagnostic, Result, WrapErr};
 
-use crate::config::{BuildOptionsArgs, build_options};
+use crate::config::{BuildOptionsArgs, ConfigSource, build_options};
 use crate::output::{print_diagnostics, print_error_diagnostics, print_summary, write_atomic};
 
 /// Returns the process exit code (0 = success, 2 = extraction reported an
 /// error-severity diagnostic) rather than calling `std::process::exit`
 /// directly — keeps the exit decision testable and lets `main()` be the only
 /// place that actually terminates the process.
-pub fn cmd_extract(args: crate::ExtractArgs, quiet: bool, config_path: Option<&str>) -> Result<i32> {
+pub fn cmd_extract(args: crate::ExtractArgs, quiet: bool, config: ConfigSource<'_>) -> Result<i32> {
     use indicatif::{ProgressBar, ProgressStyle};
 
     let html_attributes = args.html_attributes.map(|m| match m {
@@ -22,7 +22,7 @@ pub fn cmd_extract(args: crate::ExtractArgs, quiet: bool, config_path: Option<&s
         cache_dir: args.cache_dir.as_deref(),
         no_cache: args.no_cache,
         html_attributes,
-        config_path,
+        config,
         extra_builtins: &args.extra_builtins,
         load_dependencies: args.load_dependencies,
         no_load_dependencies: args.no_load_dependencies,

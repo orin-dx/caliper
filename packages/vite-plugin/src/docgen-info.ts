@@ -1,12 +1,33 @@
-import type { ComponentExport, ExtractionOutput, IncrementalUpdate, RdtComponentDoc } from 'caliper-docgen-napi'
+import type {
+  ComponentEntry,
+  ComponentExport,
+  ExtractionOutput,
+  IncrementalUpdate,
+  RdtComponentDoc,
+} from 'caliper-docgen-napi'
 import type { EnvironmentModuleNode } from 'vite'
-import { normalizePath } from './paths.js'
+import { canonicalPath, normalizePath } from './paths.js'
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
+const FORBIDDEN_MEMBERS = new Set(['__proto__', 'prototype', 'constructor'])
+const ESCAPE_JSON_FOR_JS: Record<string, string> = {
+  '<': String.raw`\u003c`,
+  '>': String.raw`\u003e`,
+  '\u2028': String.raw`\u2028`,
+  '\u2029': String.raw`\u2029`,
+}
 
-/** Emits a JS expression that parses `json` without losing own `"__proto__"` properties. */
+/** Emits a JS string literal that cannot break out of an inline `<script>` tag or legacy JS line terminator. */
+function escapeJsString(value: string): string {
+  return JSON.stringify(value).replaceAll(/[<>\u2028\u2029]/g, (ch) => ESCAPE_JSON_FOR_JS[ch]!)
+}
+
+/**
+ * Emits a JS expression that parses `json` without losing own `"__proto__"` properties or breaking out of an inline
+ * `<script>` tag.
+ */
 export function jsonExpression(json: string): string {
-  return `JSON.parse(${JSON.stringify(json)})`
+  return `JSON.parse(${escapeJsString(json)})`
 }
 
 interface IndexedComponent {
@@ -17,25 +38,57 @@ interface IndexedComponent {
 /** Which file declares each output key and how it exports it, kept in step with the session for `injectDocgenInfo`. */
 export class ComponentFiles {
   private readonly entries = new Map<string, IndexedComponent>()
+  private readonly byFile = new Map<string, Set<string>>()
+
+  private setEntry(key: string, entry: Pick<ComponentEntry, 'filePath' | 'exports'>): void {
+    const prev = this.entries.get(key)
+    const filePath = canonicalPath(entry.filePath)
+    if (prev && prev.filePath !== filePath) {
+      const prevKeys = this.byFile.get(prev.filePath)
+      if (prevKeys) {
+        prevKeys.delete(key)
+        if (prevKeys.size === 0) this.byFile.delete(prev.filePath)
+      }
+    }
+    this.entries.set(key, { filePath, exports: entry.exports ?? [] })
+    let keys = this.byFile.get(filePath)
+    if (!keys) {
+      keys = new Set()
+      this.byFile.set(filePath, keys)
+    }
+    keys.add(key)
+  }
+
+  private deleteEntry(key: string): void {
+    const prev = this.entries.get(key)
+    if (!prev) return
+    this.entries.delete(key)
+    const prevKeys = this.byFile.get(prev.filePath)
+    if (prevKeys) {
+      prevKeys.delete(key)
+      if (prevKeys.size === 0) this.byFile.delete(prev.filePath)
+    }
+  }
 
   index(output: ExtractionOutput): void {
     this.entries.clear()
+    this.byFile.clear()
     for (const [key, entry] of Object.entries(output.components)) {
-      this.entries.set(key, { filePath: normalizePath(entry.filePath), exports: entry.exports ?? [] })
+      this.setEntry(key, entry)
     }
   }
 
   apply(update: IncrementalUpdate): void {
-    for (const key of update.removedKeys) this.entries.delete(key)
+    for (const key of update.removedKeys) this.deleteEntry(key)
     update.updatedKeys.forEach((key, i) => {
       const entry = update.updatedComponents[i]
-      if (entry) this.entries.set(key, { filePath: normalizePath(entry.filePath), exports: entry.exports ?? [] })
+      if (entry) this.setEntry(key, entry)
     })
   }
 
   keysIn(file: string): string[] {
-    const normalized = normalizePath(file)
-    return [...this.entries].filter(([, entry]) => entry.filePath === normalized).map(([key]) => key)
+    const keys = this.byFile.get(canonicalPath(file))
+    return keys ? [...keys] : []
   }
 
   exportsOf(key: string): readonly ComponentExport[] {
@@ -132,8 +185,9 @@ export function resolveDocgenTarget(
   for (const { name, members } of exports) {
     const local = bindings.get(name)
     if (!local || !IDENTIFIER.test(local)) continue
+    if (members.some((member) => FORBIDDEN_MEMBERS.has(member))) continue
     const suffix = members
-      .map((member) => (IDENTIFIER.test(member) ? `.${member}` : `[${JSON.stringify(member)}]`))
+      .map((member) => (IDENTIFIER.test(member) ? `.${member}` : `[${escapeJsString(member)}]`))
       .join('')
     return `${local}${suffix}`
   }
@@ -166,14 +220,20 @@ export function invalidateDeclaringModules(
   update: IncrementalUpdate,
   changedFile: string,
 ): EnvironmentModuleNode[] {
-  const changed = normalizePath(changedFile)
-  const files = new Set(update.updatedComponents.map((entry) => normalizePath(entry.filePath)))
-  files.delete(changed)
+  const changed = canonicalPath(changedFile)
+  const seen = new Set<EnvironmentModuleNode>()
   const modules: EnvironmentModuleNode[] = []
-  for (const file of files) {
-    for (const mod of moduleGraph.getModulesByFile(file) ?? []) {
-      moduleGraph.invalidateModule(mod)
-      modules.push(mod)
+  for (const entry of update.updatedComponents) {
+    const canonical = canonicalPath(entry.filePath)
+    if (canonical === changed) continue
+    const candidates = new Set([canonical, normalizePath(entry.filePath)])
+    for (const candidate of candidates) {
+      for (const mod of moduleGraph.getModulesByFile(candidate) ?? []) {
+        if (seen.has(mod)) continue
+        seen.add(mod)
+        moduleGraph.invalidateModule(mod)
+        modules.push(mod)
+      }
     }
   }
   return modules

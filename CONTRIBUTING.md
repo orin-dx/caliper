@@ -76,9 +76,11 @@ Accept any snapshot change that is intentional (i.e., the output got more accura
 
 ## Where code goes
 
-**`crates/core`** — everything that understands TypeScript ASTs and React component patterns. No I/O, no async, no terminal output. Every function here must be `Send + Sync` so rayon can parallelize it.
+**`crates/core`** — everything that understands TypeScript ASTs and React component patterns. File I/O (source discovery, module resolution, caches), no async runtime, no terminal output. Every function here must be `Send + Sync` so rayon can parallelize it.
 
-**`crates/cli`** — user-facing output only. No extraction logic. Commands parse args and delegate to `core::pipeline`. Error formatting uses `miette`; progress uses `indicatif`; table output uses `comfy-table`.
+**`crates/semantic`** — built-in TypeScript 7.1 checker backend (`tsrs`), on by default for CLI commands and NAPI sessions.
+
+**`crates/cli`** — user-facing output only. No extraction logic. Commands parse args and delegate to `core::pipeline` (and `crates/semantic`). Error formatting uses `miette`; progress uses `indicatif`; table output uses `comfy-table`.
 
 **`crates/binding`** — thin NAPI wrapper. Owns the async runtime (tokio) and exposes the NAPI functions listed in `packages/napi/binding.d.ts` (batch extraction, sessions, and the lazy session's index, answers and warm-up). No business logic.
 
@@ -86,9 +88,11 @@ Accept any snapshot change that is intentional (i.e., the output got more accura
 
 **`packages/vite-plugin`** — `caliper-docgen-vite-plugin`. Single Vite `Plugin` object. No extraction logic — calls NAPI and manages HMR.
 
+**`packages/storybook`** — `caliper-docgen-storybook`. Storybook 11+ docgen provider backed by a lazy NAPI session.
+
 ## Code style
 
-The authoritative reference is `.claude/skills/rust-style/SKILL.md`. Highlights:
+The authoritative reference is `.agents/skills/rust-style/SKILL.md`. Highlights:
 
 **Maps:** `FxHashMap` for internal maps (hot path, no DoS surface). `BTreeMap` for anything that ends up in JSON output (key ordering must be deterministic and stable across runs).
 

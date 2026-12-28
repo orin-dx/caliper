@@ -10,7 +10,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use miette::{IntoDiagnostic, Result};
 use watchexec_signals::Signal;
 
-use crate::config::{BuildOptionsArgs, build_options};
+use crate::config::{BuildOptionsArgs, ConfigSource, build_options};
 use crate::output::{print_diagnostics, print_error_diagnostics, print_summary, write_atomic};
 
 /// Watch mode never runs `--strict` — there's no CLI flag for it — so this is always `exit_code(false)`.
@@ -24,7 +24,7 @@ fn start_session(
     args: &crate::WatchArgs,
     quiet: bool,
     interactive: bool,
-    config_path: Option<&str>,
+    config: ConfigSource<'_>,
 ) -> Result<(PipelineOptions, Arc<WatchSession>, Arc<AtomicI32>)> {
     use indicatif::{ProgressBar, ProgressStyle};
     use owo_colors::OwoColorize;
@@ -34,7 +34,7 @@ fn start_session(
         cache_dir: None,
         no_cache: false,
         html_attributes: None,
-        config_path,
+        config,
         extra_builtins: &[],
         load_dependencies: args.load_dependencies,
         no_load_dependencies: args.no_load_dependencies,
@@ -256,10 +256,10 @@ fn watched_paths(options: &PipelineOptions, session: &WatchSession) -> Vec<std::
     src_dirs.chain(session.resolution_config_files().into_iter().map(Utf8PathBuf::into_std_path_buf)).collect()
 }
 
-pub fn cmd_watch(args: crate::WatchArgs, quiet: bool, config_path: Option<&str>) -> Result<i32> {
+pub fn cmd_watch(args: crate::WatchArgs, quiet: bool, config: ConfigSource<'_>) -> Result<i32> {
     // Without a terminal on stdin (CI, a pipe, a service) there are no keys to read, and reading anyway fails at once.
     let interactive = std::io::stdin().is_terminal();
-    let (options, session, exit_code) = start_session(&args, quiet, interactive, config_path)?;
+    let (options, session, exit_code) = start_session(&args, quiet, interactive, config)?;
 
     let _restore_terminal = interactive.then_some(RestoreTerminal);
     if interactive {
@@ -658,7 +658,7 @@ mod tests {
                 collapse_inherited_props: None,
             };
 
-            let (options, session, exit_code) = start_session(&args, quiet, false, None).unwrap();
+            let (options, session, exit_code) = start_session(&args, quiet, false, ConfigSource::Auto).unwrap();
 
             assert_eq!(options.src_dirs, vec![Utf8PathBuf::from(dir)]);
             let components: Vec<String> = session.snapshot().components.keys().cloned().collect();

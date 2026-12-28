@@ -1,16 +1,16 @@
 use miette::Result;
 
 use crate::commands::extract::apply_checker;
-use crate::config::{BuildOptionsArgs, build_options};
+use crate::config::{BuildOptionsArgs, ConfigSource, build_options};
 use crate::output::{print_component, print_error_diagnostics};
 
-pub fn cmd_inspect(args: crate::InspectArgs, config_path: Option<&str>) -> Result<i32> {
+pub fn cmd_inspect(args: crate::InspectArgs, config: ConfigSource<'_>) -> Result<i32> {
     let options = build_options(BuildOptionsArgs {
         src: &args.src,
         cache_dir: None,
         no_cache: false,
         html_attributes: None,
-        config_path,
+        config,
         extra_builtins: &[],
         load_dependencies: args.load_dependencies,
         no_load_dependencies: args.no_load_dependencies,
@@ -72,7 +72,7 @@ export interface BrokenProps {
             collapse_inherited_props: None,
             no_checker: true,
         };
-        let code = cmd_inspect(args, None).expect("cmd_inspect should find Comp and not error");
+        let code = cmd_inspect(args, ConfigSource::Auto).expect("cmd_inspect should find Comp and not error");
         assert_eq!(
             code, 2,
             "expected exit code 2: Bad.tsx has a parse error even though the inspected component is fine"
@@ -101,7 +101,7 @@ export interface BrokenProps {
             collapse_inherited_props: None,
             no_checker: true,
         };
-        let code = cmd_inspect(args, None).expect("cmd_inspect should find Comp and not error");
+        let code = cmd_inspect(args, ConfigSource::Auto).expect("cmd_inspect should find Comp and not error");
         assert_eq!(code, 0, "expected exit code 0 for a clean run");
     }
 
@@ -128,7 +128,8 @@ export interface BrokenProps {
             collapse_inherited_props: None,
             no_checker: true,
         };
-        let err = cmd_inspect(args, None).expect_err("expected an Err for a component that doesn't exist");
+        let err =
+            cmd_inspect(args, ConfigSource::Auto).expect_err("expected an Err for a component that doesn't exist");
         let message = format!("{err:?}");
         assert!(
             message.contains("NoSuchComponent"),
