@@ -26,17 +26,20 @@ struct Project {
 }
 
 impl Project {
-    /// `Button.tsx`, which takes its props from `shared.ts`, and `Card.tsx`, all written an hour ago: a stamp taken
-    /// within two seconds of an edit cannot tell it from the next, and a checker reads such a file again unasked.
+    /// `Button.tsx`, which takes its props from `shared.ts`, `Card.tsx` and the `tsconfig.json`, all written an hour ago:
+    /// a stamp taken within two seconds of an edit cannot tell it from the next, and a checker reads such a file again
+    /// unasked. A copied `tsconfig.json` would keep its fresh mtime on Linux and make the first `ensure_fresh` rebuild.
     fn new() -> Self {
         let dir = tempfile::Builder::new().prefix("Watch").tempdir().unwrap();
         let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
         let fixture = Utf8PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project/tsconfig.json");
-        std::fs::copy(fixture, root.join("tsconfig.json")).unwrap();
         let project = Self { _dir: dir, root };
-        for (name, text) in
-            [("Button.tsx", BUTTON.to_string()), ("Card.tsx", CARD.to_string()), ("shared.ts", shared(0))]
-        {
+        for (name, text) in [
+            ("tsconfig.json", std::fs::read_to_string(fixture).unwrap()),
+            ("Button.tsx", BUTTON.to_string()),
+            ("Card.tsx", CARD.to_string()),
+            ("shared.ts", shared(0)),
+        ] {
             project.write_settled(name, &text);
         }
         project
