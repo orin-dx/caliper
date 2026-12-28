@@ -1,0 +1,99 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ6XC6MQ3BSQCGWX510QAKR",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T20:54:32.470468Z",
+  "branch": "wt-601",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "packages/storybook/src/provider.ts",
+    "packages/storybook/src/story.ts"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "85b2a6afcbdd",
+  "previous_checkpoint_id": "01MAZ6X8CV5JXQN9K6KBH2ZFPA",
+  "checkpoint_transcript_start": 1396,
+  "transcript_lines_at_start": 1396,
+  "compact_transcript_start": 82,
+  "token_usage": {
+    "input_tokens": 2,
+    "cache_creation_tokens": 359,
+    "cache_read_tokens": 208393,
+    "output_tokens": 882,
+    "api_call_count": 1,
+    "subagent_tokens": {
+      "input_tokens": 2,
+      "cache_creation_tokens": 1232,
+      "cache_read_tokens": 92607,
+      "output_tokens": 170,
+      "api_call_count": 1
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 132,
+    "cache_creation_tokens": 185770,
+    "cache_read_tokens": 9247134,
+    "output_tokens": 38538,
+    "api_call_count": 66,
+    "subagent_tokens": {
+      "input_tokens": 556,
+      "cache_creation_tokens": 818258,
+      "cache_read_tokens": 29884060,
+      "output_tokens": 167793,
+      "api_call_count": 276
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 92,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 90,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 4
+  },
+  "summary": {
+    "intent": "Diagnose why the release PR (#497) stopped refreshing and get the release pipeline working again, while other workers fix review findings (Track A, #558, #557).",
+    "outcome": "Root cause identified: a rewound main plus #490 re-merging old history made Callisto see an unfinished 0.11.0 release with three missing tags. The fix (push three annotated tags on 7b8f6d0d, then manually run the release workflow) is proposed and awaits user approval; nothing has been pushed yet.",
+    "learnings": {
+      "repo": [
+        "Every release workflow run since 2026-11-17 fails at its first job, 'Identify a merged Callisto release PR', so the downstream version-pr job that refreshes #497 never runs.",
+        "Callisto treats any commit on main's history line that changes .callisto/release-decision.json as a release commit. Main was rewound around 2026-11-16, and #490 merged the 0.10.0 and 0.11.0 release merges (#291, #396) back in, so #490's merge now reads as a 0.11.0 release.",
+        "`release pending` in callisto 0.22.0 reports three missing 0.11.0 tags: npm/caliper-docgen-napi@0.11.0, caliper-docgen-storybook@0.11.0 and caliper-docgen-vite-plugin@0.11.0. The packages are already on npm.",
+        "The release and version-pr workflows trigger only on pushes to main, so pushing tags does not start them. A manual run with no input and nothing pending runs only version-pr, which rebuilds callisto/version-packages from main with the 27 pending changesets.",
+        "The missing tags belong on 7b8f6d0d, where the other 0.11.0 tags already point. The package versions match that commit, and npm received them about 25 minutes after #396 merged.",
+        "No workflow file change is needed. #497 was not stale because of a workflow bug."
+      ],
+      "code": [],
+      "workflow": [
+        "Pushing tags is outward-facing and hard to reverse, so ask for approval before pushing and before closing #497.",
+        "Running the release tool's pending-state check locally against main (`release pending`) quickly pinpointed the cause of the CI failure.",
+        "Parallel workers handle separate tracks and review findings, and the lead resolves each finding only after checking the fix."
+      ]
+    },
+    "friction": [
+      "A history rewind on main combined with a later merge that restored the old release commits left release state inconsistent and broke every release run for about six weeks.",
+      "The earlier diagnosis blamed a workflow bug for the stale #497 and had to be corrected.",
+      "The failure message 'release source is not one verified merged managed PR' does not name the missing tags or the rewind, which makes the cause hard to find."
+    ],
+    "open_items": [
+      "Get user approval, then push the three annotated tags (`Release <tag>`) on 7b8f6d0d to origin.",
+      "Manually run the release workflow with no input and confirm that #497 updates in place.",
+      "Decide whether #497 needs closing. It should not, and it will not be closed without asking.",
+      "Wait for the remaining workers: Track A (last item and cache version bump), and the #558 and #557 findings. Then verify each fix and resolve the findings.",
+      "Changes to packages/storybook/src/provider.ts and packages/storybook/src/story.ts are in progress and still need verification."
+    ]
+  }
+}
