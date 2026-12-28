@@ -111,3 +111,20 @@ fn a_call_to_a_function_that_returns_no_component_is_neither_published_nor_repor
         .collect();
     assert_eq!(skipped, Vec::<&str>::new());
 }
+
+#[test]
+fn the_thin_fallback_leaves_a_factory_result_out() {
+    let project = project();
+    let output = extract(&PipelineOptions {
+        src_dirs: vec![project.root.join("src")],
+        use_cache: false,
+        html_attributes: HtmlAttributeMode::None,
+        checker: false,
+        thin_fallback: true,
+        load_dependencies: false,
+        ..Default::default()
+    });
+    // Its props are the generic callee's result, which only the checker reads; a rendering function's are its own.
+    assert!(!output.components.contains_key("Panel"), "{:?}", output.components.keys());
+    assert!(!output.components.contains_key("IconA"), "{:?}", output.components.keys());
+}

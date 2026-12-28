@@ -32,6 +32,11 @@ pub fn resolve_collected_type(
         let diag = super::max_depth_diagnostic(&format!("type '{}'", ct.to_raw_string()), consuming_file);
         return OpaqueDetail::give_up(state, ct.to_raw_string(), OpaqueReason::DepthExceeded, diag);
     }
+    if ctx.thin
+        && let Some(form) = super::thin::form_of(ct)
+    {
+        return super::thin::decline(form, ct.to_raw_string(), consuming_file, state);
+    }
 
     match ct {
         // ── Primitives ────────────────────────────────────────────────────────

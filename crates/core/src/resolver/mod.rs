@@ -41,6 +41,7 @@ mod react;
 pub(crate) mod relevance_inputs;
 mod substitute;
 mod template;
+mod thin;
 
 pub(crate) use import::{ModuleResolution, resolve_module_with};
 #[cfg(test)]
@@ -396,6 +397,8 @@ pub struct ResolutionContext {
     /// Whether the project declares a source of more than `LARGE_API_SOURCE` props, which the default mode collapses
     /// with no dependency loaded (`can_collapse`). Read once from `global`.
     pub(crate) large_project_source: bool,
+    /// The thin structural fallback (`PipelineOptions::thin_fallback`, `resolver::thin`).
+    pub(crate) thin: bool,
 }
 
 impl ResolutionContext {
@@ -480,6 +483,7 @@ impl ResolutionContext {
             react_types: None,
             collapse_inherited_props: options.collapse_inherited_props,
             large_project_source,
+            thin: options.thin_fallback,
         }
     }
 
@@ -655,6 +659,7 @@ impl ResolutionContext {
             react_types: self.react_types.clone(),
             collapse_inherited_props: self.collapse_inherited_props,
             large_project_source: self.large_project_source,
+            thin: self.thin,
         }
     }
 
@@ -743,11 +748,13 @@ pub(crate) fn resolution_fingerprint(options: &PipelineOptions) -> u64 {
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|age| age.as_nanos());
     let text = format!(
-        "{:?}|{:?}|{:?}|{}",
+        "{:?}|{:?}|{:?}|{}{}",
         resolve_options(options),
         tsconfig,
         tsconfig_mtime,
         env!("CALIPER_SOURCE_FINGERPRINT"),
+        // Appended only when on, so the default's fingerprint (and every answer kept under it) stays as it was.
+        if options.thin_fallback { "|thin" } else { "" },
     );
     text.bytes()
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3))
@@ -1234,7 +1241,10 @@ pub(crate) fn resolve_component_shared(
         branch.scope = TypeScope::new(mapping.type_params.iter().chain(&mapping.factory_type_params));
         branch
     });
-    let result = callee::result_chain(mapping, ctx, &mut state);
+    // The thin fallback reads no callee's result: it is a generic instantiation, the checker's to answer. A component
+    // that is only that result is left out below, as one whose callee is not loaded is; any other keeps the props type
+    // the extractor chose.
+    let result = if ctx.thin { None } else { callee::result_chain(mapping, ctx, &mut state) };
     // A call to a function whose result is no component is no component: nothing to document, nothing to report.
     if result.is_none() && mapping.rule == DetectionRule::FactoryResult {
         return (

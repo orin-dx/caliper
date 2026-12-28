@@ -68,7 +68,8 @@ $ caliper-docgen schema
             "pandaCodegenMissing",
             "depthExceeded",
             "indexedAccess",
-            "unsupportedExpression"
+            "unsupportedExpression",
+            "needsChecker"
           ]
         }
       }

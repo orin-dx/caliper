@@ -28,6 +28,9 @@ pub(crate) enum Declaration<'a> {
     /// A type alias, instantiated with the arguments it is written with (`Select<Attrs, 'id'>` is `Pick<Attrs, 'id'>`):
     /// a generic alias read without its arguments would name its parameters, not the keys selected.
     Alias(Box<std::borrow::Cow<'a, CollectedTypeAlias>>),
+    /// A generic alias written with arguments that the lane does not instantiate (the thin structural fallback, ADR 0026
+    /// S7c): which keys it selects is not proven, so relevance narrows none of the listing.
+    Uninstantiated,
 }
 
 /// What a component's props type says itself, read once from its syntax.
@@ -103,6 +106,7 @@ impl PropsType {
                 }
                 CollectedTypeAlias::LiteralUnion { .. } => {}
             },
+            Some((Declaration::Uninstantiated, _)) => read.declined = true,
             None => {}
         }
         read
@@ -185,7 +189,14 @@ impl PropsType {
             }
             // An alias, generic or not: its instantiation with `args` is what the props type selects.
             (_, args) => {
-                let Some((Declaration::Alias(alias), declared)) = lookup(name, args, from) else { return };
+                let (alias, declared) = match lookup(name, args, from) {
+                    Some((Declaration::Alias(alias), declared)) => (alias, declared),
+                    Some((Declaration::Uninstantiated, _)) => {
+                        self.declined = true;
+                        return;
+                    }
+                    Some((Declaration::Interface(_), _)) | None => return,
+                };
                 let base = match &**alias {
                     CollectedTypeAlias::Pick { keys, .. } => {
                         self.pick_keys(keys, &declared, lookup);
@@ -708,5 +719,45 @@ mod tests {
         );
         let names: Vec<String> = read.reachable_members().into_iter().map(|member| member.name).collect();
         assert_eq!(names, ["size", "tone"]);
+    }
+}
+
+#[cfg(test)]
+mod thin_tests {
+    use super::*;
+
+    /// `props: Select<Attrs, 'id'>`, a generic alias written with arguments.
+    fn mapping() -> ComponentMapping {
+        use crate::types::{DetectionRule, TypeName};
+        let rule = DetectionRule::FunctionDeclaration;
+        let mut mapping =
+            ComponentMapping::new("Button".to_owned(), TypeName::from("Select"), "/p/Button.tsx".into(), 0, 0, rule);
+        mapping.props_type_args = vec![CollectedType::Named { name: "Attrs".into(), args: vec![] }];
+        mapping
+    }
+
+    #[test]
+    fn an_uninstantiated_generic_alias_proves_no_selection() {
+        let read = PropsType::read(&mapping(), |name: &str, _: &[CollectedType], from: &Utf8Path| {
+            (name == "Select").then(|| (Declaration::Uninstantiated, from.to_owned()))
+        });
+        assert!(read.declined);
+        assert_eq!(read.reachable_members(), Vec::new());
+    }
+
+    #[test]
+    fn an_instantiated_pick_selects_its_keys() {
+        let pick = CollectedTypeAlias::Pick {
+            base: CollectedType::Named { name: "Attrs".into(), args: vec![] },
+            keys: CollectedType::StringLiteral("id".into()),
+            file_path: "/p/Button.tsx".into(),
+        };
+        let read = PropsType::read(&mapping(), |name: &str, _: &[CollectedType], from: &Utf8Path| {
+            let alias = Declaration::Alias(Box::new(std::borrow::Cow::Owned(pick.clone())));
+            (name == "Select").then(|| (alias, from.to_owned()))
+        });
+        assert!(!read.declined);
+        let names: Vec<String> = read.reachable_members().into_iter().map(|member| member.name).collect();
+        assert_eq!(names, ["id"]);
     }
 }

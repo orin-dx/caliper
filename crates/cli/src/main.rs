@@ -152,6 +152,12 @@ pub struct ExtractArgs {
     /// a component it did not answer for has opaque props
     #[arg(long, hide = true, conflicts_with = "no_checker")]
     pub no_structural_fallback: bool,
+
+    /// The thin structural fallback (ADR 0026, slice S7c): structural resolution covers module-level, non-generic
+    /// project declarations only and loads no dependency; every other form is `opaque` (`needsChecker`) with a
+    /// diagnostic. Where the checker answers, its answer is unchanged
+    #[arg(long, hide = true, conflicts_with_all = ["load_dependencies", "no_structural_fallback"])]
+    pub thin_fallback: bool,
 }
 
 /// Default `--semantic-timeout-ms` (10 s). Catches a hung checker quickly while bounding each request rather than the

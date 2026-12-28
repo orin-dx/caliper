@@ -167,6 +167,7 @@ enum Reason {
     DepthExceeded,
     IndexedAccess(String),
     UnsupportedExpression,
+    NeedsChecker(crate::types::CheckerForm),
 }
 
 impl SemanticOutcome {
@@ -418,6 +419,7 @@ fn store(ty: &PropType) -> Ty {
                 OpaqueReason::DepthExceeded => Reason::DepthExceeded,
                 OpaqueReason::IndexedAccess { expression } => Reason::IndexedAccess(expression.clone()),
                 OpaqueReason::UnsupportedExpression => Reason::UnsupportedExpression,
+                OpaqueReason::NeedsChecker { form } => Reason::NeedsChecker(*form),
             },
         },
     }
@@ -565,6 +567,7 @@ fn load(ty: Ty) -> Result<PropType, String> {
                 Reason::DepthExceeded => OpaqueReason::DepthExceeded,
                 Reason::IndexedAccess(expression) => OpaqueReason::IndexedAccess { expression },
                 Reason::UnsupportedExpression => OpaqueReason::UnsupportedExpression,
+                Reason::NeedsChecker(form) => OpaqueReason::NeedsChecker { form },
             };
             #[allow(clippy::disallowed_methods, reason = "a stored answer's degradation was reported when it was made")]
             OpaqueDetail::new(raw, reason)
