@@ -7,7 +7,7 @@ use oxc_ast_visit::Visit;
 use oxc_parser::{ParseOptions, Parser};
 use oxc_span::SourceType;
 
-use super::{MAX_SOURCE_NESTING_DEPTH, js_text, max_bracket_nesting_depth};
+use super::{MAX_SOURCE_NESTING_DEPTH, js_text, max_nesting_depth};
 
 /// The specifiers of the modules `source` re-exports, in the order `parse_file` records them in `SourceData::exports`:
 /// `export * from`, `export * as ns from`, `export { a } from` (once per name), and `export { a }` where `a` is an
@@ -16,7 +16,7 @@ use super::{MAX_SOURCE_NESTING_DEPTH, js_text, max_bracket_nesting_depth};
 /// The dependency loader follows a package's re-exports to the files that declare things and parses in full only
 /// those; the files it passes through need nothing else from a parse.
 pub(crate) fn re_export_specifiers(path: &Utf8Path, source: &str) -> Vec<String> {
-    if max_bracket_nesting_depth(source) > MAX_SOURCE_NESTING_DEPTH {
+    if max_nesting_depth(source) > MAX_SOURCE_NESTING_DEPTH {
         return Vec::new();
     }
     let allocator = Allocator::default();

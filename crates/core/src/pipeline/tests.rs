@@ -1292,9 +1292,9 @@ export function DatePicker(props: DatePickerProps) { return null; }
 // Regression test for: day-picker's `HTMLDivElement["dir"]` (also "nonce",
 // "title", "lang") degraded to Opaque even after `lib.dom.d.ts` became
 // parseable. Two compounding bugs, both now fixed: (1) `lib.dom.d.ts` was
-// silently skipped entirely because `max_bracket_nesting_depth` miscounted
+// silently skipped entirely because `max_nesting_depth` miscounted
 // JSDoc comments containing unmatched brackets (see
-// `extractor::tests::test_nesting_guard_ignores_brackets_inside_comments`);
+// `extractor::tests::test_nesting_guard_survives_stray_closers_in_comments`);
 // (2) `dir` isn't declared directly on `HTMLDivElement` — only inherited
 // via `extends HTMLElement` — and `resolve_indexed_access` only searched
 // an interface's own fields, never its extends chain. This test proves
@@ -5330,4 +5330,58 @@ export const FromFactory = makeFactory<{ item: Row }>();
     let factory = &output.components["FromFactory"].props;
     assert_eq!(factory["tag"].prop_type.raw_string(), "\"mod\"");
     assert_eq!(factory["boxed"].prop_type.raw_string(), "\"mod\"");
+}
+
+// ── a source that is not a bounded regular file is refused, not read ─────
+
+fn extract_dir(tmp: &TempDir) -> crate::types::output::ExtractionOutput {
+    extract(&PipelineOptions {
+        src_dirs: vec![Utf8PathBuf::from_path_buf(tmp.path().to_owned()).unwrap()],
+        cache_dir: Some(Utf8PathBuf::from_path_buf(tmp.path().join("cache")).unwrap()),
+        ..Default::default()
+    })
+}
+
+#[test]
+fn a_source_file_over_the_size_cap_is_refused_with_a_diagnostic() {
+    let tmp = TempDir::new().unwrap();
+    write_file(
+        &tmp,
+        "Button.tsx",
+        "export const Button = (props: { label: string }) => <button>{props.label}</button>;",
+    );
+    let huge = tmp.path().join("Huge.tsx");
+    let cap = crate::bounded_read::MAX_SOURCE_BYTES;
+    fs::File::create(&huge).unwrap().set_len(cap + 1).unwrap();
+
+    let output = extract_dir(&tmp);
+
+    let refused: Vec<_> = output.diagnostics.iter().filter(|d| d.code == DiagnosticCode::IoError).collect();
+    assert_eq!(refused.len(), 1, "{:?}", output.diagnostics);
+    assert!(refused[0].file.as_deref().is_some_and(|file| file.ends_with("Huge.tsx")));
+    assert!(
+        refused[0].message.ends_with(&format!("it is {} bytes, over the {cap}-byte limit", cap + 1)),
+        "{}",
+        refused[0].message
+    );
+    assert_eq!(output.components.keys().collect::<Vec<_>>(), ["Button"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_to_a_device_is_refused_not_read_as_a_source_file() {
+    let tmp = TempDir::new().unwrap();
+    write_file(
+        &tmp,
+        "Button.tsx",
+        "export const Button = (props: { label: string }) => <button>{props.label}</button>;",
+    );
+    // `/dev/null` reads as empty; the same link to `/dev/zero` would be read until memory ran out.
+    std::os::unix::fs::symlink("/dev/null", tmp.path().join("Device.tsx")).unwrap();
+
+    let output = extract_dir(&tmp);
+
+    let refused: Vec<_> = output.diagnostics.iter().filter(|d| d.code == DiagnosticCode::IoError).collect();
+    assert_eq!(refused.len(), 1, "{:?}", output.diagnostics);
+    assert!(refused[0].message.ends_with("not a regular file"), "{}", refused[0].message);
 }

@@ -1,0 +1,150 @@
+//! Hostile source reaches `parse_file` as a refusal with a diagnostic, never as a stack overflow, which aborts the
+//! process and cannot be caught.
+//!
+//! Each shape runs in a child process on a 2 MiB thread, the stack a rayon worker gets, so an overflow fails the one
+//! test and not the whole run.
+
+use std::process::Command;
+
+use camino::Utf8Path;
+use rstest::rstest;
+
+use super::{MAX_SOURCE_NESTING_DEPTH, max_nesting_depth, parse_file};
+use crate::types::DiagnosticCode;
+
+const CHILD_STACK: usize = 2 * 1024 * 1024;
+
+/// The source of a shape at depth `n`.
+fn shape(name: &str, n: usize) -> String {
+    match name {
+        "generics" => format!("type T = {}string{};", "A<".repeat(n), ">".repeat(n)),
+        "ternary" => format!("const x = {}0{};", "a ? ".repeat(n), " : 0".repeat(n)),
+        "ternary_chain" => format!("const x = {}0;", "a ? 1 : ".repeat(n)),
+        "conditional_type" => format!("type T = {}never;", "A extends B ? 1 : ".repeat(n)),
+        "template" => format!("const x = {}0{};", "`${".repeat(n), "}`".repeat(n)),
+        "unary" => format!("const x = {}y;", "!".repeat(n)),
+        "spaced_unary" => format!("const x = {}y;", "- ".repeat(n)),
+        "keyword_unary" => format!("type T = {}X;", "keyof ".repeat(n)),
+        "postfix" => format!("const x = y{};", "!".repeat(n)),
+        "parens" => format!("const x = {}0{};", "(".repeat(n), ")".repeat(n)),
+        other => panic!("unknown shape {other}"),
+    }
+}
+
+/// The child half of [`outcome`]: parses the shape named by the environment on a small stack and prints the codes of
+/// the diagnostics. A plain test run, with no shape named, does nothing.
+#[test]
+fn child() {
+    let (Ok(name), Ok(n)) = (std::env::var("CALIPER_SHAPE"), std::env::var("CALIPER_DEPTH")) else { return };
+    let source = shape(&name, n.parse().unwrap());
+    let codes = std::thread::Builder::new()
+        .stack_size(CHILD_STACK)
+        .spawn(move || {
+            let data = parse_file(Utf8Path::new("/hostile/Deep.tsx"), &source);
+            data.diagnostics.iter().map(|d| d.code.clone()).collect::<Vec<_>>()
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    println!("CODES {codes:?}");
+}
+
+/// The diagnostic codes `parse_file` reports for the shape at depth `n`, or how the child died.
+fn outcome(name: &str, n: usize) -> Result<String, String> {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["extractor::guard_tests::child", "--exact", "--nocapture", "--test-threads=1"])
+        .env("CALIPER_SHAPE", name)
+        .env("CALIPER_DEPTH", n.to_string())
+        .output()
+        .unwrap();
+    if !output.status.success() {
+        return Err(format!("the parse of {name} at depth {n} died: {:?}", output.status));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    stdout
+        .lines()
+        .find_map(|line| line.split_once("CODES "))
+        .map(|(_, codes)| codes.to_owned())
+        .ok_or_else(|| stdout.into_owned())
+}
+
+/// Depths far past what the parser survives on 2 MiB in a debug or a release build, and well under the size of a
+/// real file.
+#[rstest]
+#[case("generics", 3000)]
+#[case("ternary", 8000)]
+#[case("ternary_chain", 8000)]
+#[case("conditional_type", 40_000)]
+#[case("template", 3000)]
+#[case("unary", 40_000)]
+#[case("spaced_unary", 40_000)]
+#[case("keyword_unary", 40_000)]
+#[case("postfix", 40_000)]
+#[case("parens", 3000)]
+fn a_hostile_nesting_is_refused_with_a_diagnostic_not_a_crash(#[case] name: &str, #[case] depth: usize) {
+    assert_eq!(outcome(name, depth), Ok("[ExcessiveNesting]".to_owned()));
+}
+
+/// Well inside the limit, each shape parses on the same stack in a debug build, which uses the most of it.
+#[rstest]
+#[case("generics")]
+#[case("ternary")]
+#[case("ternary_chain")]
+#[case("conditional_type")]
+#[case("template")]
+#[case("unary")]
+#[case("postfix")]
+#[case("parens")]
+fn nesting_inside_the_limit_parses_on_a_small_stack(#[case] name: &str) {
+    let codes = outcome(name, MAX_SOURCE_NESTING_DEPTH / 2 * 3 / 4).unwrap();
+    assert!(!codes.contains("ExcessiveNesting"), "{name} was refused: {codes}");
+}
+
+#[test]
+fn the_count_follows_each_shape_by_the_levels_the_parser_recurses() {
+    assert_eq!(max_nesting_depth(""), 0);
+    assert_eq!(max_nesting_depth(&shape("parens", 40)), 40);
+    assert_eq!(max_nesting_depth(&shape("generics", 40)), 40);
+    assert_eq!(max_nesting_depth(&shape("ternary", 40)), 40);
+    assert_eq!(max_nesting_depth(&shape("ternary_chain", 40)), 40);
+    assert_eq!(max_nesting_depth(&shape("conditional_type", 40)), 40);
+    // A template's `${` is a brace inside a template literal: two levels.
+    assert_eq!(max_nesting_depth(&shape("template", 40)), 80);
+    assert_eq!(max_nesting_depth(&shape("unary", 40)), 40);
+    assert_eq!(max_nesting_depth(&shape("spaced_unary", 40)), 40);
+    assert_eq!(max_nesting_depth(&shape("keyword_unary", 40)), 40);
+    assert_eq!(max_nesting_depth(&shape("postfix", 40)), 40);
+    // Levels add up where they are inside one another, and a closer ends what its bracket held.
+    assert_eq!(max_nesting_depth("f(A<{ a: b ? [c] : d }>); g(x < y);"), 5);
+    assert_eq!(max_nesting_depth("f((a) => (b) => 1); const x = a ?? b?.c; type T = { a?: 1; b?(): 2 };"), 3);
+    // Strings and comments are not skipped: a stray closer ends nothing, and the count never goes below zero.
+    assert_eq!(max_nesting_depth("/* ))) */ const s = '(((';"), 3);
+}
+
+/// Large files of ordinary code have no deep nesting by this count and are never refused.
+#[test]
+fn ordinary_code_is_never_refused() {
+    let n = MAX_SOURCE_NESTING_DEPTH * 10;
+    let sources = [
+        // Optional members: every `?` is closed by its `:`.
+        format!("interface Big {{\n{}}}", "  prop?: string;\n".repeat(n)),
+        // Comparisons open an angle that no `>` closes; the statement end does.
+        "const ok = a < b;\n".repeat(n),
+        format!("function f() {{\n{}}}", "  if (a < b) { x = a < b ? 1 : 2; }\n".repeat(n)),
+        "for (let i = 0; i < n; i++) {}\n".repeat(n),
+        // Arrows close an angle they never opened.
+        "const f = (a) => (b) => a >= b;\n".repeat(n),
+        "const g = a ?? b ?. c ? d : e;\n".repeat(n),
+        format!("const x = [\n{}];", "  a ? 1 : 2,\n".repeat(n)),
+        format!("const x = {{\n{}}};", "  key: a ? 1 : 2,\n".repeat(n)),
+        // A rule of dashes and a few nested generics, templates and conditionals.
+        format!("// {}\ntype T = A<B<C<D<string>>>>;\nconst s = `a${{`b${{c}}`}}`;", "-".repeat(100)),
+        format!("type T = {}never;", "A extends B ? 1 : ".repeat(100)),
+        format!("export const Card = () => <div>{}</div>;", "<span>{a < b && <i />}</span>".repeat(n)),
+    ];
+    for source in &sources {
+        let data = parse_file(Utf8Path::new("/ordinary/Big.tsx"), source);
+        let refused = data.diagnostics.iter().any(|d| d.code == DiagnosticCode::ExcessiveNesting);
+        assert!(!refused, "refused: {}", &source[..source.len().min(80)]);
+    }
+}

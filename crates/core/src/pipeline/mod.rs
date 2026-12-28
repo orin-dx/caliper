@@ -224,7 +224,8 @@ pub(super) fn merge_cached_dts_file(
 /// Read and parse one declaration file through the cache. An unreadable file is an error and is not parsed: parsing ""
 /// instead would cache an empty result under this path.
 pub(super) fn parse_cached_dts_file(path: &Utf8Path, cache: &DtsCache) -> Result<SourceData, Diagnostic> {
-    let source = std::fs::read_to_string(path).map_err(|error| Diagnostic::io_read_error(path, &error))?;
+    let source = crate::bounded_read::read_regular_text(path.as_std_path(), crate::bounded_read::MAX_SOURCE_BYTES)
+        .map_err(|error| Diagnostic::io_read_error(path, &error))?;
     Ok(match cache.get(path, &source) {
         Some(cached) => cached,
         None => {

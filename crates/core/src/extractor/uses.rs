@@ -7,7 +7,7 @@ use oxc_ast::ast::*;
 use oxc_span::Span;
 use rustc_hash::FxHashMap;
 
-use crate::types::{ComponentExport, DiagnosticCode};
+use crate::types::{ComponentExport, Diagnostic, DiagnosticCode, DiagnosticSeverity};
 
 use super::SourceDataCollector;
 
@@ -42,6 +42,20 @@ impl Subject {
     pub(super) fn of(mapping: &crate::types::ComponentMapping) -> Self {
         if mapping.bound { Self::local(mapping.component_name.as_str()) } else { Self::Inline(mapping.span_start) }
     }
+}
+
+/// The most export paths one component keeps ([`SourceDataCollector::component_exports`]); real code attaches a
+/// component under one or two.
+pub(super) const MAX_EXPORT_PATHS: usize = 32;
+
+/// The names of the bindings among `subjects`: the ones an attachment can name as its parent.
+fn local_names<'a>(subjects: impl Iterator<Item = &'a Subject>) -> Vec<CompactString> {
+    subjects
+        .filter_map(|subject| match subject {
+            Subject::Local(name) => Some(name.clone()),
+            Subject::Inline(_) => None,
+        })
+        .collect()
 }
 
 /// How the module exports each of its components.
@@ -160,7 +174,10 @@ impl<'src> SourceDataCollector<'src> {
     /// component attached to an exported one through the parent's exports, transitively. A component keeps the paths of
     /// the first round that reaches it, so attachments that form a cycle end. A parent is always a binding; a component
     /// is a [`Subject`], so an inline sub-component gets the paths of its own attachments and no other's.
-    pub(super) fn component_exports(&self) -> ComponentExports {
+    ///
+    /// Attachments that fan out and meet again (`A.x = B; A.y = B; B.x = C; B.y = C; ...`) reach a component by two
+    /// paths per level, so a component keeps at most [`MAX_EXPORT_PATHS`] of them, and says so.
+    pub(super) fn component_exports(&mut self) -> ComponentExports {
         let mut exports: ComponentExports = self
             .exported_locals
             .iter()
@@ -171,15 +188,36 @@ impl<'src> SourceDataCollector<'src> {
         if let Some(start) = self.anonymous_default {
             exports.insert(Subject::Inline(start), vec![ComponentExport::named("default")]);
         }
-        loop {
+        // An attachment is read in the round after its parent is first exported: it reaches its component then or never.
+        let mut by_parent: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+        for (index, attachment) in self.attached_to.iter().enumerate() {
+            by_parent.entry(attachment.parent.as_str()).or_default().push(index);
+        }
+        let mut new_parents = local_names(exports.keys());
+        let mut cut: Vec<String> = Vec::new();
+        while !new_parents.is_empty() {
+            // In source order, so the paths of a component are listed in the order of the attachments that reach it.
+            let mut due: Vec<usize> =
+                new_parents.iter().filter_map(|parent| by_parent.get(parent.as_str())).flatten().copied().collect();
+            due.sort_unstable();
             let mut reached = ComponentExports::default();
-            for Attachment { sub, parent, property } in &self.attached_to {
+            for Attachment { sub, parent, property } in due.into_iter().map(|index| &self.attached_to[index]) {
                 if exports.contains_key(sub) {
                     continue;
                 }
                 let Some(through) = exports.get(&Subject::Local(parent.clone())) else { continue };
                 let paths = reached.entry(sub.clone()).or_default();
                 for export in through {
+                    if paths.len() >= MAX_EXPORT_PATHS {
+                        let name = match sub {
+                            Subject::Local(name) => format!("'{name}'"),
+                            Subject::Inline(_) => "an inline sub-component".to_owned(),
+                        };
+                        if !cut.contains(&name) {
+                            cut.push(name);
+                        }
+                        break;
+                    }
                     let path = match property {
                         Some(property) => export.member(property.as_str()),
                         None => export.clone(),
@@ -189,11 +227,24 @@ impl<'src> SourceDataCollector<'src> {
                     }
                 }
             }
-            if reached.is_empty() {
-                return exports;
-            }
+            new_parents = local_names(reached.keys());
             exports.extend(reached);
         }
+        if let Some(first) = cut.first() {
+            self.data.diagnostics.push(
+                Diagnostic::new(
+                    DiagnosticSeverity::Info,
+                    DiagnosticCode::SkippedCandidate,
+                    format!(
+                        "{} component(s) are attached through more than {MAX_EXPORT_PATHS} export paths each (first: \
+                         {first}); the paths past {MAX_EXPORT_PATHS} are not listed",
+                        cut.len()
+                    ),
+                )
+                .with_file(self.file_path.to_string()),
+            );
+        }
+        exports
     }
 
     pub(super) fn record_call(&mut self, call: &CallExpression<'_>) {

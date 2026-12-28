@@ -79,79 +79,131 @@ fn imports_a_value(import: &ImportDeclaration<'_>) -> bool {
 
 // ─── Entry Point ─────────────────────────────────────────────────────────────
 
-/// Maximum bracket-nesting depth a source file may contain before we refuse to parse it.
+/// The deepest [`max_nesting_depth`] a source file may have before we refuse to parse it.
 ///
-/// `oxc_parser`'s recursive-descent grammar has no depth guard for nested parenthesized
-/// types, object type literals, or conditional types — a file with ~6,000+ levels of
-/// nesting deterministically stack-overflows the parser itself (confirmed via a
-/// standalone parser-only harness). 2000 leaves a wide safety margin.
-const MAX_SOURCE_NESTING_DEPTH: usize = 2000;
+/// `oxc_parser` recurses once per level of nesting and has no depth guard, so a hostile file overflows the 2 MiB stack
+/// of a rayon worker, which aborts the process. Measured on that stack, a debug build overflows from about 500 levels
+/// of parentheses and 750 of generics or template interpolations; a release build from about 1,500 to 2,000. Real
+/// source stays under a few dozen levels: of 160,000 `.ts` files in the five corpora and their `node_modules`, the
+/// deepest generated types count 143, and a 72 KB markdown string, whose stray brackets count too, 257.
+const MAX_SOURCE_NESTING_DEPTH: usize = 512;
 
 /// Maximum AST recursion depth for `ts_type_to_collected` and its mutually
-/// recursive siblings. `max_bracket_nesting_depth` bounds raw-text bracket
-/// depth as a cheap pre-parse proxy for parser stack safety, but chained
-/// conditional types (`A extends B ? C extends D ? ... : ... : ...`) add one
-/// AST level per `? :` with no brackets at all — the proxy metric undercounts
-/// exactly this shape. This counter guards the extractor's own recursion the
+/// recursive siblings. `max_nesting_depth` bounds the parser's stack before
+/// the parse; this counter guards the extractor's own recursion the
 /// same way the resolver's `depth: u8` / `MAX_DEPTH` already guards
 /// `resolve_collected_type` (see `resolver/mod.rs`), just at a higher ceiling
 /// since this walk is a single in-process AST-to-struct conversion, not
-/// cross-file resolution. `MAX_SOURCE_NESTING_DEPTH` (bracket-based) and this
+/// cross-file resolution. `MAX_SOURCE_NESTING_DEPTH` (text-based) and this
 /// constant (AST-based) are independent knobs and do not need to match.
 const MAX_TYPE_COLLECT_DEPTH: u8 = 200;
 
-/// Cheap linear scan bounding the maximum bracket-nesting depth of `source`.
+/// A linear scan bounding how deep the parser recurses on `source`, stopping once the count passes
+/// [`MAX_SOURCE_NESTING_DEPTH`]: the unclosed `(`, `[` and `{` (a template's `${` counts twice), the `<` of generics
+/// that no `>` has closed, the `?` of conditionals, and a run of unary operators (`!`, `-`, `typeof`, ...), which is
+/// also how a postfix `!` chain reads.
 ///
-/// Only tracks a running max, not full balance — sufficient to bound recursion depth
-/// before handing the source to the real parser. Comments and string/template
-/// literals are skipped entirely rather than scanned for brackets: real .d.ts
-/// files (TypeScript's own `lib.dom.d.ts` included) ship prose JSDoc with
-/// unmatched brackets — e.g. MDN-scraped artifacts like `MISSING: RFC(5646,
-/// '...')].` — that would otherwise drive `depth` negative and, once negative
-/// enough, wrap on the next legitimate bracket. Doesn't track `${...}`
-/// interpolation inside template literals as real nesting; under-counting a
-/// rare template-literal type's internal depth is an acceptable trade-off for
-/// a crash-prevention heuristic, never causing a false rejection.
-fn max_bracket_nesting_depth(source: &str) -> usize {
+/// Nothing is skipped, neither comments nor strings nor regular expressions, so a regular expression or a template's
+/// text cannot swallow nesting the way it does a scan that skips them. The price is that a stray bracket in prose
+/// counts, each drifting the count by one (a file would need hundreds to be refused), and that closers in strings
+/// placed between the openers lower it: this is the guard against the shapes that overflow by accident or by the
+/// obvious attack, not a proof against a lexer-aware one. Angles end at the `;` of their statement and conditionals at a `,` or `;`, which keeps the
+/// comparisons and optional members of an ordinary file from adding up, and a closer ends what was opened inside its
+/// bracket.
+fn max_nesting_depth(source: &str) -> usize {
+    /// What a bracket's closer restores: the depth before it, and the angles and conditionals of the code around it.
+    struct Open {
+        depth: usize,
+        angles: usize,
+        conds: usize,
+    }
+
     let bytes = source.as_bytes();
-    let mut depth: usize = 0;
-    let mut max_depth: usize = 0;
+    let mut open: Vec<Open> = Vec::new();
+    let (mut depth, mut angles, mut conds, mut unary_run, mut deepest) = (0, 0, 0, 0, 0);
     let mut i = 0;
     while i < bytes.len() {
-        match bytes[i] {
-            b'/' if bytes.get(i + 1) == Some(&b'/') => {
-                i += 2;
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                i += 2;
-                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(bytes.len());
-            }
-            quote @ (b'\'' | b'"' | b'`') => {
-                i += 1;
-                while i < bytes.len() && bytes[i] != quote {
-                    i += if bytes[i] == b'\\' && i + 1 < bytes.len() { 2 } else { 1 };
-                }
-                i = (i + 1).min(bytes.len());
-            }
-            b'(' | b'{' | b'[' => {
-                depth += 1;
-                max_depth = max_depth.max(depth);
+        let byte = bytes[i];
+        if byte.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$') {
                 i += 1;
             }
-            b')' | b'}' | b']' => {
-                depth = depth.saturating_sub(1);
-                i += 1;
+            let operator = matches!(
+                &bytes[start..i],
+                b"typeof" | b"void" | b"delete" | b"await" | b"keyof" | b"readonly" | b"unique"
+            );
+            unary_run = if operator { unary_run + 1 } else { 0 };
+        } else {
+            match byte {
+                b'!' | b'~' | b'+' | b'-' => unary_run += 1,
+                b'(' | b'[' | b'{' => {
+                    unary_run = 0;
+                    open.push(Open { depth, angles, conds });
+                    depth += if byte == b'{' && i > 0 && bytes[i - 1] == b'$' { 2 } else { 1 };
+                    (angles, conds) = (0, 0);
+                }
+                b')' | b']' | b'}' => {
+                    unary_run = 0;
+                    if let Some(enclosing) = open.pop() {
+                        (depth, angles, conds) = (enclosing.depth, enclosing.angles, enclosing.conds);
+                    }
+                }
+                b'<' => {
+                    unary_run = 0;
+                    angles += 1;
+                    depth += 1;
+                }
+                // The `>` of an arrow closes nothing.
+                b'>' => {
+                    unary_run = 0;
+                    if angles > 0 && i > 0 && bytes[i - 1] != b'=' {
+                        angles -= 1;
+                        depth -= 1;
+                    }
+                }
+                b';' => {
+                    unary_run = 0;
+                    depth -= angles + conds;
+                    (angles, conds) = (0, 0);
+                }
+                b',' => {
+                    unary_run = 0;
+                    depth -= conds;
+                    conds = 0;
+                }
+                b'?' => {
+                    unary_run = 0;
+                    if opens_conditional(bytes, i) {
+                        conds += 1;
+                        depth += 1;
+                    }
+                }
+                _ => unary_run = 0,
             }
-            _ => i += 1,
+            i += 1;
+        }
+        deepest = deepest.max(depth + unary_run);
+        if deepest > MAX_SOURCE_NESTING_DEPTH {
+            break;
         }
     }
-    max_depth
+    deepest
+}
+
+/// Whether the `?` at `at` is a conditional's, not `??`, `?.`, or the mark of an optional member or parameter (`a?:`,
+/// `a?,`, `(a?)`).
+fn opens_conditional(bytes: &[u8], at: usize) -> bool {
+    let next = bytes.get(at + 1).copied();
+    let marks_optional = matches!(
+        bytes[at + 1..].iter().copied().find(|byte| !byte.is_ascii_whitespace()),
+        Some(b':' | b',' | b')' | b']' | b';' | b'=')
+    );
+    !(at > 0 && bytes[at - 1] == b'?' || matches!(next, Some(b'?' | b'.')) || marks_optional)
 }
 
 /// Whether `path` names a TypeScript source: the one list that source discovery and dependency loading both use.
@@ -168,18 +220,20 @@ pub(crate) fn is_typescript(path: &std::path::Path) -> bool {
 /// are reported via `SourceData::diagnostics` rather than failing silently or
 /// letting the parser overrun the stack.
 pub fn parse_file(path: &Utf8Path, source: &str) -> SourceData {
-    let observed_depth = max_bracket_nesting_depth(source);
-    if observed_depth > MAX_SOURCE_NESTING_DEPTH {
+    if max_nesting_depth(source) > MAX_SOURCE_NESTING_DEPTH {
         let mut data = SourceData::default();
         data.diagnostics.push(Diagnostic {
             severity: DiagnosticSeverity::Error,
             message: format!(
-                "File exceeds maximum type nesting depth ({observed_depth} > {MAX_SOURCE_NESTING_DEPTH}), skipped to avoid parser stack overflow"
+                "File nests deeper than {MAX_SOURCE_NESTING_DEPTH} levels, skipped to avoid parser stack overflow"
             ),
             file: Some(path.to_string()),
             line: None,
             column: None,
-            help: Some("Reduce nested parenthesized/object/conditional types in this file.".into()),
+            help: Some(
+                "Reduce the nesting of brackets, generics, conditionals, template literals and operators in this file."
+                    .into(),
+            ),
             code: DiagnosticCode::ExcessiveNesting,
             affects: Vec::new(),
         });
@@ -1556,6 +1610,9 @@ fn line_and_column(source: &str, offset: u32) -> (u32, u32) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod guard_tests;
 
 #[cfg(test)]
 mod scope_tests;

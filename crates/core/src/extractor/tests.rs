@@ -2036,23 +2036,14 @@ fn test_excessive_nesting_guard() {
 }
 
 #[test]
-fn test_nesting_guard_ignores_brackets_inside_comments() {
-    // Regression test for: TypeScript's own real lib.dom.d.ts ships JSDoc
-    // comments scraped from MDN containing artifacts like
-    // `... MISSING: RFC(5646, '...')].` — a stray, unmatched `]` with no
-    // opening `[` anywhere nearby (confirmed present verbatim ~2000 times
-    // in the real file). `max_bracket_nesting_depth` counted brackets
-    // byte-by-byte with no comment/string awareness, so each of these
-    // drove its running depth negative; once enough had accumulated, the
-    // next legitimate `(`/`{`/`[` in real code still left depth negative,
-    // and casting that negative `i64` to `usize` wrapped to ~u64::MAX,
-    // spuriously tripping the "exceeds maximum nesting depth" guard and
-    // silently discarding the entire file — 0 interfaces extracted from a
-    // 1.8MB file whose real code nesting never exceeds a handful of levels.
-    let noisy_comment = "/** MISSING: RFC(5646, 'tag')]. */\n".repeat(10);
+fn test_nesting_guard_survives_stray_closers_in_comments() {
+    // TypeScript's own lib.dom.d.ts ships JSDoc scraped from MDN with an unmatched `]` after `MISSING: RFC(5646,
+    // '...')` about 2000 times. The count never goes below zero, so they do not hide the real code's nesting, and the
+    // file is not refused.
+    let noisy_comment = "/** MISSING: RFC(5646, 'tag')]. */\n".repeat(2000);
     let source = format!("{noisy_comment}interface Foo {{ bar: string; }}");
-    let observed = max_bracket_nesting_depth(&source);
-    assert!(observed < 5, "expected shallow depth (comment brackets should not count), got {observed}");
+    let observed = max_nesting_depth(&source);
+    assert!(observed < 5, "expected shallow depth, got {observed}");
 }
 
 #[test]
@@ -2237,28 +2228,21 @@ fn zero_param_pascal_case_function_declaration_is_not_flagged_as_skipped() {
 }
 
 #[test]
-fn deeply_chained_conditional_types_hit_the_depth_guard_not_the_bracket_heuristic() {
-    // Adversarial case for the depth-tracking gap: chained conditional types
-    // (`A extends B ? C extends D ? ... : ... : ...`) add one AST recursion
-    // level per `? :` with only 2 brackets total (none at all, actually —
-    // conditional types need no parens/braces/brackets per level), so
-    // max_bracket_nesting_depth's proxy metric undercounts this shape badly.
-    // Construct enough chained conditionals to exceed the depth guard while
-    // staying far under MAX_SOURCE_NESTING_DEPTH's bracket-based limit (2000),
-    // proving the depth counter — not the existing bracket guard — is what
-    // catches this.
+fn deeply_chained_conditional_types_hit_the_depth_guard_not_the_nesting_limit() {
+    // Chained conditional types (`A extends B ? C extends D ? ... : ... : ...`) add one AST recursion level per
+    // `? :`. Construct enough to exceed the depth guard while staying under MAX_SOURCE_NESTING_DEPTH, proving the
+    // depth counter, not the pre-parse nesting limit, is what catches this.
     let mut ty = "boolean".to_owned();
-    for i in 0..600 {
+    for i in 0..300 {
         ty = format!("T{i} extends string ? {ty} : never");
     }
     let source = format!("type Deep = {ty};");
 
-    // The bracket-nesting proxy must NOT trip on this source — proves this
-    // test is closing a real gap, not duplicating existing coverage.
+    // The nesting limit must NOT trip on this source — proves this test is closing a real gap, not duplicating
+    // existing coverage.
     assert!(
-        max_bracket_nesting_depth(&source) <= MAX_SOURCE_NESTING_DEPTH,
-        "test fixture is invalid: bracket heuristic already catches this, \
-         defeating the purpose of the adversarial case"
+        max_nesting_depth(&source) <= MAX_SOURCE_NESTING_DEPTH,
+        "test fixture is invalid: the nesting limit already catches this, defeating the purpose of the adversarial case"
     );
 
     let path = Utf8Path::new("/test/deep-conditional.ts");

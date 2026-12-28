@@ -96,7 +96,7 @@ impl WrittenUnions {
 
 /// The written unions of `source`, the text of `path`. Empty for a file too deeply nested to parse safely.
 pub(crate) fn written_unions(path: &camino::Utf8Path, source: &str) -> WrittenUnions {
-    if super::max_bracket_nesting_depth(source) > super::MAX_SOURCE_NESTING_DEPTH {
+    if super::max_nesting_depth(source) > super::MAX_SOURCE_NESTING_DEPTH {
         return WrittenUnions::default();
     }
     let allocator = Allocator::default();
