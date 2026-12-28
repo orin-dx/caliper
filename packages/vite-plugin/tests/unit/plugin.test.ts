@@ -82,6 +82,7 @@ vi.mock('caliper-docgen-napi', () => ({
   extractFileIncremental: vi.fn(),
   closeSession: vi.fn(),
   sessionDocgenInfo: vi.fn(),
+  sessionRefine: vi.fn().mockResolvedValue(null),
   resolutionConfigFiles: vi.fn(() => ['/project/tsconfig.json']),
   isResolutionConfig: vi.fn((_session: number, file: string) => file === '/project/tsconfig.json'),
 }))
@@ -180,8 +181,26 @@ describe('caliperDocgen', () => {
       expect(napi.createSession).toHaveBeenCalledWith(expect.objectContaining({ srcDirs: ['/project/src'] }))
     })
 
-    it('keeps the session structural: the plugin never waits for the checker the binding starts by default', () => {
+    it('asks the checker by default, and for every component only once the structural output is out', () => {
+      expect(napi.createSession).toHaveBeenCalledWith(
+        expect.objectContaining({ checker: undefined, semanticWaitMs: 10_000 }),
+      )
+    })
+
+    it('keeps the session structural with `checker: false`, which never asks to refine it', async () => {
+      vi.clearAllMocks()
+      const structural = caliperDocgen({ srcDirs: ['src'], checker: false })
+      ;(structural.configResolved as Function)({ root: '/project', command: 'build' })
+      await (structural.buildStart as Function).call(pluginContext())
+
       expect(napi.createSession).toHaveBeenCalledWith(expect.objectContaining({ checker: false }))
+      expect(napi.sessionRefine).not.toHaveBeenCalled()
+    })
+
+    it('refuses a `checker` that is not true or false', () => {
+      expect(() => caliperDocgen({ srcDirs: ['src'], checker: 'off' as any })).toThrow(
+        '[caliper-docgen] checker is "off", expected true or false',
+      )
     })
 
     // createSession runs synchronously inside configResolved. Per the Rust
@@ -410,6 +429,64 @@ describe('caliperDocgen', () => {
 
     const sentUpdates = (ctx: ReturnType<typeof clientEnv>) =>
       ctx.environment.hot.send.mock.calls.filter(([event]) => event === 'caliper-docgen:update').map(([, data]) => data)
+
+    describe('with the checker', () => {
+      const descriptions = (ctx: ReturnType<typeof clientEnv>) =>
+        sentUpdates(ctx).map((sent) => [sent.revision, sent.updatedComponents[0].description])
+
+      it("sends the structural update first and the checker's after it, at the same revision", async () => {
+        ;(napi.extractFileIncremental as any).mockResolvedValueOnce(update(2, ['Button'], [], 'structural'))
+        ;(napi.sessionRefine as any).mockResolvedValueOnce(update(2, ['Button'], [], 'checker'))
+        const ctx = clientEnv(true)
+
+        const result = await (plugin.hotUpdate as Function).call(ctx, makeOpts('/project/src/Button.tsx'))
+
+        // The change is answered before the checker is: the hook returned with only the structural update sent.
+        expect(descriptions(ctx)).toEqual([[2, 'structural']])
+        expect(result).toEqual([changedModule, virtualModule])
+        await vi.waitFor(() => expect(sentUpdates(ctx)).toHaveLength(2))
+        expect(descriptions(ctx)).toEqual([
+          [2, 'structural'],
+          [2, 'checker'],
+        ])
+        expect(sentUpdates(ctx)[1].file).toBe('src/Button.tsx')
+        expect(ctx.environment.moduleGraph.invalidateModule).toHaveBeenCalledWith(virtualModule)
+      })
+
+      it('drops an answer for a revision a newer change has replaced', async () => {
+        ;(napi.sessionRefine as any).mockResolvedValueOnce(update(1, ['Button'], [], 'stale'))
+        const ctx = clientEnv()
+
+        await (plugin.hotUpdate as Function).call(ctx, makeOpts('/project/src/Button.tsx'))
+        await vi.waitFor(() => expect(napi.sessionRefine).toHaveBeenCalledTimes(1))
+        await new Promise((resolve) => setTimeout(resolve, 10))
+
+        expect(descriptions(ctx)).toEqual([[2, '']])
+      })
+
+      it('keeps serving the structural output when the checker fails', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        ;(napi.sessionRefine as any).mockRejectedValueOnce(new Error('checker down'))
+        const ctx = clientEnv()
+
+        await (plugin.hotUpdate as Function).call(ctx, makeOpts('/project/src/Button.tsx'))
+        await vi.waitFor(() => expect(warn).toHaveBeenCalled())
+
+        expect(warn.mock.calls[0]![0]).toContain('checker down')
+        expect(descriptions(ctx)).toEqual([[2, '']])
+        warn.mockRestore()
+      })
+
+      it('asks for no refinement with `checker: false`', async () => {
+        const structural = caliperDocgen({ srcDirs: ['src'], checker: false })
+        ;(structural.configResolved as Function)({ root: '/project' })
+
+        await (structural.hotUpdate as Function).call(clientEnv(), makeOpts('/project/src/Button.tsx'))
+        await new Promise((resolve) => setTimeout(resolve, 10))
+
+        expect(napi.sessionRefine).not.toHaveBeenCalled()
+      })
+    })
 
     it('calls extractFileIncremental for tsx files in srcDirs', async () => {
       await (plugin.hotUpdate as Function).call(clientEnv(), makeOpts('/project/src/Button.tsx'))
@@ -1115,6 +1192,32 @@ describe('caliperDocgen', () => {
       ;(plugin.configResolved as Function)({ root: '/project', command: 'build' })
       await (plugin.buildStart as Function).call(pluginContext())
       expect(napi.initializeSession).toHaveBeenCalledWith(42, expect.objectContaining({ srcDirs: ['/project/src'] }))
+    })
+
+    it('waits for the checker, so the module a build serves is its answer', async () => {
+      ;(napi.sessionRefine as any).mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        return update(1, ['Button'], [], 'checker')
+      })
+      ;(plugin.configResolved as Function)({ root: '/project', command: 'build' })
+
+      await (plugin.buildStart as Function).call(pluginContext())
+
+      expect(napi.sessionRefine).toHaveBeenCalledWith(42)
+      expect((napi.sessionRefine as any).mock.invocationCallOrder[0]).toBeGreaterThan(
+        (napi.initializeSession as any).mock.invocationCallOrder[0],
+      )
+    })
+
+    it('builds with the structural props, and says so, when the checker cannot answer', async () => {
+      ;(napi.sessionRefine as any).mockRejectedValueOnce(new Error('checker down'))
+      ;(plugin.configResolved as Function)({ root: '/project', command: 'build' })
+      const ctx = { ...pluginContext(), warn: vi.fn() }
+
+      await (plugin.buildStart as Function).call(ctx)
+
+      expect(ctx.warn).toHaveBeenCalledWith(expect.stringContaining('structural resolver'))
+      expect(ctx.warn).toHaveBeenCalledWith(expect.stringContaining('checker down'))
     })
 
     it('does not run cold extraction when the command is "serve" (configureServer handles it)', async () => {

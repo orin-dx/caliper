@@ -30,12 +30,25 @@ export interface CaliperDocgenOptions {
    * own included (the default), those and project sources of more than 30 props, or none.
    */
   collapseInheritedProps?: 'dependencies' | 'all' | 'none'
+  /**
+   * Ask the built-in TypeScript checker for each component's props. Default: `true`. Every output is published
+   * structurally first, and the checker's props follow as a second `caliper-docgen:update` once it has answered;
+   * `vite build` waits for it. `false` keeps the structural resolver's props alone, which is faster and misses what only
+   * the checker evaluates.
+   */
+  checker?: boolean
 }
 
 /**
- * What the native session is created with: the options, with the source directories made absolute. The plugin serves
- * the whole output as one module and injects docs into every transformed file, and neither waits for a checker, so
- * its session is the structural resolver's (`checker: false`); the CLI and the Storybook addon ask the checker.
+ * How long the checker may take over one component before the structural props stand, in milliseconds. The plugin
+ * never waits on it in the dev server, so the wait only bounds how long a checker answer can trail the structural one.
+ */
+const SEMANTIC_WAIT_MS = 10_000
+
+/**
+ * What the native session is created with: the options, with the source directories made absolute. The session asks
+ * the checker unless `checker: false`; it is asked for every component after the structural output is out
+ * (`sessionRefine`), not per request, since the plugin serves the whole output as one module.
  */
 export function toNapiOptions(options: CaliperDocgenOptions, srcDirs: string[]): JsExtractOptions {
   return {
@@ -45,6 +58,7 @@ export function toNapiOptions(options: CaliperDocgenOptions, srcDirs: string[]):
     cache: options.cache,
     loadDependencies: options.loadDependencies,
     collapseInheritedProps: options.collapseInheritedProps,
-    checker: false,
+    checker: options.checker,
+    semanticWaitMs: SEMANTIC_WAIT_MS,
   }
 }
