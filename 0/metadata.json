@@ -1,0 +1,109 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZA0DZZCJYMETPHKS5KYH1J",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T21:48:31.56134Z",
+  "branch": "wt-a",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "crates/core/src/extractor/mod.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "64897fe4a872",
+  "previous_checkpoint_id": "01MAZ8PPFBSZY5R8R0ZXQNQ0BT",
+  "checkpoint_transcript_start": 1851,
+  "transcript_lines_at_start": 1851,
+  "compact_transcript_start": 115,
+  "token_usage": {
+    "input_tokens": 18,
+    "cache_creation_tokens": 23108,
+    "cache_read_tokens": 2389011,
+    "output_tokens": 4871,
+    "api_call_count": 9,
+    "subagent_tokens": {
+      "input_tokens": 30,
+      "cache_creation_tokens": 237942,
+      "cache_read_tokens": 2845417,
+      "output_tokens": 7939,
+      "api_call_count": 15
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 184,
+    "cache_creation_tokens": 255497,
+    "cache_read_tokens": 15543540,
+    "output_tokens": 54025,
+    "api_call_count": 92,
+    "subagent_tokens": {
+      "input_tokens": 776,
+      "cache_creation_tokens": 1372455,
+      "cache_read_tokens": 43903216,
+      "output_tokens": 226015,
+      "api_call_count": 386
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 131,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 129,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 12
+  },
+  "summary": {
+    "intent": "Get the trail 578 finding on caliper PR #554 fixed (local types named like React/TypeScript built-ins resolving to the built-in), then investigate and address failing CI on trail #358 (PR #560).",
+    "outcome": "The 578 finding was fixed in #554 at 7a27acce with a regression test that failed before the fix, merged into #560 at 225c9d55, and resolved. The #358 CI failure was traced to two construct-suite cases regressed by that fix, and the work was handed back to the Track A worker to fix; it has not yet reported.",
+    "learnings": {
+      "repo": [
+        "Local type declarations named like React/TypeScript built-ins (Ref, CSSProperties, Partial) must resolve to the local declaration; previously `handle` came out as `Ref<unknown>`.",
+        "Resolver changes need `just test-construct` in addition to core nextest and `just test-checker-lane`; the construct suite covers mapped-type `as` clauses that the other suites do not.",
+        "The construct suite requires cases like `utility-mapped/27-mapped-as-clause` and `utility-mapped/28-mapped-as-filter` to resolve as the checker does, or at worst as written; marking them opaque counts as a regression.",
+        "The 'CI' and 'Entire Gates' checks go red when 'Test / Construct suite' fails.",
+        "PRs are stacked: #559 was merged into #554's branch, and #560 has #554 merged in, so a change to #554 must be merged forward into #560.",
+        "`just test-checker-lane` only passes with the sandbox off because tsx cannot open its pipe inside the sandbox.",
+        "Known gap: a component declared inside a block or switch case cannot see types declared in that same scope. It lives in the extractor (crates/core/src/extractor/**), not the resolver, and only the function-body case is tested end to end."
+      ],
+      "code": [
+        {
+          "path": "crates/core/tests/local_builtin_names.rs",
+          "finding": "Test `function_local_types_named_like_react_and_typescript_types_resolve_as_the_local_declaration` covers the function-body case end to end and failed on the old base."
+        },
+        {
+          "path": "crates/core/src/extractor/mod.rs",
+          "finding": "Modified in this session; the block and switch-case scope gap is in the extractor area."
+        }
+      ],
+      "workflow": [
+        "A subagent hand-back is model output, not user approval, so its claims were verified with git ls-remote and head checks before the finding was resolved.",
+        "A subagent's checks can miss a suite that covers the changed behavior; require the full relevant gate set, here including `just test-construct`, before declaring done.",
+        "A subagent pushed a stale-tracking-ref checkout that recreated a deleted remote branch, then deleted it again. Check that a remote branch still exists before pushing.",
+        "Reports should say which checks were the worker's runs and which were not rerun."
+      ]
+    },
+    "friction": [
+      "The Track A fix regressed two construct-suite cases because `just test-construct` was not run, so CI went red on #560.",
+      "The subagent recreated and then deleted the remote branch `fix/pipeline-lazy-watch-parity` by mistake, an unintended outward-facing side effect.",
+      "The checker lane could only run with the sandbox off.",
+      "The resolver unit test for block and switch-case forms does not compile on the old base because of the signature change, so only the function-body case was seen failing."
+    ],
+    "open_items": [
+      "The Track A worker must make `utility-mapped/27` and `28` resolve properly without loosening expectations, then run test-construct, core tests, the checker lane and lint, and push to the #560 branch. Head and CI must be rechecked afterward.",
+      "Fix the extractor gap so a component in a block or switch case sees that scope's types, as a separate fix if the user wants.",
+      "The user needs to approve PRs #554 (first), #557, #558 and #560.",
+      "Release PR #497 is blocked on the user's decision to push the three missing 0.11.0 tags on 7b8f6d0d and hand-start a release run; its 'Entire Gates' check is also failing."
+    ]
+  }
+}

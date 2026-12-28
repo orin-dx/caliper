@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01Saq6cwUgP21PWpCFJLfVjB",
+  "agent_id": "af200265a9587a031",
+  "task_description": "Fix trail 578 scope finding on 554",
+  "token_usage": {
+    "input_tokens": 92,
+    "cache_creation_tokens": 110130,
+    "cache_read_tokens": 4508627,
+    "output_tokens": 25171,
+    "api_call_count": 46
+  },
+  "started_at": "2026-12-28T13:11:34.140618-08:00",
+  "completed_at": "2026-12-28T13:31:29.235504-08:00"
+}
