@@ -153,19 +153,15 @@ impl AnswerCache {
     }
 
     /// Keep `answered` for `key`. At [`MAX_ANSWERS`] the least recently used quarter goes first, so the scan is paid
-    /// once per quarter of the answers, and the props only they held go with them: the interner is built again from
-    /// the answers that stay.
+    /// once per quarter of the answers, and the interner lets go of the props only they held. Every tick is given
+    /// once, so the quarter is exactly the quarter.
     fn keep(&mut self, key: (String, u64), answered: &mut Answered) {
         if self.answers.len() >= MAX_ANSWERS && !self.answers.contains_key(&key) {
             let mut used: Vec<u64> = self.answers.values().map(|(used, _)| *used).collect();
             let (_, oldest_kept, _) = used.select_nth_unstable(MAX_ANSWERS / 4);
             let oldest_kept = *oldest_kept;
             self.answers.retain(|_, (used, _)| *used >= oldest_kept);
-            let props = PropInterner::default();
-            for (_, kept) in self.answers.values_mut() {
-                kept.component = kept.component.take().map(|component| shared(&props, component));
-            }
-            self.props = props;
+            self.props.forget_unshared();
         }
         answered.component = answered.component.take().map(|component| shared(&self.props, component));
         self.tick += 1;

@@ -129,23 +129,23 @@ pub(super) fn install_stub_typescript(root: &std::path::Path) {
     }
 }
 
-/// Write a file into a temp dir and return its Utf8PathBuf.
 /// A project directory outside the source tree, with the nearest `node_modules` above this crate linked in: a test that
 /// resolves `react` or the TypeScript lib files finds the repo's installed ones, as it would in a directory below the
 /// crate, and nothing a test writes lands in the source tree.
 fn project_tmp() -> TempDir {
     let tmp = TempDir::new().unwrap();
-    let modules = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    #[cfg(unix)]
+    if let Some(modules) = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .map(|dir| dir.join("node_modules"))
-        .find(|dir| dir.is_dir());
-    #[cfg(unix)]
-    if let Some(modules) = modules {
+        .find(|dir| dir.is_dir())
+    {
         std::os::unix::fs::symlink(modules, tmp.path().join("node_modules")).unwrap();
     }
     tmp
 }
 
+/// Write a file into a temp dir and return its Utf8PathBuf.
 fn write_file(dir: &TempDir, name: &str, content: &str) -> Utf8PathBuf {
     let path = dir.path().join(name);
     fs::write(&path, content).unwrap();
