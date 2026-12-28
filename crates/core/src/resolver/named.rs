@@ -525,7 +525,7 @@ fn evaluate_lib_alias(
 
 /// `NonNullable<A | B | undefined>` as `A | B` (csstype's `Property.Border<TLength>`) when none of the members that stay
 /// can hold `null` or `undefined` itself. `None` leaves the call as written.
-fn without_nullish(
+pub(super) fn without_nullish(
     name: &str,
     args: &[CollectedType],
     file: &Utf8Path,

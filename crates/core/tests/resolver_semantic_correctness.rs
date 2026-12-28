@@ -87,6 +87,23 @@ fn union_of_generic_variants_keeps_the_discriminant_each_member_is_given() {
 // ─── Mapped types with `as` key remapping ────────────────────────────────────
 
 #[test]
+fn mapped_type_whose_as_clause_filters_keys_lists_the_kept_keys() {
+    let output = run(&[(
+        "a.tsx",
+        r#"
+        interface Base { click: string; hover?: number; focus: boolean }
+        type Without = { [K in keyof Base as K extends "click" ? never : K]: Base[K] };
+        type Only = { [K in keyof Base as K extends "click" | "hover" ? K : never]: Base[K] };
+        export function W(props: Without) { return <div />; }
+        export function O(props: Only) { return <div />; }
+        "#,
+    )]);
+    assert_eq!(severe(&output), vec![]);
+    assert_eq!(props(&output, "W"), expected(&[("focus", "boolean"), ("hover?", "number")]));
+    assert_eq!(props(&output, "O"), expected(&[("click", "string"), ("hover?", "number")]));
+}
+
+#[test]
 fn mapped_type_with_key_remapping_is_diagnosed_instead_of_listing_the_source_keys() {
     let output = run(&[(
         "a.tsx",
@@ -190,6 +207,23 @@ fn non_nullable_props_base_has_its_arguments_props() {
     assert_eq!(severe(&output), vec![]);
     assert_eq!(props(&output, "NN"), expected(&[("a?", "string")]));
     assert_eq!(props(&output, "NU"), expected(&[("a?", "string")]));
+}
+
+#[test]
+fn non_nullable_of_an_alias_that_may_hold_null_is_diagnosed() {
+    let output = run(&[(
+        "a.tsx",
+        r#"
+        interface Opt { a?: string }
+        type Maybe = Opt | null;
+        export function NM(props: NonNullable<Maybe>) { return <div />; }
+        "#,
+    )]);
+    assert_eq!(props(&output, "NM"), expected(&[]));
+    assert_eq!(
+        severe(&output),
+        vec![(DiagnosticCode::OpaqueType, "Cannot evaluate the props of 'NonNullable<Maybe>'".to_owned())]
+    );
 }
 
 #[test]

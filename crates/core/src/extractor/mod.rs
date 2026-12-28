@@ -1081,15 +1081,27 @@ impl<'src> SourceDataCollector<'src> {
                 false_type: Box::new(self.ts_type_to_collected_at_depth(&c.false_type, depth + 1)),
             },
 
-            // `{ [K in Keys as Remap<K>]: V }` has the keys `Remap` makes, which `CollectedType::Mapped` cannot say: the
-            // type is kept as written, and the resolver diagnoses it where it is read as props.
-            TSType::TSMappedType(m) if m.name_type.is_some() => {
-                CollectedType::Raw(self.source[m.span.start as usize..m.span.end as usize].to_owned())
-            }
             TSType::TSMappedType(m) => {
                 // In OXC 0.135, TSMappedType has `constraint: TSType` directly (not via
                 // type_parameter) and `type_annotation: Option<TSType>` (not Box<TSTypeAnnotation>)
-                let key_type = self.ts_type_to_collected_at_depth(&m.constraint, depth + 1);
+                let constraint = self.ts_type_to_collected_at_depth(&m.constraint, depth + 1);
+                let key_type = match &m.name_type {
+                    None => constraint,
+                    // `as K extends X ? never : K` keeps the keys `Exclude<Keys, X>` does, and `? K : never` those
+                    // `Extract` does. Any other `as` makes keys `Mapped` cannot say: the type is kept as written, and
+                    // the resolver diagnoses it where it is read as props.
+                    Some(remap) => match key_filter(remap, m.key.name.as_str()) {
+                        Some((utility, filter)) => CollectedType::Named {
+                            name: utility.into(),
+                            args: vec![constraint, self.ts_type_to_collected_at_depth(filter, depth + 1)],
+                        },
+                        None => {
+                            return CollectedType::Raw(
+                                self.source[m.span.start as usize..m.span.end as usize].to_owned(),
+                            );
+                        }
+                    },
+                };
                 let value_type = m
                     .type_annotation
                     .as_ref()
@@ -1576,3 +1588,21 @@ impl evidence::Scope for SourceDataCollector<'_> {
 #[cfg(test)]
 mod oxc_parity_tests;
 mod shape;
+
+/// The TypeScript utility an `as` clause filters a mapped type's keys like, and the type it filters by: `Exclude` for
+/// `K extends X ? never : K`, `Extract` for `K extends X ? K : never`, where `K` is the mapped type's key.
+fn key_filter<'t, 'a>(remap: &'t TSType<'a>, key: &str) -> Option<(&'static str, &'t TSType<'a>)> {
+    let TSType::TSConditionalType(c) = remap else { return None };
+    let is_key = |ty: &TSType<'_>| {
+        matches!(ty, TSType::TSTypeReference(r)
+            if matches!(&r.type_name, TSTypeName::IdentifierReference(id) if id.name == key))
+    };
+    if !is_key(&c.check_type) {
+        return None;
+    }
+    match (&c.true_type, &c.false_type) {
+        (TSType::TSNeverKeyword(_), kept) if is_key(kept) => Some(("Exclude", &c.extends_type)),
+        (kept, TSType::TSNeverKeyword(_)) if is_key(kept) => Some(("Extract", &c.extends_type)),
+        _ => None,
+    }
+}
