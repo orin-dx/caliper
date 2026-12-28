@@ -5057,3 +5057,277 @@ fn a_component_asked_while_a_dependency_file_could_not_be_read_is_answered_in_fu
         assert_eq!(card, fresh_card, "other first: {other_first}: once the file reads, a fresh session's answer");
     }
 }
+
+#[test]
+fn evaluator_keyof_conditional_and_mapped_resolve_local_interface_in_scope() {
+    type Row<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+    let rows: &[Row] = &[
+        (
+            "mapped over keyof local interface",
+            "interface Row { fromModule: string }\n\
+             export function make() {\n\
+                 interface Row { id: string; rest: number }\n\
+                 type Props = { [K in keyof Row]: Row[K] };\n\
+                 return (p: Props) => <div />;\n\
+             }\n",
+            &[("id", "string"), ("rest", "number")],
+        ),
+        (
+            "conditional over keyof and member of local interface",
+            "interface Row { fromModule: string }\n\
+             export function make() {\n\
+                 interface Row { id: string; rest: number }\n\
+                 interface Props {\n\
+                     hasRest: 'rest' extends keyof Row ? 'yes' : 'no';\n\
+                     hasMod: 'fromModule' extends keyof Row ? 'yes' : 'no';\n\
+                     restNum: Row['rest'] extends number ? 'yes' : 'no';\n\
+                 }\n\
+                 return (p: Props) => <div />;\n\
+             }\n",
+            &[("hasMod", "\"no\""), ("hasRest", "\"yes\""), ("restNum", "\"yes\"")],
+        ),
+        (
+            "conditional props base over keyof local interface",
+            "interface Row { fromModule: string }\n\
+             export function make() {\n\
+                 interface Row { id: string; rest: number }\n\
+                 type Props = 'rest' extends keyof Row ? { ok: string } : { nope: number };\n\
+                 return (p: Props) => <div />;\n\
+             }\n",
+            &[("ok", "string")],
+        ),
+        (
+            "module alias keeps module interface while generic alias receives local interface",
+            "interface Row { fromModule: string }\n\
+             type ModKeys = keyof Row;\n\
+             type KeysOf<T> = keyof T;\n\
+             export function make() {\n\
+                 interface Row { id: string; rest: number }\n\
+                 type Props = { [K in ModKeys]: boolean } & { [K in KeysOf<Row>]: number };\n\
+                 return (p: Props) => <div />;\n\
+             }\n",
+            &[("fromModule", "boolean"), ("id", "number"), ("rest", "number")],
+        ),
+    ];
+
+    for (label, factory, expected) in rows {
+        let output = extract_one(&[
+            ("factory.tsx", factory),
+            ("Field.tsx", "import { make } from './factory';\nexport const Field = make();\n"),
+        ]);
+        assert_eq!(severe(&output), Vec::<&crate::types::Diagnostic>::new(), "{label}");
+        let found: Vec<(String, String)> = output.components["Field"]
+            .props
+            .iter()
+            .map(|(name, prop)| (name.clone(), prop.prop_type.raw_string()))
+            .collect();
+        let expected: Vec<(String, String)> =
+            expected.iter().map(|(name, ty)| ((*name).to_owned(), (*ty).to_owned())).collect();
+        assert_eq!(found, expected, "{label}");
+    }
+}
+
+#[test]
+fn a_tuple_conditional_respects_a_shadowing_component_type_parameter() {
+    let output = extract_one(&[(
+        "Box.tsx",
+        "type T = string;\n\
+         type S = string;\n\
+         export function Box<T>(props: {\n\
+             shadowed: [T extends string ? 1 : 2];\n\
+             direct: T extends string ? 1 : 2;\n\
+             unshadowed: [S extends string ? 1 : 2];\n\
+         }) { return null; }\n",
+    )]);
+
+    let props = &output.components["Box"].props;
+    assert_eq!(props["shadowed"].prop_type.raw_string(), "[T extends string ? 1 : 2]");
+    let PropType::Tuple(elements) = &props["shadowed"].prop_type else {
+        panic!("expected Tuple, got {:?}", props["shadowed"].prop_type);
+    };
+    assert!(
+        matches!(&elements[0].element_type, PropType::Opaque(d) if matches!(d.reason(), OpaqueReason::ConditionalType)),
+        "expected ConditionalType opaque element, got {:?}",
+        elements[0].element_type
+    );
+    assert_eq!(props["direct"].prop_type.raw_string(), "T extends string ? 1 : 2");
+    assert_eq!(props["unshadowed"].prop_type.raw_string(), "[1]");
+}
+
+#[test]
+fn multi_root_src_dirs_resolves_ambient_globals_from_later_dir() {
+    let tmp = TempDir::new().unwrap();
+    let dir_a = tmp.path().join("pkg-a/src");
+    let dir_b = tmp.path().join("pkg-b/src");
+    fs::create_dir_all(&dir_a).unwrap();
+    fs::create_dir_all(&dir_b).unwrap();
+
+    // Only pkg-b has typescript installed; pkg-a has none in or above it.
+    let ts_lib = tmp.path().join("pkg-b/node_modules/typescript/lib");
+    fs::create_dir_all(&ts_lib).unwrap();
+    fs::write(
+        tmp.path().join("pkg-b/node_modules/typescript/package.json"),
+        r#"{"name":"typescript","version":"5.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(ts_lib.join("lib.es5.d.ts"), "interface Date { getTime(): number; }\n").unwrap();
+    fs::write(ts_lib.join("lib.dom.d.ts"), "interface HTMLElement { dir: string; }\n").unwrap();
+
+    fs::write(
+        dir_a.join("Picker.tsx"),
+        "export function Picker(props: { selected?: Date; dir?: HTMLElement['dir'] }) { return null; }\n",
+    )
+    .unwrap();
+    fs::write(dir_b.join("Other.tsx"), "export function Other(props: { label: string }) { return null; }\n").unwrap();
+
+    let src_a = Utf8PathBuf::from_path_buf(dir_a).unwrap();
+    let src_b = Utf8PathBuf::from_path_buf(dir_b).unwrap();
+    let options = PipelineOptions {
+        src_dirs: vec![src_a.clone(), src_b],
+        cache_dir: Some(Utf8PathBuf::from_path_buf(tmp.path().join("cache")).unwrap()),
+        ..Default::default()
+    };
+
+    let output = extract(&options);
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .all(|d| d.code != DiagnosticCode::MissingTypeLibrary && d.code != DiagnosticCode::UnresolvableImport),
+        "expected ambient globals from later src_dir with no missing-lib/unresolvable diagnostics, got: {:?}",
+        output.diagnostics
+    );
+    let picker = &output.components["Picker"];
+    assert_eq!(picker.props["selected"].prop_type, PropType::Named { name: "Date".into(), args: vec![] });
+    assert_eq!(picker.props["dir"].prop_type, PropType::String);
+
+    // When no src_dir can resolve typescript, MissingTypeLibrary is still reported.
+    let dir_c = tmp.path().join("pkg-c/src");
+    fs::create_dir_all(&dir_c).unwrap();
+    let no_ts = extract(&PipelineOptions {
+        src_dirs: vec![src_a, Utf8PathBuf::from_path_buf(dir_c).unwrap()],
+        cache_dir: Some(Utf8PathBuf::from_path_buf(tmp.path().join("cache-no-ts")).unwrap()),
+        ..Default::default()
+    });
+    assert!(
+        no_ts.diagnostics.iter().any(|d| d.code == DiagnosticCode::MissingTypeLibrary),
+        "expected MissingTypeLibrary when no src_dir has typescript, got: {:?}",
+        no_ts.diagnostics
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn discover_warns_on_skipped_symlinked_directory_unless_excluded() {
+    let tmp = TempDir::new().unwrap();
+    let src = tmp.path().join("src");
+    let external = tmp.path().join("external");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&external).unwrap();
+    fs::write(src.join("Button.tsx"), "export function Button() { return null; }\n").unwrap();
+    fs::write(external.join("Shared.tsx"), "export function Shared() { return null; }\n").unwrap();
+
+    std::os::unix::fs::symlink(&external, src.join("linked")).unwrap();
+    std::os::unix::fs::symlink(&external, src.join("legacy")).unwrap();
+    std::os::unix::fs::symlink(&external, src.join("node_modules")).unwrap();
+
+    let src_utf8 = Utf8PathBuf::from_path_buf(src).unwrap();
+    let (files, diagnostics) = discover_files(&[src_utf8], &["legacy/".to_owned()]);
+
+    let file_names: Vec<&str> = files.iter().map(|f| f.file_name().unwrap()).collect();
+    assert_eq!(file_names, ["Button.tsx"]);
+    assert_eq!(diagnostics.len(), 1, "expected exactly one warning for 'linked', got: {diagnostics:?}");
+    let diag = &diagnostics[0];
+    assert_eq!(diag.severity, DiagnosticSeverity::Warning);
+    assert_eq!(diag.code, DiagnosticCode::IoError);
+    assert!(diag.message.contains("linked"), "expected message to name skipped link, got: {}", diag.message);
+    assert!(
+        diag.file.as_deref().is_some_and(|f| f.ends_with("/linked")),
+        "expected file path for link: {:?}",
+        diag.file
+    );
+}
+
+#[test]
+fn evaluator_preserves_scope_across_at_file_extract_displayed_member_and_indexed_shadowing() {
+    let tmp = TempDir::new().unwrap();
+    install_stub_typescript(tmp.path());
+    write_file(
+        &tmp,
+        "App.tsx",
+        r#"
+import * as React from "react";
+interface Row { moduleTag: "mod" }
+interface Box<T> { value: T }
+interface ModA { kind: "a"; modOnly: string }
+interface ModB { kind: "b"; other: number }
+type ModUnion = ModA | ModB;
+interface Size { a: "mod-size" }
+interface Variant { size: Size["a"] }
+interface Cond { md: string }
+type Wrap<V> = V | Array<V | null> | { [K in keyof Cond]?: Wrap<V> };
+interface Shadowed { id: string }
+interface Wrapper<X> { id: X }
+
+// 1. Indexed access on shadowing type parameter must not fall back to module `Shadowed` via props chain.
+export function IndexedShadow<Shadowed>(props: { a: Shadowed["id"]; b: Wrapper<Shadowed>["id"] }) {
+    return <div />;
+}
+
+// 2. Chained displayed_arg indexed access in a local scope must keep same-file module `Size`, not local `Size`.
+function makeDisplayed() {
+    interface Size { a: "local-size" }
+    interface Props { v: Wrap<Variant["size"]>; local: Size["a"] }
+    return (props: Props) => <div />;
+}
+export const Displayed = makeDisplayed();
+
+// 3. Extract over same-file module union inside a local scope with shadowing `ModA` must pick and resolve module `ModA`.
+function makeExtracted() {
+    interface ModA { kind: "a"; localOnly: number }
+    interface Props extends Extract<ModUnion, { kind?: "a" }> {}
+    return (props: Props) => <div />;
+}
+export const Extracted = makeExtracted();
+
+// 4. Generic factory with local `Row` receiving same-file module `Row` / `{ item: Row }` via `AtFile` must not leak local `Row`.
+function makeFactory<U>() {
+    interface Row { moduleTag: "local" }
+    return (props: { tag: U["item"]["moduleTag"]; boxed: Box<U["item"]>["value"]["moduleTag"] }) => <div />;
+}
+export const FromFactory = makeFactory<{ item: Row }>();
+"#,
+    );
+    let options = PipelineOptions {
+        src_dirs: vec![Utf8PathBuf::from_path_buf(tmp.path().to_owned()).unwrap()],
+        cache_dir: Some(Utf8PathBuf::from_path_buf(tmp.path().join("cache")).unwrap()),
+        ..Default::default()
+    };
+    let output = extract(&options);
+
+    // 1. IndexedShadow
+    let indexed = &output.components["IndexedShadow"].props;
+    assert!(
+        matches!(
+            &indexed["a"].prop_type,
+            PropType::Opaque(d) if matches!(d.reason(), OpaqueReason::IndexedAccess { .. })
+        ),
+        "expected opaque indexed access for Shadowed['id'], got {:?}",
+        indexed["a"].prop_type
+    );
+    assert_eq!(indexed["b"].prop_type, PropType::Named { name: "Shadowed".into(), args: vec![] });
+
+    // 2. Displayed
+    let displayed = &output.components["Displayed"].props;
+    assert_eq!(displayed["v"].prop_type.raw_string(), "Wrap<\"mod-size\">");
+    assert_eq!(displayed["local"].prop_type.raw_string(), "\"local-size\"");
+
+    // 3. Extracted
+    let extracted = &output.components["Extracted"].props;
+    assert_eq!(extracted.keys().collect::<Vec<_>>(), ["kind", "modOnly"]);
+
+    // 4. FromFactory
+    let factory = &output.components["FromFactory"].props;
+    assert_eq!(factory["tag"].prop_type.raw_string(), "\"mod\"");
+    assert_eq!(factory["boxed"].prop_type.raw_string(), "\"mod\"");
+}

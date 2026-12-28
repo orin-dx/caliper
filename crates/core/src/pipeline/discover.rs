@@ -192,11 +192,25 @@ fn visit(
         }
     };
     let path = entry.path();
+    let relative = path.strip_prefix(root.as_std_path()).unwrap_or(path);
+    // The walker does not follow symlinked directories; report skipped ones unless excluded.
+    if entry.depth() > 0 && entry.path_is_symlink() && path.is_dir() {
+        if excluded(relative, EntryKind::Dir, dir_is_in_node_modules, extra_excludes) {
+            return None;
+        }
+        let path_str = path.to_string_lossy().into_owned();
+        return Some(Err(Diagnostic::new(
+            DiagnosticSeverity::Warning,
+            DiagnosticCode::IoError,
+            format!("Skipping symlinked directory '{path_str}' — symlinked directories are not followed"),
+        )
+        .with_file(path_str)
+        .with_help("Add the symlink's target directory to `srcDirs` if its components should be extracted.")));
+    }
     let kind = EntryKind::of(&entry);
     if kind == EntryKind::Dir || !crate::extractor::is_typescript(path) {
         return None;
     }
-    let relative = path.strip_prefix(root.as_std_path()).unwrap_or(path);
     if excluded(relative, kind, dir_is_in_node_modules, extra_excludes) {
         return None;
     }

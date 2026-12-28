@@ -664,15 +664,31 @@ pub(crate) fn resolution_fingerprint(options: &PipelineOptions) -> u64 {
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
-/// Resolve TypeScript's own `lib.es5.d.ts`/`lib.dom.d.ts` paths for the given
-/// options' first source directory, if resolvable — see `resolve_ts_lib_paths`.
+/// Resolve TypeScript's own `lib.es5.d.ts`/`lib.dom.d.ts` paths from the first source directory in `options.src_dirs`
+/// that can resolve `typescript` — see [`resolve_ts_libs_for_src_dirs`].
 pub fn compute_ambient_global_files(options: &PipelineOptions) -> Vec<Utf8PathBuf> {
-    options
-        .src_dirs
-        .first()
-        .and_then(|dir| crate::canonical_path::canonicalize(dir).ok())
-        .map(|from_dir| resolve_ts_lib_paths(&from_dir).paths.into_iter().map(Utf8PathBuf::from).collect())
-        .unwrap_or_default()
+    resolve_ts_libs_for_src_dirs(&options.src_dirs).paths.into_iter().map(Utf8PathBuf::from).collect()
+}
+
+/// Resolve TypeScript's lib files across `src_dirs`: tries each canonicalized directory in order and returns the first
+/// complete resolution. If none resolve cleanly, prefers a partial resolution over an empty one and falls back to the
+/// first directory's diagnostic.
+pub(crate) fn resolve_ts_libs_for_src_dirs(src_dirs: &[Utf8PathBuf]) -> TsLibs {
+    let mut partial: Option<TsLibs> = None;
+    let mut first_error: Option<TsLibs> = None;
+    for dir in src_dirs {
+        let Ok(from_dir) = crate::canonical_path::canonicalize(dir) else { continue };
+        let libs = resolve_ts_lib_paths(&from_dir);
+        if libs.diagnostic.is_none() && !libs.paths.is_empty() {
+            return libs;
+        }
+        if !libs.paths.is_empty() && partial.is_none() {
+            partial = Some(libs);
+        } else if first_error.is_none() {
+            first_error = Some(libs);
+        }
+    }
+    partial.or(first_error).unwrap_or_default()
 }
 
 /// Resolve `package_name` (e.g. "react") to its real `.d.ts` file path, for

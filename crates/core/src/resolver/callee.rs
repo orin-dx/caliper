@@ -229,7 +229,7 @@ fn value_member_props_at_depth(
     let (_, declared) = lookup_type_alias(ctx, base_file.as_str(), &format!("typeof {base_name}"))?;
     let name = match declared {
         CollectedTypeAlias::Passthrough { target: named @ CollectedType::Named { .. }, .. } => {
-            if let Some((member_type, member_file)) = super::evaluate::member(named, &member, &base_file, ctx, 0)
+            if let Some((member_type, member_file)) = super::evaluate::member(named, &member, &base_file, None, ctx, 0)
                 && let Some((props, file, _)) =
                     component_props_type(&member_type, &member_file, ctx, depth + 1, &mut None)
             {
@@ -269,13 +269,14 @@ fn value_member_props_at_depth(
     };
     let (mapped_file, mapped_name) = resolve_to_canonical(name, &base_file, ctx, &mut ignored)
         .unwrap_or_else(|| (base_file.clone(), name.to_string()));
-    let (_, mapped) = lookup_type_alias(ctx, mapped_file.as_str(), &mapped_name)?;
+    let (matched_mapped, mapped) = lookup_type_alias(ctx, mapped_file.as_str(), &mapped_name)?;
     let CollectedTypeAlias::Passthrough { target: CollectedType::Mapped { param, key_type, value_type, .. }, .. } =
         mapped
     else {
         return None;
     };
-    let keys = super::evaluate::mapped_keys(key_type, &mapped_file, ctx, 0)?;
+    let mapped_scope = ctx.named_types.lookup_local_alias_scope(&mapped_file, &matched_mapped);
+    let keys = super::evaluate::mapped_keys(key_type, &mapped_file, mapped_scope, ctx, 0)?;
     if !keys.iter().any(|key| key.name == member) {
         return None;
     }
