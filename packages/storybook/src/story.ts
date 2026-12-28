@@ -111,7 +111,13 @@ export async function documentEach(
     return await session.documentationMany(keys)
   } catch {
     const unique = [...new Set(keys)]
-    const each = await Promise.all(unique.map((key) => session.documentation(key).catch((error: Error) => error)))
+    const each = await Promise.all(
+      unique.map((key) =>
+        session
+          .documentation(key)
+          .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error)))),
+      ),
+    )
     return new Map(unique.map((key, i) => [key, each[i]!]))
   }
 }
