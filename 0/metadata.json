@@ -1,0 +1,77 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZ5TMMMWSGAXR9AE1YT50EZ",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-28T20:35:24.564314Z",
+  "branch": "fix/resolver-semantic-correctness",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".changeset/resolver-semantic-correctness.md",
+    "crates/core/src/extractor/component.rs",
+    "crates/core/src/extractor/mod.rs",
+    "crates/core/src/extractor/wrapper.rs",
+    "crates/core/src/resolver/alias.rs",
+    "crates/core/src/resolver/chain.rs",
+    "crates/core/src/resolver/evaluate.rs",
+    "crates/core/src/resolver/extends.rs",
+    "crates/core/src/resolver/mod.rs",
+    "crates/core/src/resolver/named.rs",
+    "crates/core/src/resolver/template.rs",
+    "crates/core/tests/resolver_semantic_correctness.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "8cda4e61860d",
+  "previous_checkpoint_id": "01MAZ58DXGHR4DGEKYE5A3SS6E",
+  "checkpoint_transcript_start": 519,
+  "transcript_lines_at_start": 519,
+  "compact_transcript_start": 28,
+  "token_usage": {
+    "input_tokens": 8,
+    "cache_creation_tokens": 8650,
+    "cache_read_tokens": 528304,
+    "output_tokens": 1312,
+    "api_call_count": 4,
+    "subagent_tokens": {
+      "input_tokens": 78,
+      "cache_creation_tokens": 48260,
+      "cache_read_tokens": 5471005,
+      "output_tokens": 21592,
+      "api_call_count": 39
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 54,
+    "cache_creation_tokens": 113309,
+    "cache_read_tokens": 2442306,
+    "output_tokens": 16811,
+    "api_call_count": 27,
+    "subagent_tokens": {
+      "input_tokens": 288,
+      "cache_creation_tokens": 416100,
+      "cache_read_tokens": 14849419,
+      "output_tokens": 92946,
+      "api_call_count": 143
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 50,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 50,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 3
+  }
+}

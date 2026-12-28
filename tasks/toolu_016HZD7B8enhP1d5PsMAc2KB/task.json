@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_016HZD7B8enhP1d5PsMAc2KB",
+  "agent_id": "a8b6507026a5e3eff",
+  "task_description": "Fix PR 558 watch test",
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 95195,
+    "cache_read_tokens": 1827212,
+    "output_tokens": 8706,
+    "api_call_count": 25
+  },
+  "started_at": "2026-12-28T12:17:26.454607-08:00",
+  "completed_at": "2026-12-28T12:29:57.426662-08:00"
+}
