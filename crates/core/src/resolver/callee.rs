@@ -58,6 +58,7 @@ pub(super) fn result_chain(
     // scope under every declaration read. The call's arguments and the result's own signature parameters cannot
     // collide with them: `result_props` marks the first as declarations and the second as placeholders.
     attempt.closure = TypeScope::new(factory_params.iter());
+    attempt.closure_in = Some(std::sync::Arc::new(written_in.clone()));
     let mut chain = resolve_base_as_chain(&props, &props_file, mapping, ctx, &mut attempt, 0);
     if chain
         .composes
