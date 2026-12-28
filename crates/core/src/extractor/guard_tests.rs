@@ -27,6 +27,18 @@ fn shape(name: &str, n: usize) -> String {
         "keyword_unary" => format!("type T = {}X;", "keyof ".repeat(n)),
         "postfix" => format!("const x = y{};", "!".repeat(n)),
         "parens" => format!("const x = {}0{};", "(".repeat(n), ")".repeat(n)),
+        "member" => format!("const x = a{};", ".b".repeat(n)),
+        "call" => format!("const x = a{};", "()".repeat(n)),
+        "binary" => format!("const x = {}1;", "1 + ".repeat(n)),
+        "as_chain" => format!("const x = a{};", " as T".repeat(n)),
+        "arrow" => format!("const x = {}1;", "a => ".repeat(n)),
+        "fn_type" => format!("type T = {}void;", "() => ".repeat(n)),
+        "assign" => format!("let x; x = {}1;", "x = ".repeat(n)),
+        "array_type" => format!("type T = string{};", "[]".repeat(n)),
+        "optional_chain" => format!("const x = a{};", "?.b".repeat(n)),
+        "new" => format!("const x = {}Y;", "new ".repeat(n)),
+        "jsx" => format!("const x = {}x{};", "<a>".repeat(n), "</a>".repeat(n)),
+        "object" => format!("const x = {}1{};", "{a: ".repeat(n), "}".repeat(n)),
         other => panic!("unknown shape {other}"),
     }
 }
@@ -83,6 +95,25 @@ fn outcome(name: &str, n: usize) -> Result<String, String> {
 #[case("parens", 3000)]
 fn a_hostile_nesting_is_refused_with_a_diagnostic_not_a_crash(#[case] name: &str, #[case] depth: usize) {
     assert_eq!(outcome(name, depth), Ok("[ExcessiveNesting]".to_owned()));
+}
+
+/// Shapes with no bracket, angle, conditional or unary nesting for the count to see: a file of a few hundred KB, far
+/// under the size cap, whose parse or visit recurses once per link.
+#[rstest]
+#[case("member", 200_000)]
+#[case("call", 200_000)]
+#[case("binary", 200_000)]
+#[case("as_chain", 200_000)]
+#[case("arrow", 100_000)]
+#[case("fn_type", 100_000)]
+#[case("assign", 100_000)]
+#[case("array_type", 200_000)]
+#[case("optional_chain", 200_000)]
+#[case("new", 100_000)]
+#[case("jsx", 100_000)]
+fn a_deep_chain_the_count_cannot_see_parses_without_a_crash(#[case] name: &str, #[case] depth: usize) {
+    let codes = outcome(name, depth).unwrap();
+    assert!(!codes.contains("ExcessiveNesting"), "{name} was refused: {codes}");
 }
 
 /// Well inside the limit, each shape parses on the same stack in a debug build, which uses the most of it.
@@ -187,4 +218,29 @@ fn attachments_that_meet_and_loop_list_every_path_in_source_order() {
         ]
     );
     assert_eq!(data.diagnostics, []);
+}
+
+/// The densest chain of each kind at twice the size cap, which is what the parse stack is sized for. Release builds
+/// only: a debug build's frames are several times larger, and the run commits gigabytes of stack.
+#[test]
+#[ignore = "release builds only; commits gigabytes of stack"]
+fn every_chain_at_twice_the_size_cap_parses() {
+    let shapes = [
+        ("member", 2),
+        ("call", 2),
+        ("binary", 4),
+        ("as_chain", 5),
+        ("arrow", 5),
+        ("fn_type", 6),
+        ("assign", 4),
+        ("array_type", 2),
+        ("optional_chain", 3),
+        ("new", 4),
+        ("jsx", 7),
+    ];
+    for (name, bytes_per_link) in shapes {
+        let links = 2 * crate::bounded_read::MAX_SOURCE_BYTES as usize / bytes_per_link;
+        let codes = outcome(name, links).unwrap();
+        assert!(!codes.contains("ExcessiveNesting"), "{name}: {codes}");
+    }
 }

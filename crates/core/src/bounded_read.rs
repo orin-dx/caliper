@@ -6,7 +6,7 @@ use std::path::Path;
 
 /// The largest source file read: the biggest the corpora hold is 5 MB (generated types), and a file a few times that
 /// is data or an attack, not source.
-pub(crate) const MAX_SOURCE_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// The bytes of the regular file at `path` (a symlink is followed to its target), or an error that says why it was not
 /// read: it is not a regular file, or it is over `max_bytes`.

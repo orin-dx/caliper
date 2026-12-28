@@ -98,6 +98,42 @@ const MAX_SOURCE_NESTING_DEPTH: usize = 512;
 /// constant (AST-based) are independent knobs and do not need to match.
 const MAX_TYPE_COLLECT_DEPTH: u8 = 200;
 
+/// The stack the parse and the walk over its tree run on: reserved address space that is committed only as it is used.
+///
+/// `oxc_parser` and the walk over its tree recurse once per level of nesting, and a chain with no nesting for
+/// [`max_nesting_depth`] to count (`a.b.c.…`, `1 + 1 + …`, `x => x => …`) is as deep as it is long. On the 2 MiB of a
+/// rayon or tokio worker, a release build aborts the process from about 5,000 links of an arrow, a `new` or a JSX tag,
+/// and from about 30,000 of the others. The densest chain a source of `MAX_SOURCE_BYTES` (8 MiB) can hold is two
+/// million links of `x = `, which aborts on 1 GiB and parses on 4 GiB; every kind parses at twice that size
+/// (`guard_tests::every_chain_at_twice_the_size_cap_parses`), so the stack has at least a factor of two to spare, in a
+/// release build. A debug build's frames are several times larger, and it relies on the count's limit.
+#[cfg(target_pointer_width = "64")]
+const PARSE_STACK_BYTES: usize = 4 << 30;
+#[cfg(not(target_pointer_width = "64"))]
+const PARSE_STACK_BYTES: usize = 256 << 20;
+
+/// Runs `work` on a thread with [`PARSE_STACK_BYTES`] of stack, and on this one when that thread cannot be made (an
+/// address-space limit): the count's limit is then the only bound. A panic in `work` is raised again here, for
+/// `contain_panic`.
+pub(crate) fn on_parse_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    let work = std::sync::Mutex::new(Some(work));
+    let take = || work.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    let done = std::thread::scope(|scope| {
+        let spawned =
+            std::thread::Builder::new().stack_size(PARSE_STACK_BYTES).spawn_scoped(scope, || take().map(|work| work()));
+        match spawned.map(std::thread::ScopedJoinHandle::join) {
+            Ok(Ok(done)) => done,
+            Ok(Err(panic)) => std::panic::resume_unwind(panic),
+            Err(_) => None,
+        }
+    });
+    match done.or_else(|| take().map(|work| work())) {
+        Some(done) => done,
+        // The work is run by one of the two; this is not reached.
+        None => std::panic::resume_unwind(Box::new("the parse work was taken and not run")),
+    }
+}
+
 /// A linear scan bounding how deep the parser recurses on `source`, stopping once the count passes
 /// [`MAX_SOURCE_NESTING_DEPTH`]: the unclosed `(`, `[` and `{` (a template's `${` counts twice), the `<` of generics
 /// that no `>` has closed, the `?` of conditionals, and a run of unary operators (`!`, `-`, `typeof`, ...), which is
@@ -220,6 +256,10 @@ pub(crate) fn is_typescript(path: &std::path::Path) -> bool {
 /// are reported via `SourceData::diagnostics` rather than failing silently or
 /// letting the parser overrun the stack.
 pub fn parse_file(path: &Utf8Path, source: &str) -> SourceData {
+    on_parse_stack(|| parse_guarded(path, source))
+}
+
+fn parse_guarded(path: &Utf8Path, source: &str) -> SourceData {
     if max_nesting_depth(source) > MAX_SOURCE_NESTING_DEPTH {
         let mut data = SourceData::default();
         data.diagnostics.push(Diagnostic {

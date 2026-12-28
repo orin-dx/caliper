@@ -16,6 +16,10 @@ use super::{MAX_SOURCE_NESTING_DEPTH, js_text, max_nesting_depth};
 /// The dependency loader follows a package's re-exports to the files that declare things and parses in full only
 /// those; the files it passes through need nothing else from a parse.
 pub(crate) fn re_export_specifiers(path: &Utf8Path, source: &str) -> Vec<String> {
+    super::on_parse_stack(|| specifiers_guarded(path, source))
+}
+
+fn specifiers_guarded(path: &Utf8Path, source: &str) -> Vec<String> {
     if max_nesting_depth(source) > MAX_SOURCE_NESTING_DEPTH {
         return Vec::new();
     }
