@@ -1,0 +1,17 @@
+https://entire.com/gh/orin-dx/caliper/-/trails/578/changes/352 still has findings. You're not taking findings seriously. We don't just spot fix a problem, we consider if it's comprehensive. Is it a pattern we've repeated or are bound to repeat because of our semantic models or architecture. How should we adjust our system or is this a one-of?
+
+---
+
+Also resolve conflict with latest main please. Rebase and fix it.
+
+---
+
+Continue the work that was interrupted please
+
+---
+
+How do we address these systemic changes? And the patterns?
+
+---
+
+We have a lot of findings in this open trail to. This pattern is worrisome. We need to make sure we're not making such mistakes as it costs us money, a lot of money
