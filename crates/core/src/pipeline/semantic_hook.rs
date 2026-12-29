@@ -105,6 +105,8 @@ struct AnswerCache {
     /// The answer for each component, with the stamp of the file version it was asked at: one per component, so a
     /// session's edits replace answers and never pile them up ([`AnswerCache::keep`]).
     answers: FxHashMap<String, (u64, Answered)>,
+    /// The file version each component was last asked about: the answer to an earlier one that lands later is not kept.
+    asked: FxHashMap<String, u64>,
     /// Requests in flight under the current generation, by the same key as `answers`.
     pending: FxHashMap<(String, u64), Arc<Pending>>,
     /// The requests the checker last answered with nothing ([`Settled::Degraded`]), when, and what it said. Not an
@@ -149,6 +151,10 @@ impl AnswerCache {
     /// what is live (a component's current answer, until an edit drops them all), so it grows with the project and
     /// not with the session. The interner lets go of the props only the replaced answer held.
     fn keep(&mut self, (component, stamp): (String, u64), answered: &mut Answered) {
+        // An answer to a version asked about before the latest one is stale, whenever it lands: its props are not shared.
+        if self.asked.get(&component) != Some(&stamp) {
+            return;
+        }
         answered.component = answered.component.take().map(|component| shared(&self.props, component));
         if self.answers.insert(component, (stamp, answered.clone())).is_some() {
             self.props.forget_unshared();
@@ -255,6 +261,7 @@ impl SemanticHook {
         let mut cache = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
         cache.generation += 1;
         cache.answers.clear();
+        cache.asked.clear();
         cache.degraded.clear();
         cache.outage = None;
         for pending in cache.pending.values() {
@@ -342,6 +349,9 @@ impl SemanticHook {
         let mut cache = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
         let generation = cache.generation;
         if let Some(key) = key {
+            if cache.asked.get(&key.0) != Some(&key.1) {
+                cache.asked.insert(key.0.clone(), key.1);
+            }
             if let Some(cached) = cache.recall(key) {
                 return (Found::Cached(cached), generation);
             }
@@ -587,7 +597,7 @@ mod tests {
 
     /// A checker that holds every request with its priority; the test answers one or reads its priority.
     #[derive(Default)]
-    struct Holding(Mutex<Vec<(String, SharedPriority, Option<Delivery>)>>);
+    struct Holding(Mutex<Vec<(String, SharedPriority, Option<Delivery>)>>, Mutex<Vec<std::sync::Weak<SemanticProp>>>);
 
     impl Holding {
         /// The key, priority now and whether it was cancelled, of every request in the order asked.
@@ -602,12 +612,18 @@ mod tests {
         }
 
         fn answer(&self, n: usize) {
+            self.answer_with(n, "label");
+        }
+
+        /// Answers request `n` with one prop called `prop`, whose copy a test can see let go ([`Holding::1`]).
+        fn answer_with(&self, n: usize, prop: &str) {
             let (key, delivery) = {
                 let mut held = self.0.lock().unwrap();
                 (held[n].0.clone(), held[n].2.take().unwrap())
             };
-            let outcome =
-                SemanticOutcome { components: vec![(*component(&key, &["label"])).clone()], ..Default::default() };
+            let answered = component(&key, &[prop]);
+            self.1.lock().unwrap().push(Arc::downgrade(&answered.props[0]));
+            let outcome = SemanticOutcome { components: vec![(*answered).clone()], ..Default::default() };
             delivery.deliver(Some(outcome));
         }
     }
@@ -857,6 +873,32 @@ mod tests {
 
         assert_eq!(hook.answers.lock().unwrap().answers.len(), 0);
         assert_eq!((checker.held("Kept"), checker.held("Removed")), (0, 0));
+    }
+
+    /// A request for an older version of a component whose newer version was asked since can answer last: its answer
+    /// is the older version's, so it is not kept over the newer one's, and what it holds is let go.
+    #[test]
+    fn an_answer_to_an_older_version_that_lands_last_is_not_kept() {
+        let (_dir, _answering, _, answer, mode, cx) = answering_hook();
+        let checker = Arc::new(Holding::default());
+        let hook = SemanticHook::new(checker.clone(), Duration::ZERO);
+        let ask = |source: &str| {
+            std::fs::write(&answer.entry.file_path, source).unwrap();
+            drop(hook.refine(answer.clone(), mode, cx, Priority::Interactive));
+        };
+        ask("export function Button(props: { v1: string }) { return null; }");
+        ask("export function Button(props: { v2: string }) { return null; }");
+        assert_eq!(checker.asked().len(), 2);
+
+        checker.answer_with(1, "from_v2");
+        checker.answer_with(0, "from_v1");
+
+        assert_eq!(hook.answers.lock().unwrap().answers.len(), 1);
+        // A kept prop is held by the answer and by the interner.
+        let held = |n: usize| checker.1.lock().unwrap()[n].strong_count();
+        assert_eq!((held(0), held(1)), (2, 0), "v2's answer is kept (it landed first), v1's is let go");
+        ask("export function Button(props: { v2: string }) { return null; }");
+        assert_eq!(checker.asked().len(), 2, "v2 is served from the cache");
     }
 
     /// A batch of 300 components while the backend cannot serve any request asks it once. While each request times out
