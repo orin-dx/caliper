@@ -110,6 +110,13 @@ fn resolve_named_uncycled(
         None => (name, false),
     };
 
+    if ctx.thin_at(consuming_file)
+        && let Some(form) = super::thin::reference_form(name, args, consuming_file, !as_declaration, ctx, state)
+    {
+        let written = CollectedType::Named { name: unmarked(name).into(), args: args.to_vec() }.to_raw_string();
+        return super::thin::decline(form, written, consuming_file, state);
+    }
+
     // ── 0. A type parameter in scope shadows any declaration of the same name ──
     if !as_declaration && args.is_empty() && state.has_type_param(name) {
         return PropType::Named { name: unmarked(name).into(), args: Vec::new() };

@@ -1379,12 +1379,63 @@ pub enum OpaqueReason {
     /// structural shape (not a depth or circularity problem — see
     /// DepthExceeded for that).
     UnsupportedExpression,
+    /// A form the thin structural fallback leaves to the checker (ADR 0026, slice S7c): it resolves module-level,
+    /// non-generic project declarations only.
+    NeedsChecker {
+        /// The form it declined.
+        form: CheckerForm,
+    },
+}
+
+/// The forms the thin structural fallback (`extract --thin-fallback`, ADR 0026 slice S7c) does not resolve: each is an
+/// `opaque` [`OpaqueReason::NeedsChecker`] with a diagnostic naming it, never a guess.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CheckerForm {
+    /// A reference with type arguments, a generic declaration, or a component a generic call builds.
+    Generic,
+    /// A type parameter in scope.
+    TypeParameter,
+    /// `typeof x`.
+    TypeOf,
+    /// `keyof T`.
+    KeyOf,
+    /// `T["key"]`.
+    IndexedAccess,
+    /// `T extends U ? X : Y`.
+    Conditional,
+    /// `{ [K in Keys]: V }`.
+    Mapped,
+    /// TypeScript's utility types (`Omit`, `Pick`, `Partial`, `Required`, `Record`, …).
+    UtilityType,
+    /// A declaration of an installed package, or a library shortcut standing in for one.
+    DependencyType,
+    /// A declaration inside a function, block or `switch` case.
+    FunctionLocal,
+}
+
+impl CheckerForm {
+    /// What the form is, for a diagnostic.
+    pub fn describe(self) -> &'static str {
+        match self {
+            CheckerForm::Generic => "generic",
+            CheckerForm::TypeParameter => "a type parameter",
+            CheckerForm::TypeOf => "a 'typeof' type",
+            CheckerForm::KeyOf => "a 'keyof' type",
+            CheckerForm::IndexedAccess => "an indexed access type",
+            CheckerForm::Conditional => "a conditional type",
+            CheckerForm::Mapped => "a mapped type",
+            CheckerForm::UtilityType => "a utility type",
+            CheckerForm::DependencyType => "a dependency's type",
+            CheckerForm::FunctionLocal => "declared inside a function",
+        }
+    }
 }
 
 impl OpaqueReason {
     /// Every reason's name in the canonical JSON, in declaration order, so a consumer such as the `schema` command can
     /// list them without a copy of its own. A test keeps it equal to [`OpaqueReason::kind`] over every variant.
-    pub const KINDS: [&'static str; 9] = [
+    pub const KINDS: [&'static str; 10] = [
         "conditionalType",
         "mappedType",
         "moduleAugmentation",
@@ -1394,6 +1445,7 @@ impl OpaqueReason {
         "depthExceeded",
         "indexedAccess",
         "unsupportedExpression",
+        "needsChecker",
     ];
 
     /// The reason's name in the canonical JSON (`"mappedType"`), without its payload.
@@ -1408,6 +1460,7 @@ impl OpaqueReason {
             OpaqueReason::DepthExceeded => "depthExceeded",
             OpaqueReason::IndexedAccess { .. } => "indexedAccess",
             OpaqueReason::UnsupportedExpression => "unsupportedExpression",
+            OpaqueReason::NeedsChecker { .. } => "needsChecker",
         }
     }
 }

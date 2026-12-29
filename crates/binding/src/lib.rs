@@ -4,6 +4,7 @@
 
 #![deny(missing_docs)]
 
+mod checked;
 mod in_flight;
 
 use std::collections::{HashSet, VecDeque};
@@ -15,7 +16,7 @@ use dashmap::DashMap;
 use napi_derive::napi;
 
 use caliper_docgen_core::pipeline::{
-    PipelineOptions, WatchSession, extraction_output_to_json, incremental_update_to_json,
+    CheckerAnswers, PipelineOptions, WatchSession, extraction_output_to_json, incremental_update_to_json,
 };
 
 #[global_allocator]
@@ -53,6 +54,9 @@ static SESSIONS: LazyLock<DashMap<u32, Arc<WatchSession>>> = LazyLock::new(DashM
 static CLOSED_SESSIONS: LazyLock<Mutex<ClosedSessions>> = LazyLock::new(Default::default);
 /// The checker's requests in flight for each session with the checker on, by session id.
 static IN_FLIGHT: LazyLock<DashMap<u32, Arc<in_flight::InFlight>>> = LazyLock::new(DashMap::new);
+/// The checker's answers over each eager session with the checker on, by session id (lazy sessions answer per
+/// component instead).
+static CHECKED: LazyLock<DashMap<u32, Arc<CheckerAnswers>>> = LazyLock::new(DashMap::new);
 static NEXT_SESSION_ID: AtomicU32 = AtomicU32::new(1);
 
 /// Src-dir value that trips a simulated panic inside `create_session`'s real
@@ -132,6 +136,11 @@ fn live_session(session_id: u32) -> napi::Result<Arc<WatchSession>> {
         return Err(napi::Error::from_reason(format!("Session {session_id} is closed")));
     }
     Err(napi::Error::from_reason(format!("Unknown session {session_id}")))
+}
+
+/// The checker's answers over `session`'s structural output, for an eager session with the checker on.
+fn checked_over(session_id: u32, session: &WatchSession) -> Option<Arc<CheckerAnswers>> {
+    (!session.is_lazy() && IN_FLIGHT.contains_key(&session_id)).then(|| CHECKED.entry(session_id).or_default().clone())
 }
 
 /// Returns the live session for `session_id`, creating one if it was never registered.
@@ -379,7 +388,15 @@ pub async fn extract_file_incremental(
             }
 
             let path = Utf8Path::new(&file_path);
+            let before = session.revision();
             let update = session.update_file(path);
+            // A change may reach a component's checker program without the structural pass re-resolving it (a global
+            // declaration, a `typeof` of an imported value, a path alias): every answer is asked for again.
+            if update.revision != before
+                && let Some(checked) = checked_over(session_id, &session)
+            {
+                checked.forget();
+            }
             incremental_update_to_json(&update).map_err(|e| napi::Error::from_reason(e.to_string()))
         }) {
             Ok(result) => result,
@@ -403,11 +420,20 @@ pub async fn initialize_session(session_id: u32, options: JsExtractOptions) -> n
                 panic!("simulated initialize_session core-call panic (test-only sentinel)");
             }
 
-            if let Some(output) = session.current_output() {
-                return caliper_docgen_core::pipeline::extraction_output_to_json(&output)
-                    .map_err(|e| napi::Error::from_reason(e.to_string()));
-            }
-            let output = session.initialize();
+            let output = match session.current_output() {
+                Some(output) => output,
+                None => {
+                    drop(session.initialize());
+                    session.current_output().ok_or_else(|| {
+                        napi::Error::from_reason("the session has no output after initialize".to_owned())
+                    })?
+                }
+            };
+            // The checker's answers so far are over the structural output; `sessionRefine` asks for the rest.
+            let output = match checked_over(session_id, &session) {
+                Some(checked) => checked.over(&output).into_owned().into(),
+                None => output,
+            };
             caliper_docgen_core::pipeline::extraction_output_to_json(&output)
                 .map_err(|e| napi::Error::from_reason(e.to_string()))
         }) {
@@ -474,10 +500,15 @@ pub async fn session_docgen_info(session_id: u32, keys: Vec<String>) -> napi::Re
                 }
                 session => {
                     let output = session.current_output();
+                    let checked = checked_over(session_id, &session);
                     keys.into_iter()
                         .filter_map(|key| {
-                            let entry = output.as_ref()?.components.get(&key)?;
-                            Some((key, caliper_docgen_core::pipeline::rdt::docgen_info(entry)))
+                            let structural = output.as_ref()?.components.get(&key)?;
+                            let entry = checked.as_ref().and_then(|checked| checked.entry(&key));
+                            Some((
+                                key,
+                                caliper_docgen_core::pipeline::rdt::docgen_info(entry.as_ref().unwrap_or(structural)),
+                            ))
                         })
                         .collect()
                 }
@@ -524,6 +555,34 @@ pub async fn session_component_answers(session_id: u32, keys: Vec<String>) -> na
                 })
                 .collect();
             serde_json::to_string(&answers).map_err(|e| napi::Error::from_reason(e.to_string()))
+        }) {
+            Ok(result) => result,
+            Err(diag) => Err(napi::Error::from_reason(diag.to_string())),
+        }
+    })
+    .await
+    .map_err(|e| napi::Error::from_reason(e.to_string()))?
+}
+
+/// Asks the checker for every component of an eager session it has not answered for (all of them at first, and again
+/// after every change), waiting up to `semanticWaitMs` for each, and keeps what it answers: `initializeSession`
+/// and `sessionDocgenInfo` return it from then on. Returns the change from the output held before to the one held now
+/// as the JSON of an `IncrementalUpdate` at the session's revision, for a client holding the structural output; `null`
+/// when the checker answered nothing new, for a lazy session (which answers per component), a session with
+/// `checker: false`, and an output a newer change has replaced. Errors for an unknown or closed session. Runs off the
+/// calling thread.
+#[napi]
+pub async fn session_refine(session_id: u32) -> napi::Result<Option<String>> {
+    tokio::task::spawn_blocking(move || {
+        match caliper_docgen_core::panic_guard::contain_panic("session_refine", move || {
+            let session = live_session(session_id)?;
+            let Some(checked) = checked_over(session_id, &session) else { return Ok(None) };
+            match checked::refine(&checked, &session) {
+                Some(update) => {
+                    incremental_update_to_json(&update).map(Some).map_err(|e| napi::Error::from_reason(e.to_string()))
+                }
+                None => Ok(None),
+            }
         }) {
             Ok(result) => result,
             Err(diag) => Err(napi::Error::from_reason(diag.to_string())),
@@ -676,7 +735,7 @@ pub fn close_session(session_id: u32) {
 
         let mut closed = CLOSED_SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
         closed.insert(session_id);
-        let removed = (SESSIONS.remove(&session_id), IN_FLIGHT.remove(&session_id));
+        let removed = (SESSIONS.remove(&session_id), IN_FLIGHT.remove(&session_id), CHECKED.remove(&session_id));
         drop(closed);
         // Drop the WatchSession outside the mutex so OnDemand::drop cannot stall concurrent session operations.
         drop(removed);
@@ -1382,5 +1441,162 @@ mod tests {
         session_cancel(id, vec!["Button".into()]);
         close_session(id);
         session_cancel(id, vec!["Button".into()]);
+    }
+
+    /// A project whose `Widget` and `Other` take `Made` from `types.ts`, and `Plain` makes its own.
+    struct CheckedProject {
+        root: std::path::PathBuf,
+    }
+
+    impl CheckedProject {
+        fn new() -> Self {
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+            let root = std::env::temp_dir().join(format!("caliper-binding-{}-{nanos}", std::process::id()));
+            let root = std::fs::create_dir_all(root.join("src")).map(|()| root.canonicalize().unwrap()).unwrap();
+            std::fs::write(
+                root.join("tsconfig.json"),
+                r#"{ "compilerOptions": { "jsx": "preserve", "strict": true } }"#,
+            )
+            .unwrap();
+            std::fs::write(root.join("package.json"), "{}").unwrap();
+            let project = Self { root };
+            project.write(
+                "types.ts",
+                "export const make = () => ({ size: 1 });\nexport type Made = ReturnType<typeof make>;\n",
+            );
+            for name in ["Widget", "Other"] {
+                let source = format!(
+                    "import type {{ Made }} from './types';\nexport function {name}(props: {{ made: Made }}) {{ return null; }}\n"
+                );
+                project.write(&format!("{name}.tsx"), &source);
+            }
+            project.write(
+                "Plain.tsx",
+                "const make = () => ({ plain: true });\nexport function Plain(props: { made: ReturnType<typeof make> }) { return null; }\n",
+            );
+            project
+        }
+
+        fn write(&self, file: &str, source: &str) {
+            std::fs::write(self.root.join("src").join(file), source).unwrap();
+        }
+
+        fn options(&self) -> JsExtractOptions {
+            JsExtractOptions {
+                src_dirs: vec![self.root.join("src").to_str().unwrap().to_owned()],
+                tsconfig_path: Some(self.root.join("tsconfig.json").to_str().unwrap().to_owned()),
+                cache: Some(false),
+                semantic_wait_ms: Some(30_000),
+                ..base_options()
+            }
+        }
+
+        /// What `extract` with the checker gives for the files as they are now, as JSON with `stats` set aside.
+        fn cold(&self) -> serde_json::Value {
+            // The whole-project run blocks on a runtime of its own, which a thread under the test's cannot start.
+            let (root, options) = (self.root.clone(), self.options());
+            std::thread::spawn(move || Self::cold_in(root, options)).join().unwrap()
+        }
+
+        fn cold_in(root: std::path::PathBuf, options: JsExtractOptions) -> serde_json::Value {
+            let options = PipelineOptions::try_from(options).unwrap();
+            let mut output = caliper_docgen_core::pipeline::extract(&options);
+            let cx = caliper_docgen_core::types::options::CollapseContext::of(&options);
+            let root = camino::Utf8PathBuf::from_path_buf(root).unwrap();
+            let mut request = caliper_docgen_semantic::SemanticRequest::new(
+                root.clone(),
+                caliper_docgen_semantic::targets_collapsing(&output, cx),
+            );
+            request.tsconfig = Some(root.join("tsconfig.json"));
+            caliper_docgen_core::types::semantic::merge_semantic_in(
+                &mut output,
+                caliper_docgen_semantic::resolve(request),
+                caliper_docgen_core::types::semantic::ResolverFacts::Used,
+                cx,
+            );
+            without_stats(serde_json::to_value(&output).unwrap())
+        }
+    }
+
+    impl Drop for CheckedProject {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.root).ok();
+        }
+    }
+
+    fn without_stats(mut output: serde_json::Value) -> serde_json::Value {
+        output.as_object_mut().unwrap().remove("stats");
+        output
+    }
+
+    async fn held(id: u32, options: JsExtractOptions) -> serde_json::Value {
+        without_stats(serde_json::from_str(&initialize_session(id, options).await.unwrap()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn every_output_of_an_eager_session_with_the_checker_is_what_a_cold_extract_gives() {
+        let project = CheckedProject::new();
+        let id = create_session(project.options()).unwrap();
+        let structural = held(id, project.options()).await;
+
+        // Structural until the checker is asked, then exactly what `extract` gives.
+        assert_ne!(structural, project.cold());
+        let update: serde_json::Value =
+            serde_json::from_str(&session_refine(id).await.unwrap().expect("the checker answered")).unwrap();
+        assert_eq!(update["updatedKeys"], serde_json::json!(["Other", "Plain", "Widget"]));
+        assert_eq!(held(id, project.options()).await, project.cold(), "the first output");
+        assert_eq!(session_refine(id).await.unwrap(), None, "nothing is left to ask");
+
+        // An edit to the file two components read: every component is asked again, since the structural pass cannot say
+        // which checker programs the edit reached.
+        project.write(
+            "types.ts",
+            "export const make = () => ({ size: 'one', unit: 'px' });\nexport type Made = ReturnType<typeof make>;\n",
+        );
+        let changed = extract_file_incremental(
+            project.root.join("src/types.ts").to_str().unwrap().to_owned(),
+            id,
+            project.options(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&changed).unwrap()["updatedKeys"],
+            serde_json::json!(["Other", "Widget"])
+        );
+        assert_ne!(held(id, project.options()).await, project.cold(), "between the two outputs of a change");
+        let update: serde_json::Value =
+            serde_json::from_str(&session_refine(id).await.unwrap().expect("the checker answered")).unwrap();
+        assert_eq!(update["updatedKeys"], serde_json::json!(["Other", "Plain", "Widget"]));
+        assert_eq!(held(id, project.options()).await, project.cold(), "the output after an edit to a dependency");
+
+        // A removal leaves nothing of the component behind.
+        std::fs::remove_file(project.root.join("src/Widget.tsx")).unwrap();
+        extract_file_incremental(
+            project.root.join("src/Widget.tsx").to_str().unwrap().to_owned(),
+            id,
+            project.options(),
+        )
+        .await
+        .unwrap();
+        let update: serde_json::Value =
+            serde_json::from_str(&session_refine(id).await.unwrap().expect("the checker answered")).unwrap();
+        assert_eq!(update["updatedKeys"], serde_json::json!(["Other", "Plain"]));
+        assert_eq!(held(id, project.options()).await, project.cold(), "the output after a removal");
+
+        let docgen: serde_json::Value =
+            serde_json::from_str(&session_docgen_info(id, vec!["Other".into()]).await.unwrap()).unwrap();
+        assert_eq!(docgen["Other"]["props"]["made"]["type"]["name"], "{ size: string; unit: string }");
+        close_session(id);
+    }
+
+    #[tokio::test]
+    async fn a_session_without_the_checker_has_nothing_to_refine() {
+        let project = CheckedProject::new();
+        let id = create_session(JsExtractOptions { checker: Some(false), ..project.options() }).unwrap();
+        initialize_session(id, project.options()).await.unwrap();
+
+        assert_eq!(session_refine(id).await.unwrap(), None);
+        close_session(id);
     }
 }

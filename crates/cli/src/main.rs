@@ -59,7 +59,7 @@ enum Command {
     /// Extract prop types and write to stdout or --out file
     Extract(ExtractArgs),
 
-    /// Watch for changes and re-extract with the structural resolver (no checker)
+    /// Watch for changes and re-extract, with the built-in TypeScript checker's answers following each change
     Watch(WatchArgs),
 
     /// Validate extraction — exits 2 if any errors, or 1 if --strict and there are warnings. For CI.
@@ -152,6 +152,12 @@ pub struct ExtractArgs {
     /// a component it did not answer for has opaque props
     #[arg(long, hide = true, conflicts_with = "no_checker")]
     pub no_structural_fallback: bool,
+
+    /// The thin structural fallback (ADR 0026, slice S7c): structural resolution covers module-level, non-generic
+    /// project declarations only and loads no dependency; every other form is `opaque` (`needsChecker`) with a
+    /// diagnostic. Where the checker answers, its answer is unchanged
+    #[arg(long, hide = true, conflicts_with_all = ["load_dependencies", "no_structural_fallback"])]
+    pub thin_fallback: bool,
 }
 
 /// Default `--semantic-timeout-ms` (10 s). Catches a hung checker quickly while bounding each request rather than the
@@ -254,6 +260,12 @@ pub struct WatchArgs {
     /// included, of more than 200 props
     #[arg(long, value_enum)]
     pub collapse_inherited_props: Option<CollapseInheritedPropsArg>,
+
+    /// Do not ask the built-in TypeScript checker: the structural resolver answers alone, as it does wherever the
+    /// checker cannot. By default each change is published structurally first, then again with the checker's props for
+    /// the components it re-resolved
+    #[arg(long)]
+    pub no_checker: bool,
 }
 
 /// The options of `check`.

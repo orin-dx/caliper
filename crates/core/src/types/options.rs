@@ -185,6 +185,10 @@ pub struct PipelineOptions {
     /// `extract` ignores it: the checker backend lives in `caliper-docgen-semantic`, which depends on this crate, so
     /// the embedding (the CLI) runs it and calls [`crate::types::semantic::merge_semantic`].
     pub checker: bool,
+    /// Resolve structurally only module-level, non-generic project declarations, loading no dependency (ADR 0026, slice
+    /// S7c): every other form is `opaque` with [`OpaqueReason::NeedsChecker`](crate::types::OpaqueReason::NeedsChecker)
+    /// and a diagnostic. Off by default; `extract --thin-fallback` turns it on, and `load_dependencies` off with it.
+    pub thin_fallback: bool,
     /// How many layers a dependency chain holds before the next extension flattens it; a test lowers it so a session
     /// flattens at every load. Per run, so tests running at once do not share it.
     #[cfg(test)]
@@ -205,6 +209,7 @@ impl Default for PipelineOptions {
             load_dependencies: true,
             collapse_inherited_props: CollapseInheritedProps::default(),
             checker: true,
+            thin_fallback: false,
             #[cfg(test)]
             chain_depth: crate::dependency_types::MAX_CHAIN_DEPTH,
         }

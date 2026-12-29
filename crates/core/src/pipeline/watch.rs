@@ -527,6 +527,31 @@ impl WatchSession {
         self.components_at(keys, Priority::Interactive)
     }
 
+    /// [`Self::components`] with the checker asked about all of them in one request, as `extract` asks it, and waited
+    /// for up to `wait` in all: a request for each component re-roots the checker's program every time, which on a
+    /// large project is minutes. A lazy session, and one without a checker, answers as [`Self::components`] does.
+    pub fn components_batched(&self, keys: &[String], wait: std::time::Duration) -> Vec<Option<ComponentAnswer>> {
+        use rayon::prelude::*;
+        let (Some(hook), Some(revision)) = (&self.semantic, self.current.load_full()) else {
+            return self.components(keys);
+        };
+        if revision.is_lazy() {
+            return self.components(keys);
+        }
+        let structural: Vec<Option<ComponentAnswer>> =
+            keys.par_iter().map(|key| revision.published_component(key)).collect();
+        let present: Vec<ComponentAnswer> = structural.iter().flatten().cloned().collect();
+        let mut refined = hook
+            .refine_batch(
+                present,
+                self.options.html_attributes,
+                crate::types::options::CollapseContext::of(&self.options),
+                wait,
+            )
+            .into_iter();
+        structural.into_iter().map(|answer| answer.and_then(|_| refined.next())).collect()
+    }
+
     /// [`Self::components`] for work nobody waits for yet: a warm-up, a fill of the components stories name (a prefetch
     /// of the stories next to the one shown is [`Self::components_as_neighbours`]). With a checker attached, each is
     /// asked for at [`Priority::Background`] and not waited for, so the call returns the structural answers; the

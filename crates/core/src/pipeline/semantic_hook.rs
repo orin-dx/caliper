@@ -293,14 +293,7 @@ impl SemanticHook {
         let mode = crate::react_types::react_attribute_mode(mode, crate::react_types::expanded(&answer.entry, cx.mode));
         // The checker converts only the props this merge keeps, decided from the structural answer and `cx`: an answer
         // is kept and joined for those too, so another structural answer is never merged with props left unconverted.
-        let layering = Layering::of(&answer.entry, cx);
-        let stamp = std::fs::read(&answer.entry.file_path).map(|bytes| {
-            let mut hasher = FxHasher::default();
-            bytes.hash(&mut hasher);
-            layering.hash(&mut hasher);
-            hasher.finish()
-        });
-        let cache_key = stamp.ok().map(|stamp| (answer.key.clone(), stamp));
+        let (cache_key, layering) = Self::cache_key_of(&answer, cx);
 
         let (found, generation) = self.find(cache_key.as_ref(), priority);
         let pending = match found {
@@ -323,19 +316,8 @@ impl SemanticHook {
             }
         };
 
-        match pending.wait(self.wait_for(&answer, priority)) {
-            Some(Settled::Answered(answered)) => self.apply(&mut answer, answered, mode, cx),
-            Some(Settled::Degraded(diagnostics) | Settled::Unavailable(diagnostics)) => {
-                answer.diagnostics.extend(diagnostics)
-            }
-            Some(Settled::Stopped) => answer.diagnostics.push(stopped_warning(&answer.key)),
-            Some(Settled::Cancelled) | None => {
-                let mut pending =
-                    Diagnostic::new(DiagnosticSeverity::Info, DiagnosticCode::SemanticBackend, CHECKER_PENDING);
-                pending.affects = vec![answer.key.clone()];
-                answer.diagnostics.push(pending);
-            }
-        }
+        let settled = pending.wait(self.wait_for(&answer, priority));
+        self.finish(&mut answer, mode, cx, settled);
         answer
     }
 
@@ -395,32 +377,132 @@ impl SemanticHook {
         let settling = pending.clone();
         let now = self.now.clone();
         let delivery = Delivery::new(move |outcome| {
-            let mut settled = match outcome {
+            let settled = match outcome {
                 Some(outcome) => read_outcome(&asked, outcome),
                 None if settling.priority.is_cancelled() => Settled::Cancelled,
                 None => Settled::Stopped,
             };
-            let mut cache = answers.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(key) = &key
-                && cache.pending.get(key).is_some_and(|registered| Arc::ptr_eq(registered, &settling))
-            {
-                cache.pending.remove(key);
-            }
-            // The outage is held whether or not the component had a key; the key decides only what is kept for it.
-            if cache.generation == generation {
-                match (&mut settled, key) {
-                    (Settled::Unavailable(said), _) => cache.outage = Some((now(), said.clone())),
-                    (Settled::Answered(answered), Some(key)) => cache.keep(key, answered),
-                    (Settled::Degraded(said), Some(key)) => cache.hold_degraded(key, now(), said.clone()),
-                    (Settled::Stopped, Some(key)) => cache.hold_degraded(key, now(), vec![stopped_warning(&asked)]),
-                    // Not an answer, nor one the checker failed to give, or one for a file with no key to keep it by.
-                    _ => {}
-                }
-            }
-            drop(cache);
-            settling.settle(settled);
+            conclude((&answers, &now), settled, key, generation, &settling, &asked);
         });
         self.provider.request_at(vec![target], pending.priority.clone(), delivery);
+    }
+
+    /// Asks the checker about all of `asks` in one request, as the whole-project pass does: one program rooted at every
+    /// file, not one per component. The outcome settles each component's `Pending` as a request of its own would.
+    fn ask_many(&self, asks: Vec<Ask>) {
+        if asks.is_empty() {
+            return;
+        }
+        let targets: Vec<SemanticTarget> = asks.iter().map(|ask| ask.target.clone()).collect();
+        let answers = self.answers.clone();
+        let now = self.now.clone();
+        let delivery = Delivery::new(move |outcome| {
+            let keys: Vec<&str> = asks.iter().map(|ask| ask.target.key.as_str()).collect();
+            let settled: Vec<Settled> = match outcome {
+                Some(outcome) => read_outcomes(&keys, outcome),
+                None => asks
+                    .iter()
+                    .map(|ask| if ask.pending.priority.is_cancelled() { Settled::Cancelled } else { Settled::Stopped })
+                    .collect(),
+            };
+            for (ask, settled) in asks.iter().zip(settled) {
+                conclude((&answers, &now), settled, ask.key.clone(), ask.generation, &ask.pending, &ask.target.key);
+            }
+        });
+        self.provider.request_at(targets, SharedPriority::new(Priority::Interactive), delivery);
+    }
+
+    /// [`Self::refine`] for every one of `answers`, with the components that need the checker asked as one request
+    /// and waited for up to `wait` in all, not each: the cold start of a project, where a request apiece re-roots the
+    /// checker's program for every component.
+    pub(crate) fn refine_batch(
+        &self,
+        answers: Vec<ComponentAnswer>,
+        mode: HtmlAttributeMode,
+        cx: CollapseContext,
+        wait: Duration,
+    ) -> Vec<ComponentAnswer> {
+        enum Slot {
+            Done(ComponentAnswer),
+            Waiting(ComponentAnswer, HtmlAttributeMode, Arc<Pending>),
+        }
+        let mut asks = Vec::new();
+        let mut slots = Vec::with_capacity(answers.len());
+        for mut answer in answers {
+            let mode =
+                crate::react_types::react_attribute_mode(mode, crate::react_types::expanded(&answer.entry, cx.mode));
+            let (cache_key, layering) = Self::cache_key_of(&answer, cx);
+            let (found, generation) = self.find(cache_key.as_ref(), Priority::Interactive);
+            slots.push(match found {
+                Found::Cached(cached) => {
+                    self.apply(&mut answer, cached, mode, cx);
+                    Slot::Done(answer)
+                }
+                Found::Joined(pending) => Slot::Waiting(answer, mode, pending),
+                Found::Degraded(diagnostics) => {
+                    answer.diagnostics.extend(
+                        diagnostics
+                            .into_iter()
+                            .map(|diagnostic| Diagnostic { affects: vec![answer.key.clone()], ..diagnostic }),
+                    );
+                    Slot::Done(answer)
+                }
+                Found::Asking(pending) => {
+                    let target = target_of(&answer, mode, layering);
+                    asks.push(Ask { target, pending: pending.clone(), key: cache_key, generation });
+                    Slot::Waiting(answer, mode, pending)
+                }
+            });
+        }
+        self.ask_many(asks);
+        let deadline = (self.now)() + wait;
+        slots
+            .into_iter()
+            .map(|slot| match slot {
+                Slot::Done(answer) => answer,
+                Slot::Waiting(mut answer, mode, pending) => {
+                    let left = deadline.saturating_duration_since((self.now)());
+                    self.finish(&mut answer, mode, cx, pending.wait(left));
+                    answer
+                }
+            })
+            .collect()
+    }
+
+    /// What `answer` becomes once its request settled as `settled`, or did not within the wait.
+    fn finish(
+        &self,
+        answer: &mut ComponentAnswer,
+        mode: HtmlAttributeMode,
+        cx: CollapseContext,
+        settled: Option<Settled>,
+    ) {
+        match settled {
+            Some(Settled::Answered(answered)) => self.apply(answer, answered, mode, cx),
+            Some(Settled::Degraded(diagnostics) | Settled::Unavailable(diagnostics)) => {
+                answer.diagnostics.extend(diagnostics)
+            }
+            Some(Settled::Stopped) => answer.diagnostics.push(stopped_warning(&answer.key)),
+            Some(Settled::Cancelled) | None => {
+                let mut pending =
+                    Diagnostic::new(DiagnosticSeverity::Info, DiagnosticCode::SemanticBackend, CHECKER_PENDING);
+                pending.affects = vec![answer.key.clone()];
+                answer.diagnostics.push(pending);
+            }
+        }
+    }
+
+    /// The key an answer for `answer`'s component is kept and joined by (its key and the hash of its file and of how the
+    /// merge layers it; none when the file cannot be read), and that layering.
+    fn cache_key_of(answer: &ComponentAnswer, cx: CollapseContext) -> (Option<(String, u64)>, Layering) {
+        let layering = Layering::of(&answer.entry, cx);
+        let stamp = std::fs::read(&answer.entry.file_path).map(|bytes| {
+            let mut hasher = FxHasher::default();
+            bytes.hash(&mut hasher);
+            layering.hash(&mut hasher);
+            hasher.finish()
+        });
+        (stamp.ok().map(|stamp| (answer.key.clone(), stamp)), layering)
     }
 
     /// Merges what the checker made of the component into `answer`: its props, if it found the component, then what it
@@ -479,6 +561,45 @@ impl SemanticHook {
     }
 }
 
+/// One component's request, made together with others'.
+struct Ask {
+    target: SemanticTarget,
+    pending: Arc<Pending>,
+    key: Option<(String, u64)>,
+    generation: u64,
+}
+
+/// Keeps what became of a request for `asked`, unless the cache was invalidated since `generation`, and settles
+/// `pending` for every caller waiting on it.
+fn conclude(
+    (answers, now): (&Answers, &Clock),
+    mut settled: Settled,
+    key: Option<(String, u64)>,
+    generation: u64,
+    pending: &Arc<Pending>,
+    asked: &str,
+) {
+    let mut cache = answers.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(key) = &key
+        && cache.pending.get(key).is_some_and(|registered| Arc::ptr_eq(registered, pending))
+    {
+        cache.pending.remove(key);
+    }
+    // The outage is held whether or not the component had a key; the key decides only what is kept for it.
+    if cache.generation == generation {
+        match (&mut settled, key) {
+            (Settled::Unavailable(said), _) => cache.outage = Some((now(), said.clone())),
+            (Settled::Answered(answered), Some(key)) => cache.keep(key, answered),
+            (Settled::Degraded(said), Some(key)) => cache.hold_degraded(key, now(), said.clone()),
+            (Settled::Stopped, Some(key)) => cache.hold_degraded(key, now(), vec![stopped_warning(asked)]),
+            // Not an answer, nor one the checker failed to give, or one for a file with no key to keep it by.
+            _ => {}
+        }
+    }
+    drop(cache);
+    pending.settle(settled);
+}
+
 /// What an answer for `key` says when the checker stopped without answering for it.
 fn stopped_warning(key: &str) -> Diagnostic {
     let mut stopped = Diagnostic::new(
@@ -519,39 +640,66 @@ fn target_of(answer: &ComponentAnswer, mode: HtmlAttributeMode, layering: Layeri
 /// The mark's scope, decided where the failure was, says whom the refusal holds for: every component when the backend
 /// cannot serve any request, the asked one alone when only this request failed.
 fn read_outcome(asked: &str, outcome: SemanticOutcome) -> Settled {
+    read_outcomes(&[asked], outcome).pop().unwrap_or(Settled::Stopped)
+}
+
+/// [`read_outcome`] for each of `asked`, in order, from one outcome that answers them all.
+fn read_outcomes(asked: &[&str], outcome: SemanticOutcome) -> Vec<Settled> {
     let SemanticOutcome { components, fallbacks, diagnostics: reported, unavailable } = outcome;
-    let mut diagnostics: Vec<Diagnostic> = reported
-        .into_iter()
-        .map(|mut diagnostic| {
-            diagnostic.affects = vec![asked.to_owned()];
-            diagnostic
+    let mut found: FxHashMap<String, SemanticComponent> =
+        components.into_iter().map(|component| (component.key.clone(), component)).collect();
+    let mut failed: FxHashMap<String, Vec<SemanticFallback>> = FxHashMap::default();
+    for fallback in fallbacks {
+        failed.entry(fallback.key.clone()).or_default().push(fallback);
+    }
+    let first = asked.first().copied();
+    let single = asked.len() == 1;
+    asked
+        .iter()
+        .map(|asked| {
+            // A request for one component says all it reports about it; one for many reports each diagnostic of the
+            // components it names, and one that names none once.
+            let mut diagnostics: Vec<Diagnostic> = reported
+                .iter()
+                .filter(|diagnostic| {
+                    asked.len() == 1
+                        || match diagnostic.affects.is_empty() {
+                            true => first == Some(*asked),
+                            false => diagnostic.affects.iter().any(|key| key == asked),
+                        }
+                })
+                .cloned()
+                .map(|mut diagnostic| {
+                    if single || !diagnostic.affects.is_empty() {
+                        diagnostic.affects = vec![(*asked).to_owned()];
+                    }
+                    diagnostic
+                })
+                .collect();
+            if let Some(unasked) = unavailable.as_ref().filter(|unasked| unasked.covers(asked)) {
+                return match unasked.scope() {
+                    UnavailableScope::Backend => Settled::Unavailable(diagnostics),
+                    UnavailableScope::Request => Settled::Degraded(diagnostics),
+                };
+            }
+            let component = found.remove(*asked).map(Arc::new);
+            let mut any_failed = false;
+            for SemanticFallback { key, reason, transient } in failed.remove(*asked).unwrap_or_default() {
+                any_failed |= transient;
+                let mut kept = Diagnostic::new(
+                    fallback_severity(transient),
+                    DiagnosticCode::SemanticBackend,
+                    format!("1 component(s) kept their structural result: {reason}"),
+                );
+                kept.affects = vec![key];
+                diagnostics.push(kept);
+            }
+            if any_failed {
+                return Settled::Degraded(diagnostics);
+            }
+            Settled::Answered(Answered { component, diagnostics })
         })
-        .collect();
-    if let Some(unasked) = unavailable.filter(|unasked| unasked.covers(asked)) {
-        return match unasked.scope() {
-            UnavailableScope::Backend => Settled::Unavailable(diagnostics),
-            UnavailableScope::Request => Settled::Degraded(diagnostics),
-        };
-    }
-    let component = components.into_iter().find(|found| found.key == asked).map(Arc::new);
-    let mut failed = false;
-    for SemanticFallback { key, reason, transient } in fallbacks {
-        if key != asked {
-            continue;
-        }
-        failed |= transient;
-        let mut kept = Diagnostic::new(
-            fallback_severity(transient),
-            DiagnosticCode::SemanticBackend,
-            format!("1 component(s) kept their structural result: {reason}"),
-        );
-        kept.affects = vec![key];
-        diagnostics.push(kept);
-    }
-    if failed {
-        return Settled::Degraded(diagnostics);
-    }
-    Settled::Answered(Answered { component, diagnostics })
+        .collect()
 }
 
 #[cfg(test)]

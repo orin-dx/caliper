@@ -60,9 +60,9 @@ class Readers(unittest.TestCase):
         self.assertIn('has schema version 99,', str(raised.exception))
 
     def test_weekly_refuses_a_mismatching_document(self):
-        with mock.patch('weekly.subprocess.run', return_value=completed(self.wrong)):
+        with mock.patch('weekly.capture', return_value=self.wrong):
             with self.assertRaises(SystemExit) as raised:
-                weekly.caliper_layer_members('caliper', '/src', '/src')
+                weekly.caliper_views('caliper', '/src', '/src')
         self.assertIn('has schema version 99,', str(raised.exception))
 
 

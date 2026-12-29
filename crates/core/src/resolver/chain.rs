@@ -130,6 +130,14 @@ pub(super) fn resolve_props_chain(
         let diag = super::max_depth_diagnostic(&format!("type '{}'", type_name), consuming_file);
         return ResolvedChain::give_up(type_name.to_owned(), Some(diag), state);
     }
+    // The alias the extractor writes for an inline props type is the component's own, wherever it is declared.
+    if ctx.thin_at(consuming_file)
+        && !is_synthesized_alias(type_name)
+        && let Some(form) = super::thin::reference_form(type_name, type_args, consuming_file, true, ctx, state)
+    {
+        let written = CollectedType::Named { name: unmarked(type_name).into(), args: type_args.to_vec() };
+        return super::thin::decline_chain(form, written.to_raw_string(), consuming_file, state);
+    }
 
     if type_args.is_empty() && state.has_type_param(type_name) {
         return ResolvedChain::empty_with_compose(unmarked(type_name).to_owned());

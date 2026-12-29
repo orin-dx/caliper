@@ -29,6 +29,10 @@ pub fn cmd_extract(args: crate::ExtractArgs, quiet: bool, config: ConfigSource<'
         collapse_inherited_props: args.collapse_inherited_props.map(Into::into),
     })?;
     let mut options = options;
+    if args.thin_fallback {
+        options.thin_fallback = true;
+        options.load_dependencies = false;
+    }
     if args.no_checker {
         options.checker = false;
     }
