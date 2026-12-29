@@ -23,6 +23,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # moon 2.4.5 still fetches its plugins from the retired ghcr.io/moonrepo; download them from GitHub releases.
+  MOON_PLUGINS_USE_URL_DIST: "true"
+  PROTO_PLUGINS_USE_URL_DIST: "true"
   # Keep in lockstep with .prototools.
   RUST_VERSION: "1.100.0"
   # `callisto release pending` reads the committed decision of each of the 10 newest release commits,
@@ -330,7 +333,7 @@ jobs:
           ref: ${{ needs.release-candidate.outputs.release_source_sha }}
           persist-credentials: false
       # No caches in release builds.
-      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+      - uses: titon/setup-toolchain@c4aa12fe097d6e6170213db1e7dbe63ab1e23955 # v0.6.6
         with:
           auto-install: true
           cache: false
@@ -535,7 +538,7 @@ jobs:
           pattern: cli-*
           path: ${{ runner.temp }}/cli-artifacts
           merge-multiple: true
-      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+      - uses: titon/setup-toolchain@c4aa12fe097d6e6170213db1e7dbe63ab1e23955 # v0.6.6
         with:
           auto-install: true
           cache: false

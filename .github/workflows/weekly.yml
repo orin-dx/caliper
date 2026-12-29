@@ -20,6 +20,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # moon 2.4.5 still fetches its plugins from the retired ghcr.io/moonrepo; download them from GitHub releases.
+  MOON_PLUGINS_USE_URL_DIST: "true"
+  PROTO_PLUGINS_USE_URL_DIST: "true"
   CARGO_INCREMENTAL: "0"
 
 jobs:
@@ -50,7 +53,7 @@ jobs:
       - id: corpus-node
         run: echo "dir=$(dirname "$(command -v node)")" >> "$GITHUB_OUTPUT"
       # RDT, react-docgen and the oracle run from apps/oracle's dependencies.
-      - uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+      - uses: titon/setup-toolchain@c4aa12fe097d6e6170213db1e7dbe63ab1e23955 # v0.6.6
         with:
           auto-install: true
       - uses: orin-dx/actions/setup-pnpm-cache@2521888266780dabc7f5fd4c32b02d6ab82849db # v1.1
