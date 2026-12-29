@@ -1,0 +1,17 @@
+{
+  "tool_use_id": "toolu_01YT5CrX1mfU9aQjP1TLNKSo",
+  "agent_id": "a34f9ffaa49bdea74",
+  "task_description": "Fix weekly runner OOM",
+  "files": [
+    "scripts/test_schema_version.py"
+  ],
+  "token_usage": {
+    "input_tokens": 154,
+    "cache_creation_tokens": 178273,
+    "cache_read_tokens": 9211079,
+    "output_tokens": 51211,
+    "api_call_count": 77
+  },
+  "started_at": "2026-12-29T10:01:26.10287-08:00",
+  "completed_at": "2026-12-29T10:24:07.522644-08:00"
+}
