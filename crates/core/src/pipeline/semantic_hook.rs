@@ -627,14 +627,27 @@ fn read_outcomes(asked: &[&str], outcome: SemanticOutcome) -> Vec<Settled> {
     for fallback in fallbacks {
         failed.entry(fallback.key.clone()).or_default().push(fallback);
     }
+    let first = asked.first().copied();
+    let single = asked.len() == 1;
     asked
         .iter()
         .map(|asked| {
+            // A request for one component says all it reports about it; one for many reports each diagnostic of the
+            // components it names, and one that names none once.
             let mut diagnostics: Vec<Diagnostic> = reported
                 .iter()
+                .filter(|diagnostic| {
+                    asked.len() == 1
+                        || match diagnostic.affects.is_empty() {
+                            true => first == Some(*asked),
+                            false => diagnostic.affects.iter().any(|key| key == asked),
+                        }
+                })
                 .cloned()
                 .map(|mut diagnostic| {
-                    diagnostic.affects = vec![(*asked).to_owned()];
+                    if single || !diagnostic.affects.is_empty() {
+                        diagnostic.affects = vec![(*asked).to_owned()];
+                    }
                     diagnostic
                 })
                 .collect();

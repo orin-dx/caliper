@@ -881,6 +881,16 @@ mod tests {
     }
 
     #[test]
+    fn a_change_to_a_package_json_reaches_every_component() {
+        let root = TempDir::new().unwrap();
+        let (options, session) = reach_project(&root);
+        let package = options.src_dirs[0].parent().unwrap().join("package.json");
+        std::fs::write(&package, "{ \"dependencies\": { \"export\": \"1\" } }\n").unwrap();
+
+        assert_eq!(Reach::of(&session, &package, true), Reach::Every);
+    }
+
+    #[test]
     fn a_change_asks_the_checker_again_only_for_the_components_it_reaches_and_ends_where_a_cold_extract_does() {
         let root = TempDir::new().unwrap();
         let options = checked_project(&root);
@@ -912,6 +922,41 @@ mod tests {
         written.as_object_mut().unwrap().remove("stats");
         expected.as_object_mut().unwrap().remove("stats");
         assert_eq!(written, expected);
+    }
+
+    /// Two components that take a type from one file that names an unresolvable import and a mapped type, so structural
+    /// diagnostics name both and the checker adds notes about both.
+    fn shared_diagnostics_project(root: &TempDir) -> PipelineOptions {
+        let options = checked_project(root);
+        let src = &options.src_dirs[0];
+        std::fs::write(
+            src.join("shared.ts"),
+            "import type { Gone } from 'not-installed';\nexport type Shared = { gone: Gone; mapped: { [K in 'a' | 'b']?: number }; made: ReturnType<typeof make> };\nconst make = () => ({ n: 1 });\n",
+        )
+        .unwrap();
+        for name in ["First", "Second"] {
+            std::fs::write(
+                src.join(format!("{name}.tsx")),
+                format!("import type {{ Shared }} from './shared';\nexport function {name}(props: {{ shared: Shared }}) {{ return null; }}\n"),
+            )
+            .unwrap();
+        }
+        options
+    }
+
+    #[test]
+    fn the_diagnostics_of_a_watch_with_the_checker_are_those_of_a_cold_extract() {
+        let root = TempDir::new().unwrap();
+        let options = shared_diagnostics_project(&root);
+        let (session, checked) = session_for(&options);
+        let first = session.initialize();
+        checked.answers.refine(&session, &first.components.keys().cloned().collect::<Vec<_>>());
+
+        let (held, cold) = (held(&checked.output(&session)), cold(&options));
+
+        assert_eq!(held["diagnostics"], cold["diagnostics"]);
+        assert_eq!(held["nameLists"], cold["nameLists"]);
+        assert_eq!(held, cold);
     }
 
     #[test]

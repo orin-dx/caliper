@@ -5,16 +5,19 @@
 //! [`CheckerAnswers::over`] is the output with its answers in place, the one a cold `extract` with the checker gives
 //! for the same files. An answer describes a component's props as the checker read them, which depends on every file
 //! the checker's program loaded, and the structural pass does not know which those are (a global declaration, a
-//! `typeof` of an imported value, a path mapping only the checker follows). So a host calls [`CheckerAnswers::forget`]
-//! on every change and asks again for every component, edited ones first: the warm checker keeps its snapshot between
-//! requests (ADR 0026 S6), so a component the change did not reach costs one cheap request, not a program.
+//! `typeof` of an imported value, a path mapping only the checker follows). So a host calls
+//! [`CheckerAnswers::forget_for`] on a change with the [`Reach`] of the file, and asks again for what it dropped, the
+//! edited components first: the components the file's imports reach, or every one when they cannot say.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use rustc_hash::FxHashSet;
+
 use super::{ComponentAnswer, WatchSession, awaits_checker};
-use crate::types::{Diagnostic, DiagnosticCode, DiagnosticSeverity, ExtractionOutput, Superseded};
+use crate::types::semantic::{Superseding, drop_superseded};
+use crate::types::{Diagnostic, DiagnosticCode, DiagnosticSeverity, ExtractionOutput};
 
 /// What the checker has said about the components of one session, by output key.
 #[derive(Debug, Default)]
@@ -155,32 +158,83 @@ impl CheckerAnswers {
             return Cow::Borrowed(output);
         }
         let mut merged = output.clone();
-        // A structural diagnostic about how the props' types were read goes once the checker has read them, and one
-        // left naming no component goes with them.
-        merged.diagnostics.retain_mut(|diagnostic| {
-            if diagnostic.affects.is_empty() || diagnostic.code.superseded_by_checker() != Superseded::Yes {
-                return true;
-            }
-            diagnostic.affects.retain(|key| !held.answers.contains_key(key));
-            !diagnostic.affects.is_empty()
-        });
-        // The checker's per-component notes, grouped as the whole-project merge groups them: one "N component(s) ..."
-        // per message, naming every component it is about.
+        // A structural diagnostic about how the props' types were read goes once the checker has read them, as the
+        // whole-project merge drops it.
+        // Only a component the checker returned supersedes anything: its answer says so in its provenance note.
+        let superseding: Vec<Superseding<'_>> = answered
+            .iter()
+            .filter(|(_, answer)| {
+                answer.diagnostics.iter().any(|diagnostic| {
+                    diagnostic.code == DiagnosticCode::SemanticBackend
+                        && diagnostic.message == "1 component(s) resolved by the TypeScript checker"
+                })
+            })
+            .map(|(key, answer)| Superseding::new(key, &answer.entry, false))
+            .collect();
+        drop_superseded(&mut merged.diagnostics, &superseding);
+        // An answer carries the structural diagnostics that name its component, which `output` holds already, grouped
+        // by what they say: only what the checker added is new.
+        let mut structural: FxHashSet<(String, String)> = FxHashSet::default();
+        for diagnostic in &output.diagnostics {
+            let said = said_by(diagnostic);
+            structural.extend(diagnostic.affects.iter().map(|key| (key.clone(), said.clone())));
+        }
+        // What the checker added, grouped as the whole-project merge groups it: a diagnostic said of several
+        // components once, naming them all; one "N component(s) ..." note per message; one "N prop(s) of M
+        // component(s) ..." note per message.
+        let mut added: BTreeMap<String, Diagnostic> = BTreeMap::new();
         let mut notes: BTreeMap<(bool, String, String), Vec<String>> = BTreeMap::new();
+        let mut unread: BTreeMap<(bool, String, String), (usize, Vec<String>)> = BTreeMap::new();
         for (key, answer) in answered {
             merged.components.insert(key.clone(), answer.entry.clone());
             for diagnostic in &answer.diagnostics {
-                match diagnostic.message.strip_prefix("1 component(s) ") {
-                    Some(rest) if diagnostic.code == DiagnosticCode::SemanticBackend => {
-                        let warns = diagnostic.severity != DiagnosticSeverity::Info;
-                        let help = diagnostic.help.clone().unwrap_or_default();
-                        notes.entry((warns, rest.to_owned(), help)).or_default().push(key.clone());
-                    }
-                    _ => merged.diagnostics.push(diagnostic.clone()),
+                if structural.contains(&(key.clone(), said_by(diagnostic))) {
+                    continue;
+                }
+                let warns = diagnostic.severity != DiagnosticSeverity::Info;
+                let help = diagnostic.help.clone().unwrap_or_default();
+                let backend = diagnostic.code == DiagnosticCode::SemanticBackend;
+                if let Some(rest) = backend.then(|| diagnostic.message.strip_prefix("1 component(s) ")).flatten() {
+                    notes.entry((warns, rest.to_owned(), help)).or_default().push(key.clone());
+                } else if let Some((props, rest)) = backend.then(|| unread_parts(&diagnostic.message)).flatten() {
+                    let note = unread.entry((warns, rest, help)).or_default();
+                    note.0 += props;
+                    note.1.push(key.clone());
+                } else {
+                    let grouped = added
+                        .entry(said_by(diagnostic))
+                        .or_insert_with(|| Diagnostic { affects: Vec::new(), ..diagnostic.clone() });
+                    grouped.affects.extend(diagnostic.affects.iter().cloned());
                 }
             }
         }
-        for ((warns, rest, help), keys) in notes {
+        for mut grouped in added.into_values() {
+            grouped.affects.sort();
+            grouped.affects.dedup();
+            merged.diagnostics.push(grouped);
+        }
+        for ((warns, rest, help), keys) in notes
+            .iter()
+            .filter(|(note, _)| note.1.starts_with("resolved by"))
+            .map(|(note, keys)| (note.clone(), keys.clone()))
+        {
+            let severity = if warns { DiagnosticSeverity::Warning } else { DiagnosticSeverity::Info };
+            let message = format!("{} component(s) {rest}", keys.len());
+            let mut note = Diagnostic::new(severity, DiagnosticCode::SemanticBackend, message);
+            note.help = (!help.is_empty()).then_some(help);
+            note.affects = keys;
+            merged.diagnostics.push(note);
+        }
+        for ((warns, rest, help), (props, mut keys)) in unread {
+            keys.sort();
+            let severity = if warns { DiagnosticSeverity::Warning } else { DiagnosticSeverity::Info };
+            let message = format!("{props} prop(s) of {} component(s) {rest}", keys.len());
+            let mut note = Diagnostic::new(severity, DiagnosticCode::SemanticBackend, message);
+            note.help = (!help.is_empty()).then_some(help);
+            note.affects = keys;
+            merged.diagnostics.push(note);
+        }
+        for ((warns, rest, help), keys) in notes.into_iter().filter(|(note, _)| !note.1.starts_with("resolved by")) {
             let severity = if warns { DiagnosticSeverity::Warning } else { DiagnosticSeverity::Info };
             let message = format!("{} component(s) {rest}", keys.len());
             let mut note = Diagnostic::new(severity, DiagnosticCode::SemanticBackend, message);
@@ -198,4 +252,16 @@ impl CheckerAnswers {
             None => session.snapshot(),
         }
     }
+}
+
+/// What a diagnostic says, apart from which components it is about.
+fn said_by(diagnostic: &Diagnostic) -> String {
+    format!("{:?}", Diagnostic { affects: Vec::new(), ..diagnostic.clone() })
+}
+
+/// The count of props and the rest of the message of a "N prop(s) of M component(s) ..." note.
+fn unread_parts(message: &str) -> Option<(usize, String)> {
+    let (props, rest) = message.split_once(" prop(s) of ")?;
+    let (_, rest) = rest.split_once(" component(s) ")?;
+    Some((props.parse().ok()?, rest.to_owned()))
 }
