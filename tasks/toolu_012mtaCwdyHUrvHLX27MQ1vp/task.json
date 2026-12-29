@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_012mtaCwdyHUrvHLX27MQ1vp",
+  "agent_id": "a3701dd5581d6f9fb",
+  "task_description": "Long-session memory and test reliability",
+  "token_usage": {
+    "input_tokens": 190,
+    "cache_creation_tokens": 439030,
+    "cache_read_tokens": 14286883,
+    "output_tokens": 64472,
+    "api_call_count": 95
+  },
+  "started_at": "2026-12-28T15:36:58.435644-08:00",
+  "completed_at": "2026-12-28T16:00:34.83359-08:00"
+}

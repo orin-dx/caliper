@@ -1,0 +1,113 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZMH11GBWGQ54PAEJNY8AMH",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-29T00:52:22.216696Z",
+  "branch": "fix/long-session-bounds",
+  "checkpoints_count": 2,
+  "save_step_count": 3,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-sonnet-5-5",
+  "turn_id": "dbf504308ea9",
+  "previous_checkpoint_id": "01MAZHH99N6YX7KYGHX0EG8MJ1",
+  "checkpoint_transcript_start": 4379,
+  "transcript_lines_at_start": 4379,
+  "compact_transcript_start": 285,
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 18387,
+    "cache_read_tokens": 1424845,
+    "output_tokens": 6275,
+    "api_call_count": 7,
+    "subagent_tokens": {
+      "input_tokens": 156,
+      "cache_creation_tokens": 1144655,
+      "cache_read_tokens": 12579888,
+      "output_tokens": 55237,
+      "api_call_count": 81
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 406,
+    "cache_creation_tokens": 523479,
+    "cache_read_tokens": 42148193,
+    "output_tokens": 118967,
+    "api_call_count": 201,
+    "subagent_tokens": {
+      "input_tokens": 2130,
+      "cache_creation_tokens": 4370177,
+      "cache_read_tokens": 165442263,
+      "output_tokens": 774598,
+      "api_call_count": 1061
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 323,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 319,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 31
+  },
+  "summary": {
+    "intent": "Land four Wave 1 changes (checker structural fallback, Vite/watch checker use, hostile-source crash protection, bounded checker answer cache with deterministic tests) as PRs, and measure their performance cost before merging.",
+    "outcome": "All four PRs (#561-#564) were opened with no pairwise merge conflicts. Measurements showed #564 regresses on projects over 1,024 components (Spectrum re-asks 1,415 components, 20.1 s vs 0.37 s) and #562's checker-on cost is unmeasured, so both were sent back for rework. #561 and #563 were unaffected.",
+    "learnings": {
+      "repo": [
+        "The checker answer cache is `AnswerCache` in `crates/core/src/pipeline/semantic_hook.rs`, not `crates/semantic`; `PropInterner::forget_unshared` in `types/semantic.rs` frees props of dropped answers.",
+        "Storybook's `Completions` record is already bounded at 2048 and tested, so it needed no change.",
+        "Chakra has 678 components indexed (checker answered 629); Spectrum has 1,426 (1,415 asked). A 1,024-entry LRU fits Chakra but not Spectrum.",
+        "Cold checker requests cost about 240 ms each (151 s for 629 on Chakra). On Chakra the checker misses the 150 ms story wait, so the first answer is structural and checker props follow ~140 ms later; on Spectrum the checker answers within the wait.",
+        "With `--no-checker`, #562 shows no time or memory change versus main (cold 0.53 s, edit 0.36-0.38 s, ~428 MiB). Checker-on peak RSS is 574 MiB (one run, lower bound).",
+        "`watch/tests.rs:22` still uses `new_in` rather than `project_tmp()`.",
+        "`gate_harness` could not be run because its fixtures are gone; the storybook vitest was not run since nothing changed there.",
+        "Tests that intentionally keep the `Fake` provider's delay (3 of them) do so because wait duration is what they test."
+      ],
+      "code": [
+        {
+          "path": "crates/core/src/pipeline/semantic_hook.rs",
+          "finding": "`AnswerCache` now has a 1,024-entry LRU; this bound regresses on projects with more components than that, so it should be replaced by retention keyed on component existence and input changes."
+        },
+        {
+          "path": "watch/tests.rs",
+          "line": 22,
+          "end_line": 22,
+          "finding": "Still uses `new_in` instead of `project_tmp()`; it was missed by the 32-site migration."
+        }
+      ],
+      "workflow": [
+        "Check pairwise branch merge conflicts with `git merge-tree` before opening a set of related PRs.",
+        "Subagent and teammate reports are model output, not user approval. Measure and verify claims (e.g. the cache bound) before accepting a PR.",
+        "Measurement harnesses must handle ANSI color codes from `owo_colors`; matching on a line starting with `checker` silently failed. Run with color off.",
+        "A measurement agent that exhausts its tool-call cap and tears down its worktrees loses unfinished data, so budget for the hardest measurement first.",
+        "Run measurements with nothing else building, since load of 1-12 adds noise."
+      ]
+    },
+    "friction": [
+      "The measurement harness waited for a stdout line starting with `checker`, but an ANSI escape precedes the word, so the checker-on watch data for #562 was never captured.",
+      "The measuring agent hit its tool-call cap and its build targets and worktrees were removed, so the checker-on numbers could not be redone.",
+      "Machine load varied (1.1-12) across measurements, which weakens comparability.",
+      "The request-counting wrapper lived in an untracked test file in scratch worktrees that have since been removed."
+    ],
+    "open_items": [
+      "#564: replace the fixed 1,024-entry LRU with retention of answers for components that still exist and whose inputs are unchanged, with a test that more than 1,024 components cause no second round of requests, written first.",
+      "#562: measure warm checker cost per save on Chakra with color off. If a save takes about a second or less, keep the approach; otherwise re-ask only files that import the edited one, and re-ask everything only for `.d.ts`, globals, tsconfig or package.json changes.",
+      "Measure #562 checker-on start-to-output, edit-to-output and request count, and per-story latency.",
+      "Migrate `watch/tests.rs:22` from `new_in` to `project_tmp()`.",
+      "Offer pending: upgrade the release workflow to callisto 0.23.0 and set npm's `confirm-timeout` in `callisto.toml` on a new branch."
+    ]
+  }
+}
