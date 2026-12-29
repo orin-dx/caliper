@@ -4,7 +4,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { API } from 'typescript-beta/sync'
+import { API } from 'typescript/sync'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { declaredExports, listedName, propsTypeOf } from '../src/checker-components.ts'
 

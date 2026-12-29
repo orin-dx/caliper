@@ -16,8 +16,8 @@
   "dependencies": {
     "react-docgen": "^8.0.5",
     "react-docgen-typescript": "^2.4.0",
-    "typescript": "^6.0.3",
-    "typescript-beta": "npm:typescript@7.1.0-beta"
+    "typescript": "^7.1.2",
+    "typescript-6": "npm:typescript@^6.0.3"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

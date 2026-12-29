@@ -52,7 +52,7 @@ The capture finds each component by its export path, and the tests find Caliper'
 ## Commands
 
 ```sh
-# Write the golden files: the checker (typescript-beta, the independent arbiter) over all fixtures in one program.
+# Write the golden files: the checker (typescript, the independent arbiter) over all fixtures in one program.
 pnpm --filter caliper-docgen-oracle construct:capture
 
 # Re-capture and fail on any difference from the committed goldens. Run it when the TypeScript pin changes.
@@ -111,7 +111,7 @@ Without the build step the suite skips, which is green but covers nothing; a job
 
 ## tsrs parity
 
-ADR 0026 makes the Go checker (`typescript-beta`) the type authority and lets tsrs, the Rust port, stand in for it only while it agrees. `construct:parity` is that agreement check: it runs the same one-program capture as `construct:capture` once with the Go checker and once with the exact `tsrs` version pinned in `apps/oracle/package.json`, normalizes both through `src/oracle-checker.ts`, and compares every row on four facts: the normalized type, the `typeToString` text, and the prop type's `flags` and `intrinsicName` (the facts Caliper reads through the API to tell the error type from `any`). It needs no corpora and no network, and takes a couple of seconds.
+ADR 0026 makes the Go checker (`typescript`) the type authority and lets tsrs, the Rust port, stand in for it only while it agrees. `construct:parity` is that agreement check: it runs the same one-program capture as `construct:capture` once with the Go checker and once with the exact `tsrs` version pinned in `apps/oracle/package.json`, normalizes both through `src/oracle-checker.ts`, and compares every row on four facts: the normalized type, the `typeToString` text, and the prop type's `flags` and `intrinsicName` (the facts Caliper reads through the API to tell the error type from `any`). It needs no corpora and no network, and takes a couple of seconds.
 
 ```sh
 pnpm --filter caliper-docgen-oracle construct:parity   # or: just test-parity

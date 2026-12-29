@@ -1,13 +1,15 @@
 // The tool adapters are pure, so their Norms are tested without a checker. The inputs are what the tools reported for
 // antd's `Segmented` (scripts/rdt.mjs, scripts/rdg.mjs).
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { compare, prim, type Norm } from '../src/oracle-compare.ts'
-import { rdgNorm, rdtNorm, typeFromText } from '../src/tool-norm.ts'
+import { closeTypeParser, rdgNorm, rdtNorm, typeFromText } from '../src/tool-norm.ts'
 import { lit } from './lit.ts'
 
 const union = (...members: Norm[]): Norm => ({ k: 'union', members })
 const name = (value: string): Norm => ({ k: 'name', name: value })
 const opaque: Norm = { k: 'opaque' }
+
+afterAll(closeTypeParser)
 
 describe('typeFromText', () => {
   it('reads primitives, literals of either quote, and booleans', () => {

@@ -9,7 +9,7 @@
 // usage: tsx src/agent-truth.ts --root DIR --tsconfig FILE --questions FILE --corpus NAME --out FILE
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { API, SignatureKind, SymbolFlags, TypeFlags } from 'typescript-beta/sync'
+import { API, SignatureKind, SymbolFlags, TypeFlags } from 'typescript/sync'
 import { declaredName, listedName, propsTypeOf } from './checker-components.ts'
 
 const KEYS = ['root', 'tsconfig', 'questions', 'corpus', 'out'] as const
