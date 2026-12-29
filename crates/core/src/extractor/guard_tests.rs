@@ -148,8 +148,11 @@ fn the_count_follows_each_shape_by_the_levels_the_parser_recurses() {
     // Levels add up where they are inside one another, and a closer ends what its bracket held.
     assert_eq!(max_nesting_depth("f(A<{ a: b ? [c] : d }>); g(x < y);"), 5);
     assert_eq!(max_nesting_depth("f((a) => (b) => 1); const x = a ?? b?.c; type T = { a?: 1; b?(): 2 };"), 3);
-    // Strings and comments are not skipped: a stray closer ends nothing, and the count never goes below zero.
-    assert_eq!(max_nesting_depth("/* ))) */ const s = '(((';"), 3);
+    // Comments, strings and a template's text are not counted, its `${}` is, and a stray closer closes nothing.
+    assert_eq!(max_nesting_depth("/* ((( */ // (((\nconst s = '(((' + \"[[[\" + `{{{ ${ f((x)) } ((`; ))) }}}"), 4);
+    assert_eq!(max_nesting_depth("const s = `${`${`${a}`}`}`;"), 6);
+    // An apostrophe in JSX text costs the rest of its line, and no more.
+    assert_eq!(max_nesting_depth("<p>don't (((</p>\nf((x));"), 2);
 }
 
 /// Large files of ordinary code have no deep nesting by this count and are never refused.
@@ -242,5 +245,24 @@ fn every_chain_at_twice_the_size_cap_parses() {
         let links = 2 * crate::bounded_read::MAX_SOURCE_BYTES as usize / bytes_per_link;
         let codes = outcome(name, links).unwrap();
         assert!(!codes.contains("ExcessiveNesting"), "{name}: {codes}");
+    }
+}
+
+/// Real files hold minified code in a string (a script for a page, an HTML snippet): thousands of `<` and `?` with no
+/// `;` to end them. It is data, not nesting, and the file's components are still read.
+#[test]
+fn minified_code_in_a_string_or_a_template_is_not_nesting() {
+    let minified = "function f(a,b){return a<b?a<1?2:3:b<4?5:6}var x=a<b?c<d?1:2:3 ".repeat(2000);
+    for literal in
+        [format!("\"{minified}\""), format!("'{minified}'"), format!("`{minified}`"), format!("`${{x}}{minified}`")]
+    {
+        let source = format!(
+            "export const script = {literal};\nexport function Card(props: {{ title: string }}) {{ return <div>{{props.title}}</div>; }}"
+        );
+        assert_eq!(max_nesting_depth(&source), 2, "{}", &literal[..20]);
+
+        let data = parse_file(Utf8Path::new("/scalar/httpApiScalar.tsx"), &source);
+        assert_eq!(data.diagnostics, []);
+        assert_eq!(data.component_mappings.iter().map(|m| m.component_name.as_str()).collect::<Vec<_>>(), ["Card"]);
     }
 }

@@ -25,7 +25,7 @@ fn off_pool<R: Send>(work: impl FnOnce() -> R + Send) -> R {
     static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
     let pool = POOL
         .get_or_init(|| {
-            rayon::ThreadPoolBuilder::new().thread_name(|index| format!("caliper-deps-{index}")).build().ok()
+            crate::extractor::big_stack_pool().thread_name(|index| format!("caliper-deps-{index}")).build().ok()
         })
         .as_ref();
     let outcome = std::thread::scope(|scope| {

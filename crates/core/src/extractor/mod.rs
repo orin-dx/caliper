@@ -85,7 +85,7 @@ fn imports_a_value(import: &ImportDeclaration<'_>) -> bool {
 /// of a rayon worker, which aborts the process. Measured on that stack, a debug build overflows from about 500 levels
 /// of parentheses and 750 of generics or template interpolations; a release build from about 1,500 to 2,000. Real
 /// source stays under a few dozen levels: of 160,000 `.ts` files in the five corpora and their `node_modules`, the
-/// deepest generated types count 143, and a 72 KB markdown string, whose stray brackets count too, 257.
+/// deepest generated types count 143.
 const MAX_SOURCE_NESTING_DEPTH: usize = 512;
 
 /// Maximum AST recursion depth for `ts_type_to_collected` and its mutually
@@ -112,10 +112,45 @@ const PARSE_STACK_BYTES: usize = 4 << 30;
 #[cfg(not(target_pointer_width = "64"))]
 const PARSE_STACK_BYTES: usize = 256 << 20;
 
-/// Runs `work` on a thread with [`PARSE_STACK_BYTES`] of stack, and on this one when that thread cannot be made (an
-/// address-space limit): the count's limit is then the only bound. A panic in `work` is raised again here, for
-/// `contain_panic`.
+thread_local! {
+    /// Set on the threads of a pool built by [`big_stack_pool`]: their stack is [`PARSE_STACK_BYTES`].
+    static ON_BIG_STACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A rayon pool builder whose threads have [`PARSE_STACK_BYTES`] of stack and are known to [`on_parse_stack`].
+pub(crate) fn big_stack_pool() -> rayon::ThreadPoolBuilder {
+    rayon::ThreadPoolBuilder::new().stack_size(PARSE_STACK_BYTES).start_handler(|_| ON_BIG_STACK.set(true))
+}
+
+/// Makes rayon's global pool one of [`big_stack_pool`] if nothing has used it yet, so that a run's own fan-out is the
+/// thread that parses, and [`on_parse_stack`] runs in place on it. A host that set the pool up first keeps its pool,
+/// and the parse then goes to a thread of its own.
+pub(crate) fn use_big_stack_global_pool() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // An error means the pool exists; it is the host's.
+        big_stack_pool().thread_name(|index| format!("caliper-worker-{index}")).build_global().ok();
+    });
+}
+
+/// Runs `work` on a thread with [`PARSE_STACK_BYTES`] of stack, and in place where it already is on one: a pool thread
+/// of [`big_stack_pool`], so the cold run, which fans out inside the parse pool, pays nothing per file. A plain thread
+/// hands `work` to the parse pool and waits (microseconds, and not on the hot path). A thread of another rayon pool
+/// must not wait on a pool, since that wait steals the pool's jobs and can deadlock the lock its own thread holds, so
+/// it gets a thread of its own. Where no such thread can be made (an address-space limit) `work` runs in place, and
+/// the count's limit is the only bound. A panic in `work` is raised again here, for `contain_panic`.
 pub(crate) fn on_parse_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
+    if ON_BIG_STACK.get() {
+        return work();
+    }
+    if rayon::current_thread_index().is_none() {
+        let pool =
+            POOL.get_or_init(|| big_stack_pool().thread_name(|index| format!("caliper-parse-{index}")).build().ok());
+        if let Some(pool) = pool {
+            return pool.install(work);
+        }
+    }
     let work = std::sync::Mutex::new(Some(work));
     let take = || work.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
     let done = std::thread::scope(|scope| {
@@ -139,13 +174,12 @@ pub(crate) fn on_parse_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
 /// that no `>` has closed, the `?` of conditionals, and a run of unary operators (`!`, `-`, `typeof`, ...), which is
 /// also how a postfix `!` chain reads.
 ///
-/// Nothing is skipped, neither comments nor strings nor regular expressions, so a regular expression or a template's
-/// text cannot swallow nesting the way it does a scan that skips them. The price is that a stray bracket in prose
-/// counts, each drifting the count by one (a file would need hundreds to be refused), and that closers in strings
-/// placed between the openers lower it: this is the guard against the shapes that overflow by accident or by the
-/// obvious attack, not a proof against a lexer-aware one. Angles end at the `;` of their statement and conditionals at a `,` or `;`, which keeps the
-/// comparisons and optional members of an ordinary file from adding up, and a closer ends what was opened inside its
-/// bracket.
+/// The text of comments, strings and templates is skipped, as is all of a line after an unmatched quote (JSX text,
+/// a regular expression), so minified code held in a string does not add up, while the code of a template's `${}` is
+/// counted. A regular expression that hides a quote or a bracket can still misread the rest of its line; the parse
+/// stack, not this count, is what holds a file that gets past it. Angles end at the `;` of their statement and
+/// conditionals at a `,` or `;`, which keeps the comparisons and optional members of an ordinary file from adding up,
+/// and a closer ends what was opened inside its bracket; stray closers close nothing.
 fn max_nesting_depth(source: &str) -> usize {
     /// What a bracket's closer restores: the depth before it, and the angles and conditionals of the code around it.
     struct Open {
@@ -156,10 +190,33 @@ fn max_nesting_depth(source: &str) -> usize {
 
     let bytes = source.as_bytes();
     let mut open: Vec<Open> = Vec::new();
+    // `open.len()` of each `${` that has not been closed: the `}` that closes it goes back to the template's text.
+    let mut interpolations: Vec<usize> = Vec::new();
+    let mut in_template = false;
     let (mut depth, mut angles, mut conds, mut unary_run, mut deepest) = (0, 0, 0, 0, 0);
     let mut i = 0;
     while i < bytes.len() {
         let byte = bytes[i];
+        if in_template {
+            match byte {
+                b'\\' => i += 2,
+                b'`' => {
+                    in_template = false;
+                    i += 1;
+                }
+                b'$' if bytes.get(i + 1) == Some(&b'{') => {
+                    open.push(Open { depth, angles, conds });
+                    interpolations.push(open.len());
+                    depth += 2;
+                    (angles, conds) = (0, 0);
+                    in_template = false;
+                    i += 2;
+                    deepest = deepest.max(depth);
+                }
+                _ => i += 1,
+            }
+            continue;
+        }
         if byte.is_ascii_whitespace() {
             i += 1;
             continue;
@@ -176,17 +233,56 @@ fn max_nesting_depth(source: &str) -> usize {
             unary_run = if operator { unary_run + 1 } else { 0 };
         } else {
             match byte {
+                b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                    while i < bytes.len() && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                    continue;
+                }
+                b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                    i += 2;
+                    while i < bytes.len() && !(bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/')) {
+                        i += 1;
+                    }
+                    i += 2;
+                    continue;
+                }
+                // A string ends at its quote, or at the end of the line: it cannot run on, so a stray apostrophe
+                // (JSX text, a regular expression) costs the rest of its line and no more.
+                b'\'' | b'"' => {
+                    unary_run = 0;
+                    i += 1;
+                    while i < bytes.len() && bytes[i] != byte && bytes[i] != b'\n' {
+                        i += if bytes[i] == b'\\' { 2 } else { 1 };
+                    }
+                    i += 1;
+                    continue;
+                }
+                b'`' => {
+                    unary_run = 0;
+                    in_template = true;
+                    i += 1;
+                    continue;
+                }
                 b'!' | b'~' | b'+' | b'-' => unary_run += 1,
                 b'(' | b'[' | b'{' => {
                     unary_run = 0;
                     open.push(Open { depth, angles, conds });
-                    depth += if byte == b'{' && i > 0 && bytes[i - 1] == b'$' { 2 } else { 1 };
+                    depth += 1;
                     (angles, conds) = (0, 0);
                 }
                 b')' | b']' | b'}' => {
                     unary_run = 0;
+                    let closed = open.len();
                     if let Some(enclosing) = open.pop() {
                         (depth, angles, conds) = (enclosing.depth, enclosing.angles, enclosing.conds);
+                    }
+                    if byte == b'}' && interpolations.last() == Some(&closed) {
+                        interpolations.pop();
+                        in_template = true;
+                    }
+                    while interpolations.last().is_some_and(|&at| at > open.len()) {
+                        interpolations.pop();
                     }
                 }
                 b'<' => {

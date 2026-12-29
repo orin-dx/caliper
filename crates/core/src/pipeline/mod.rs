@@ -187,6 +187,7 @@ pub fn incremental_update_to_json(update: &IncrementalUpdate) -> Result<String, 
 
 /// Stateless extraction — suitable for CLI and NAPI cold runs.
 pub fn extract(options: &PipelineOptions) -> ExtractionOutput {
+    crate::extractor::use_big_stack_global_pool();
     revision::Revision::cold_output(options)
 }
 
@@ -198,6 +199,7 @@ pub fn extract_with_early_roots(
     options: &PipelineOptions,
     on_roots: impl FnOnce(Vec<Utf8PathBuf>),
 ) -> ExtractionOutput {
+    crate::extractor::use_big_stack_global_pool();
     revision::Revision::cold_output_early(options, Some(Box::new(on_roots)))
 }
 
