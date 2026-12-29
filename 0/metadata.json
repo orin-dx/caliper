@@ -1,0 +1,93 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MAZTFWTHG5JT16QGJVJ5DQ88",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-29T02:36:32.435133Z",
+  "branch": "feat/vite-watch-checker",
+  "checkpoints_count": 2,
+  "save_step_count": 3,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "9559a5c991b3",
+  "previous_checkpoint_id": "01MAZMH11GBWGQ54PAEJNY8AMH",
+  "checkpoint_transcript_start": 4586,
+  "transcript_lines_at_start": 4586,
+  "compact_transcript_start": 297,
+  "token_usage": {
+    "input_tokens": 6,
+    "cache_creation_tokens": 9135,
+    "cache_read_tokens": 655910,
+    "output_tokens": 686,
+    "api_call_count": 3,
+    "subagent_tokens": {
+      "input_tokens": 160,
+      "cache_creation_tokens": 404305,
+      "cache_read_tokens": 9847342,
+      "output_tokens": 40607,
+      "api_call_count": 80
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 412,
+    "cache_creation_tokens": 532614,
+    "cache_read_tokens": 42804103,
+    "output_tokens": 119653,
+    "api_call_count": 204,
+    "subagent_tokens": {
+      "input_tokens": 2290,
+      "cache_creation_tokens": 4774482,
+      "cache_read_tokens": 175289605,
+      "output_tokens": 815205,
+      "api_call_count": 1141
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 340,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 336,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 33
+  },
+  "summary": {
+    "intent": "Coordinate several parallel worker agents fixing performance and memory issues in the caliper project (PRs #561-#564), including the checker's answer cache growing over long sessions and the cost of the checker on each save.",
+    "outcome": "PR #564 was fixed and verified: head a92b9c3f on fix/long-session-bounds, lint gate, nextest (1755 tests) and the checker lane all passing, PR body updated, CI partly passed and still running. The #562 worker was still waiting on its own measurement run, so that PR was unresolved.",
+    "learnings": {
+      "repo": [
+        "The checker's answer cache is now keyed by component plus file-version stamp. It holds one answer per component, a newer version replaces the older one, and the interner frees the replaced answer's props.",
+        "Any project change drops every cached answer.",
+        "The checks used before a PR is ready are the lint gate, nextest, and the checker lane.",
+        "Parallel workers run in separate git worktrees under .claude/worktrees/agent-<id> on branches named worktree-agent-<id>."
+      ],
+      "code": [],
+      "workflow": [
+        "A subagent's hand-back report should be checked independently. The assistant confirmed the #564 head SHA on the remote and looked at CI state before relaying the results.",
+        "A subagent can finish with status 'completed' while still waiting on its own background work. Such notifications are interim, and the real report arrives later via SubagentHandback.",
+        "Regression tests for the cache fix were written to fail on the old capped head: the second-pass test (1,500 components) went from 3,000 requests to 0."
+      ]
+    },
+    "friction": [
+      "The #562 worker sent several interim 'waiting on background work' notifications over a long time (about 3.4M to 6.5M ms), with no usable result yet.",
+      "CI for #564 was still running (15 jobs pending) when the summary was given, so the final state was not known."
+    ],
+    "open_items": [
+      "#562: await the worker's measurement of the checker's cost per save, and narrow which components get re-asked if a save takes over about 1 second.",
+      "#561 and #563 are waiting on CI and user review.",
+      "#564: CI still has 15 jobs running.",
+      "Proposed but not yet approved: upgrade the release workflow to callisto 0.23.0 and set npm's confirm-timeout in callisto.toml on a new branch."
+    ]
+  }
+}
