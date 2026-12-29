@@ -102,10 +102,9 @@ impl Pending {
 struct AnswerCache {
     /// Raised by every [`SemanticHook::invalidate`]; an answer asked for under an earlier one is not stored.
     generation: u64,
-    /// At most [`MAX_ANSWERS`], each with the tick of the request it last served ([`AnswerCache::recall`]).
-    answers: FxHashMap<(String, u64), (u64, Answered)>,
-    /// The last tick given.
-    tick: u64,
+    /// The answer for each component, with the stamp of the file version it was asked at: one per component, so a
+    /// session's edits replace answers and never pile them up ([`AnswerCache::keep`]).
+    answers: FxHashMap<String, (u64, Answered)>,
     /// Requests in flight under the current generation, by the same key as `answers`.
     pending: FxHashMap<(String, u64), Arc<Pending>>,
     /// The requests the checker last answered with nothing ([`Settled::Degraded`]), when, and what it said. Not an
@@ -120,10 +119,6 @@ struct AnswerCache {
     /// The one copy of each prop the kept answers hold, for this generation.
     props: PropInterner,
 }
-
-/// The most answers [`AnswerCache::answers`] keeps. A session lasts hours and a request is for a component of one file
-/// version, so without it every component ever shown stays, with everything its props hold, until a file changes.
-const MAX_ANSWERS: usize = 1024;
 
 /// The size of [`AnswerCache::degraded`] at which its expired refusals are first dropped. A key asked once and never
 /// again would otherwise stay for the session.
@@ -144,28 +139,20 @@ impl AnswerCache {
 }
 
 impl AnswerCache {
-    /// The kept answer for `key`, now the most recently used.
-    fn recall(&mut self, key: &(String, u64)) -> Option<Answered> {
-        let (used, answered) = self.answers.get_mut(key)?;
-        self.tick += 1;
-        *used = self.tick;
-        Some(answered.clone())
+    /// The kept answer for `key`, when it was asked at the file version `key` names.
+    fn recall(&self, key: &(String, u64)) -> Option<Answered> {
+        let (stamp, answered) = self.answers.get(&key.0)?;
+        (*stamp == key.1).then(|| answered.clone())
     }
 
-    /// Keep `answered` for `key`. At [`MAX_ANSWERS`] the least recently used quarter goes first, so the scan is paid
-    /// once per quarter of the answers, and the interner lets go of the props only they held. Every tick is given
-    /// once, so the quarter is exactly the quarter.
-    fn keep(&mut self, key: (String, u64), answered: &mut Answered) {
-        if self.answers.len() >= MAX_ANSWERS && !self.answers.contains_key(&key) {
-            let mut used: Vec<u64> = self.answers.values().map(|(used, _)| *used).collect();
-            let (_, oldest_kept, _) = used.select_nth_unstable(MAX_ANSWERS / 4);
-            let oldest_kept = *oldest_kept;
-            self.answers.retain(|_, (used, _)| *used >= oldest_kept);
+    /// Keep `answered` for `key`, in place of the answer for an earlier version of the same component: the cache holds
+    /// what is live (a component's current answer, until an edit drops them all), so it grows with the project and
+    /// not with the session. The interner lets go of the props only the replaced answer held.
+    fn keep(&mut self, (component, stamp): (String, u64), answered: &mut Answered) {
+        answered.component = answered.component.take().map(|component| shared(&self.props, component));
+        if self.answers.insert(component, (stamp, answered.clone())).is_some() {
             self.props.forget_unshared();
         }
-        answered.component = answered.component.take().map(|component| shared(&self.props, component));
-        self.tick += 1;
-        self.answers.insert(key, (self.tick, answered.clone()));
     }
 }
 
@@ -783,9 +770,10 @@ mod tests {
             self.asked.lock().unwrap().iter().filter(|asked| *asked == key).count()
         }
 
-        /// Whether the answer for `key` is still held anywhere: only the cache holds it once the request is done.
-        fn holds(&self, key: &str) -> bool {
-            self.props.lock().unwrap().iter().any(|(held, prop)| held == key && prop.strong_count() > 0)
+        /// How many of the answers made for `key` are still held anywhere: only the cache holds one once the request
+        /// is done.
+        fn held(&self, key: &str) -> usize {
+            self.props.lock().unwrap().iter().filter(|(held, prop)| held == key && prop.strong_count() > 0).count()
         }
     }
 
@@ -803,10 +791,9 @@ mod tests {
         }
     }
 
-    /// A session that asks about components for hours keeps a bounded number of answers, the least recently used going
-    /// first, and lets go of what they held: a component asked again and again stays, and what was dropped is asked again.
-    #[test]
-    fn kept_answers_are_bounded_and_the_least_recently_used_go_first() {
+    /// A hook over `Answering`, and the structural answer every request is made from.
+    fn answering_hook()
+    -> (tempfile::TempDir, Arc<Answering>, SemanticHook, ComponentAnswer, HtmlAttributeMode, CollapseContext) {
         let dir = tempfile::tempdir().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
         std::fs::write(root.join("Button.tsx"), BUTTON).unwrap();
@@ -814,31 +801,62 @@ mod tests {
         let structural = crate::pipeline::WatchSession::lazy(options.clone());
         drop(structural.initialize());
         let answer = structural.component("Button").unwrap();
-        let cx = CollapseContext::of(&options);
         let checker = Arc::new(Answering::default());
         let hook = SemanticHook::new(checker.clone(), Duration::from_secs(60));
-        let ask = |key: &str| {
-            let asked = ComponentAnswer { key: key.to_owned(), ..answer.clone() };
-            drop(hook.refine(asked, options.html_attributes, cx, Priority::Interactive));
-        };
-        let kept = || hook.answers.lock().unwrap().answers.len();
+        (dir, checker, hook, answer, options.html_attributes, CollapseContext::of(&options))
+    }
 
-        ask("Hot");
-        for n in 0..3 * MAX_ANSWERS {
-            ask(&format!("C{n}"));
-            if n % 16 == 0 {
-                ask("Hot");
+    /// A project with more components than any constant would hold is answered once: a second full pass asks the
+    /// checker nothing.
+    #[test]
+    fn a_second_pass_over_every_component_of_a_large_project_asks_nothing() {
+        let (_dir, checker, hook, answer, mode, cx) = answering_hook();
+        let pass = || {
+            for n in 0..1500 {
+                let asked = ComponentAnswer { key: format!("C{n}"), ..answer.clone() };
+                drop(hook.refine(asked, mode, cx, Priority::Interactive));
             }
-            assert!(kept() <= MAX_ANSWERS, "{} answers kept after {} components", kept(), n + 1);
-        }
+        };
+        pass();
+        assert_eq!(checker.asked.lock().unwrap().len(), 1500);
+        pass();
+        assert_eq!(checker.asked.lock().unwrap().len(), 1500, "the second pass asked again");
+    }
 
-        assert_eq!(checker.asked_for("Hot"), 1, "a component in use stays");
-        assert!(checker.holds("Hot"));
-        assert!(!checker.holds("C0"), "what the dropped answers held was let go with them");
-        assert!(checker.holds(&format!("C{}", 3 * MAX_ANSWERS - 1)), "the newest stays");
-        ask("C0");
-        assert_eq!(checker.asked_for("C0"), 2, "a dropped answer is asked again");
-        assert!(kept() > MAX_ANSWERS / 2, "a prune leaves most of the answers: {}", kept());
+    /// Edits to one component replace its answer: the cache holds one however many versions were asked, and lets go
+    /// of what the others held.
+    #[test]
+    fn many_edits_to_one_component_leave_exactly_one_answer() {
+        let (_dir, checker, hook, answer, mode, cx) = answering_hook();
+        for edit in 0..50 {
+            let source =
+                format!("export function Button(props: {{ label: string; edit{edit}: string }}) {{ return null; }}");
+            std::fs::write(&answer.entry.file_path, source).unwrap();
+            drop(hook.refine(answer.clone(), mode, cx, Priority::Interactive));
+            assert_eq!(hook.answers.lock().unwrap().answers.len(), 1, "after edit {edit}");
+        }
+        assert_eq!(checker.asked_for("Button"), 50, "every version is a new question");
+        assert_eq!(checker.held("Button"), 1, "only the answer to the last version is held");
+    }
+
+    /// A change to the project frees every answer, those of removed components included.
+    #[test]
+    fn a_removed_components_answer_is_freed() {
+        let (_dir, checker, hook, answer, mode, cx) = answering_hook();
+        for key in ["Kept", "Removed"] {
+            drop(hook.refine(
+                ComponentAnswer { key: key.to_owned(), ..answer.clone() },
+                mode,
+                cx,
+                Priority::Interactive,
+            ));
+        }
+        assert_eq!((checker.held("Kept"), checker.held("Removed")), (1, 1));
+
+        hook.invalidate(SourceChange::Files(vec![answer.entry.file_path.clone()]));
+
+        assert_eq!(hook.answers.lock().unwrap().answers.len(), 0);
+        assert_eq!((checker.held("Kept"), checker.held("Removed")), (0, 0));
     }
 
     /// A batch of 300 components while the backend cannot serve any request asks it once. While each request times out
