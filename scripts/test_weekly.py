@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import corpora
+import schema_version
 import weekly
 
 LIB = '/r/node_modules/typescript/lib/lib.es5.d.ts'
@@ -408,6 +409,37 @@ class AddonConfiguration(unittest.TestCase):
         self.assertIn('--load-dependencies', command)
         # The addon's configuration, pinned: `collapseInheritedProps` 'dependencies' (its default), not left implicit.
         self.assertEqual(command[command.index('--collapse-inherited-props') + 1], 'dependencies')
+
+
+class CaliperViews(unittest.TestCase):
+    """`caliper_views` reads the canonical JSON, whose prop table is shared, not `--format rdt`, which inlines every prop
+    per component (30 GB on Chakra)."""
+    document = {
+        'schemaVersion': schema_version.SUPPORTED_SCHEMA_VERSION,
+        'props': {'p1': {'name': 'id', 'description': 'The id.'}, 'p2': {'name': 'children', 'description': ''},
+                  'p3': {'name': 'children', 'description': 'Slot.'}, 'p4': {'name': 'ref', 'description': ''}},
+        'propSets': {'s1': {'id': 'p1', 'children': 'p2'}, 's2': {'ref': 'p4'}, 's3': {'children': 'p3'}},
+        'nameLists': {'n1': ['onClick', 'onFocus']},
+        'components': {
+            'a': {'filePath': '/r/src/A.tsx', 'displayName': 'A', 'props': ['s1', 's2'],
+                  'inheritance': [{'members': 'n1'}, {}]},
+            'b': {'filePath': '/r/src/B.tsx', 'displayName': 'B', 'props': ['s3']},
+        },
+    }
+
+    def views(self):
+        with mock.patch.object(weekly, 'capture', return_value=json.dumps(self.document)) as capture:
+            return weekly.caliper_views('/bin/caliper-docgen', '/r/src', '/r'), capture.call_args.args[1]
+
+    def test_the_names_are_the_ones_rdt_lists_and_the_layers_are_kept_apart(self):
+        (found, members), _ = self.views()
+        self.assertEqual(found, {('src/A.tsx', 'a'): {'id', 'ref'}, ('src/B.tsx', 'b'): {'children'}})
+        self.assertEqual(members, {('src/A.tsx', 'a'): {'onClick', 'onFocus'}, ('src/B.tsx', 'b'): set()})
+
+    def test_one_json_run_with_the_oracles_flags_feeds_both(self):
+        _, command = self.views()
+        self.assertEqual(command[1:], ['extract', '--src', '/r/src', '--json', '--html-attributes', 'full', '--include-unexported',
+                                       '--quiet', '--load-dependencies', '--collapse-inherited-props', 'none'])
 
 
 class PeakRss(unittest.TestCase):

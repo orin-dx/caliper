@@ -27,6 +27,7 @@ import argparse
 import json
 import os
 import re
+import resource
 import signal
 import statistics
 import subprocess
@@ -103,8 +104,14 @@ def step(label, command, stdout=subprocess.DEVNULL, timeout=None):
         message = f'{error} [{why}]' if why and error.code is not None else str(error)
         log(f'{label}: exit {error.code if error.code is not None else "none"} after {time.monotonic() - start:.1f} s: {message}')
         raise StepFailed(label, message, error.code, error.tail) from error
-    log(f'{label}: exit 0 after {time.monotonic() - start:.1f} s')
+    log(f'{label}: exit 0 after {time.monotonic() - start:.1f} s, peak {result[1]:,.0f} MiB')
     return result
+
+
+def own_peak_mib():
+    """This process's own peak RSS: the output of a captured command is held here, so a memory failure of the weekly
+    names the step."""
+    return corpora.rss_mib(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 
 
 def capture(label, command, timeout=None, env=None):
@@ -119,7 +126,7 @@ def capture(label, command, timeout=None, env=None):
     except OSError as error:
         log(f'{label}: cannot run: {error}')
         raise StepFailed(label, f'{label}: cannot run: {error}', 127) from error
-    log(f'{label}: exit {done.returncode} after {time.monotonic() - start:.1f} s')
+    log(f'{label}: exit {done.returncode} after {time.monotonic() - start:.1f} s, weekly.py peak {own_peak_mib():,.0f} MiB')
     if done.returncode != 0:
         why = exit_text(done.returncode)
         raise StepFailed(label, f'{label} exited with {done.returncode}' + (f' [{why}]' if why else ''), done.returncode,
@@ -186,31 +193,24 @@ def caliper_run(binary, src, runs, label='Caliper'):
             'json_mb': round(size / 2**20, 2), 'rerun_ms': round(statistics.median(s for s, _ in reruns) * 1000)}
 
 
-def caliper_components(binary, src, root, label='Caliper components'):
-    """Caliper's components in RDT's format, as (file, name) -> prop names."""
-    command = [binary, 'extract', '--src', src, '--format', 'rdt', '--html-attributes', 'full', '--include-unexported',
-               '--quiet', '--load-dependencies', '--collapse-inherited-props', 'none']
-    out = capture(label, command)
-    return {(relative(c['filePath'], root), norm_name(c['displayName'])): set(c['props'])
-            for c in json.loads(out[out.index('{'):]).values()}
-
-
-def caliper_layer_members(binary, src, root, label='Caliper layers'):
-    """The props Caliper's collapsed inheritance layers hold, as (file, name) -> prop names: the output names them in a
-    layer instead of listing them as props, and the canonical JSON is the one that carries the layers."""
+def caliper_views(binary, src, root, label='Caliper components'):
+    """Caliper's components from one canonical `extract --json`, as two maps keyed (file, name): the prop names RDT would
+    list, and the names its collapsed inheritance layers hold (the output names them in a layer instead of listing them as
+    props). The canonical JSON writes each distinct prop once, so on Chakra it is 181 MB where `--format rdt`, which
+    inlines every prop per component, is 30 GB. RDT's `skipChildrenPropWithoutDoc` drops a `children` nothing documents;
+    with that rule the names equal `--format rdt`'s on every component of Mantine and React Spectrum."""
     command = [binary, 'extract', '--src', src, '--json', '--html-attributes', 'full', '--include-unexported', '--quiet',
                '--load-dependencies', '--collapse-inherited-props', 'none']
     out = capture(label, command)
     document = schema_version.check(json.loads(out[out.index('{'):]), 'weekly')
     lists = document.get('nameLists', {})
-    members = {}
+    found, members = {}, {}
     for c in document['components'].values():
-        names = set()
-        for layer in c.get('inheritance', []):
-            if layer.get('members'):
-                names |= set(lists[layer['members']])
-        members[(relative(c['filePath'], root), norm_name(c['displayName']))] = names
-    return members
+        key = (relative(c['filePath'], root), norm_name(c['displayName']))
+        found[key] = {name for set_id in c['props'] for name, prop in document['propSets'][set_id].items()
+                      if name != 'children' or document['props'][prop].get('description')}
+        members[key] = {name for layer in c.get('inheritance', []) if layer.get('members') for name in lists[layer['members']]}
+    return found, members
 
 
 # The shape rules of `exclusion`, shared with the oracle's universe (apps/oracle/src/component-shape.ts): the patterns are in
@@ -610,7 +610,7 @@ def measure(args, corpus, work):
                                    f"{corpus['name']} react-docgen")
     print(f"{corpus['name']}: Caliper", file=sys.stderr, flush=True)
     found = {(relative(c['file'], root), norm_name(c['name'])): set(c['props']) for c in rdg_components}
-    caliper_found = caliper_components(args.bin, src, root, f"{corpus['name']} Caliper components")
+    caliper_found, layer_members = caliper_views(args.bin, src, root, f"{corpus['name']} Caliper components")
     items, counts = reference(rdt_components, caliper_found, root)
     entry = {
         'commit': corpus['commit'],
@@ -618,7 +618,7 @@ def measure(args, corpus, work):
         'rdt': rdt,
         'react_docgen': rdg,
         'reference': counts,
-        'recall': {'caliper': recall(items, caliper_found, caliper_layer_members(args.bin, src, root, f"{corpus['name']} Caliper layers")),
+        'recall': {'caliper': recall(items, caliper_found, layer_members),
                    'react_docgen': recall(items, found)},
     }
     if args.oracle:
