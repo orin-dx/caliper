@@ -1,0 +1,108 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB1RA17P8K5T21YSQ3V7WXXF",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-29T20:36:56.10333Z",
+  "branch": "oracle-ts71",
+  "checkpoints_count": 1,
+  "save_step_count": 6,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "151ebeba9764",
+  "previous_checkpoint_id": "01MB1R546ZZZCK2FJV3SA14Y7T",
+  "checkpoint_transcript_start": 7693,
+  "transcript_lines_at_start": 7693,
+  "compact_transcript_start": 510,
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 3941,
+    "cache_read_tokens": 1049758,
+    "output_tokens": 4051,
+    "api_call_count": 5,
+    "subagent_tokens": {
+      "input_tokens": 34,
+      "cache_creation_tokens": 28275,
+      "cache_read_tokens": 2655554,
+      "output_tokens": 13876,
+      "api_call_count": 16
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 682,
+    "cache_creation_tokens": 1298358,
+    "cache_read_tokens": 74664637,
+    "output_tokens": 190079,
+    "api_call_count": 336,
+    "subagent_tokens": {
+      "input_tokens": 3561,
+      "cache_creation_tokens": 8233276,
+      "cache_read_tokens": 268349172,
+      "output_tokens": 1231403,
+      "api_call_count": 1769
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 548,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 544,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 65
+  },
+  "summary": {
+    "intent": "Sweep all open PRs (findings, CI, mergeability), get review findings and CI failures resolved, and identify systemic root causes behind this session's 15 findings and CI failures.",
+    "outcome": "Dependabot #568 was closed after fix #571 merged. #570 got a minor changeset for semantic (24dc7cf6, trail 646), while #563 and #564 fixes are still in progress, with #564 in merge conflict. The findings were grouped into 6 root causes, each with a proposed fix, and the assistant is waiting for approval to open trails and start causes 1 and 5.",
+    "learnings": {
+      "repo": [
+        "Checker answers in Vite and watch mode don't record which file revision they came from. This caused 5 findings (#562 stale answers, #562 120 vs 86 diagnostics, #564 late older answer). The fix needs a single owner for answers keyed by component plus file revision.",
+        "The same rule implemented in two places drifts apart: the weekly's Python copy of the `@ignore` rule, the thin fallback vs the default path, and watch vs `extract` diagnostics.",
+        "Decisions should use resolver output (typed origin: project, dependency or lib, plus the resolved module), not spelling or file location. Examples: React types declined because they sit in node_modules (#561), stale answers after an aliased import (#562), nesting check counting inside strings (#563). This matches the November evidence-types audit.",
+        "Repo rule: always emit a Diagnostic when degrading. Fallback paths violated it by dropping factory props (#561) and the factory result.",
+        "The semver cascade gives only a patch bump when a dependency used in a crate's public API changes. semantic exposes core 0.13 types, so it needs at least a minor bump.",
+        "The Storybook peer range `^11.0.0` was only tested on 11.0.6. The oracle's TypeScript pin existed only in the docs, and the weekly produced 30 GB of output. npm publish lag is also a factor.",
+        "Performance regressions were caught by reviewers: #563's thread per parse (15% slower), #564's cache limit (20 s on Spectrum), #562's 240 s cold start. Instruction counts (e.g. Chakra 87.20 G vs 87.41 G) are load-independent and suit a CI gate with a +3% threshold.",
+        "The 'Entire Gates' check fails on #563, #564, #570 and #572 only on the approvals gate, which needs human review. Their checks and findings gates pass.",
+        "Workers are capped at 3 concurrent."
+      ],
+      "code": [],
+      "workflow": [
+        "Sweeps must cover all open PRs (including Dependabot and release PRs), checking findings, CI and mergeability, not just our own PRs.",
+        "Re-check whether open branches still merge cleanly after main moves; #564 got a conflict because this was skipped.",
+        "Work that misses an already-merged PR goes onto a new branch (Oracle TS 7.1 moved to `chore/oracle-ts-7-1` after #571 merged).",
+        "Architecture-affecting changes (root causes 1-3 touching core and semantic) should go through an ADR."
+      ]
+    },
+    "friction": [
+      "Earlier sweeps checked only our own PRs and missed #568 (Dependabot) and #570 (release).",
+      "#564 went into merge conflict because mergeability wasn't re-checked after main moved.",
+      "#571 merged before the Oracle TS 7.1 work was pushed, forcing a new branch.",
+      "All 3 workers are busy, so new work has to wait for one to finish.",
+      "The approvals gate is red on four PRs and needs the user's review.",
+      "Previous fixes for the stale-answer problem were patches, and the last one fell back to re-asking every component."
+    ],
+    "open_items": [
+      "Awaiting user approval to open trails for all six root causes and start with causes 1 (answer ownership keyed by revision, plus random-edit-sequence test) and 5 (CI at peer range min/max, constraints in config, release check for public-API crate bumps).",
+      "Cause 2: single implementation of duplicated rules, plus table-driven parity tests.",
+      "Cause 4: degraded result type carrying both value and diagnostic.",
+      "Cause 3: resolver-supplied typed origin, via an ADR.",
+      "Cause 6: CI instruction-count gate on a Chakra subset, failing above +3%.",
+      "#563: commit the two input-safety fixes, run tests, merge main and resolve.",
+      "#564: finish merging main, keeping #562's re-ask-everything behaviour plus its own bounds.",
+      "Oracle on TypeScript 7.1 is to be done on the new `chore/oracle-ts-7-1` branch.",
+      "The approvals gate on #563, #564, #570 and #572 needs user review."
+    ]
+  }
+}
