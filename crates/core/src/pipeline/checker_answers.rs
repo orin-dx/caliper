@@ -22,6 +22,10 @@ pub struct CheckerAnswers {
     held: Mutex<Held>,
 }
 
+/// How long the checker has to answer a whole project in one request: a project's first answer is its program built
+/// and every component answered, which `extract` waits for as long as it takes.
+const BATCH_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// The answers, and how many times they were dropped: an answer asked for before a drop is not stored after it.
 #[derive(Debug, Default)]
 struct Held {
@@ -38,6 +42,39 @@ pub struct Refined {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Which components' checker answers a change to one file can alter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reach {
+    /// Any: the file can affect files that do not import it, or what it affects is not known.
+    Every,
+    /// These alone: the components in the file and in the files that import it, as the import graph says.
+    Components(Vec<String>),
+}
+
+impl Reach {
+    /// The reach of the change to `path` the session has just applied; `known_before` is whether the session held the
+    /// file before it. Every component for a file the import graph cannot bound: a new or removed one, a declaration
+    /// file, a script with no imports or exports, a `declare` (global and module augmentations), a `/// <reference>`,
+    /// a file that is not TypeScript or JavaScript, and a tsconfig or package.json.
+    pub fn of(session: &WatchSession, path: &camino::Utf8Path, known_before: bool) -> Self {
+        let script = matches!(path.extension(), Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"))
+            && !path.as_str().ends_with(".d.ts")
+            && !path.as_str().ends_with(".d.mts")
+            && !path.as_str().ends_with(".d.cts");
+        let Ok(text) = std::fs::read_to_string(path) else { return Self::Every };
+        let unbounded = !known_before
+            || !script
+            || session.is_resolution_config(path)
+            || text.contains("declare ")
+            || text.contains("/// <reference")
+            || !(text.contains("import") || text.contains("export"));
+        if unbounded {
+            return Self::Every;
+        }
+        Self::Components(session.components_reaching(path))
+    }
+}
+
 impl CheckerAnswers {
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
@@ -48,6 +85,20 @@ impl CheckerAnswers {
         let mut held = self.held();
         held.answers.clear();
         held.forgotten += 1;
+    }
+
+    /// Drops the answers `reach` says a change can alter: every one, or those of the named components.
+    pub fn forget_for(&self, reach: &Reach) {
+        match reach {
+            Reach::Every => self.forget(),
+            Reach::Components(keys) => {
+                let mut held = self.held();
+                for key in keys {
+                    held.answers.remove(key);
+                }
+                held.forgotten += 1;
+            }
+        }
     }
 
     /// The components of `output` the checker has not answered for.
@@ -76,7 +127,7 @@ impl CheckerAnswers {
         }
         let revision = session.revision();
         let forgotten = self.held().forgotten;
-        let answered = session.components(keys);
+        let answered = session.components_batched(keys, BATCH_WAIT);
         let mut held = self.held();
         // A change applied while the checker answered also dropped the answers, and these were asked before it.
         if session.revision() != revision || held.forgotten != forgotten {

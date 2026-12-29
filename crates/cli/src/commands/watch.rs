@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
 
-use caliper_docgen_core::pipeline::{CheckerAnswers, PipelineOptions, WatchSession};
+use caliper_docgen_core::pipeline::{CheckerAnswers, PipelineOptions, Reach, WatchSession};
 use caliper_docgen_core::types::{Diagnostic, DiagnosticCode, DiagnosticSeverity, ExtractionOutput};
 use camino::Utf8PathBuf;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -63,7 +63,6 @@ fn warm_checker(options: &PipelineOptions) -> Option<Arc<caliper_docgen_semantic
         .clone()
         .or_else(|| root.ancestors().map(|dir| dir.join("tsconfig.json")).find(|file| file.is_file()));
     let checker = caliper_docgen_semantic::OnDemand::new(config);
-    checker.warm_up();
     Some(Arc::new(checker))
 }
 
@@ -115,7 +114,9 @@ fn follow_with_checker(
     if session.revision() != revision {
         return;
     }
-    let rest: Vec<String> = session.component_keys().into_iter().filter(|key| !first.contains(key)).collect();
+    // What a change left held is not asked again: its answer is the checker's for the files as they are.
+    let rest: Vec<String> =
+        checked.answers.pending(&session.component_keys()).into_iter().filter(|key| !first.contains(key)).collect();
     ask(&rest);
 }
 
@@ -349,11 +350,13 @@ fn handle_change(
     let path = camino::Utf8PathBuf::from_path_buf(path.to_owned()).ok()?;
 
     let before = session.revision();
+    let known = session.source_file_known(&path);
     let update = session.update_file(&path);
     if update.revision == before {
         return None;
     }
-    checked.answers.forget();
+    let reach = Reach::of(session, &path, known);
+    checked.answers.forget_for(&reach);
 
     if quiet {
         print_error_diagnostics(&update.diagnostics);
@@ -371,7 +374,11 @@ fn handle_change(
     // The cumulative snapshot, not this event's delta: a clean update to one file must not reset the exit code while
     // an earlier file in the session still has an unresolved error.
     publish(&checked.output(session), out, exit_code);
-    Some(update.updated_keys)
+    let mut first = update.updated_keys;
+    if let Reach::Components(reaching) = reach {
+        first.extend(reaching.into_iter().filter(|key| !first.contains(key)).collect::<Vec<_>>());
+    }
+    Some(first)
 }
 
 /// The source directories, and the tsconfigs, `package.json` files and lockfiles above them: editing one rebuilds the
@@ -643,7 +650,8 @@ mod tests {
         let first = session.initialize();
         let all: Vec<String> = first.components.keys().cloned().collect();
         checked.answers.refine(&session, &all);
-        assert_eq!(counting.requests.load(Ordering::Relaxed), all.len(), "one request per component the first time");
+        assert_eq!(counting.requests.load(Ordering::Relaxed), 1, "one request for every component, as extract asks");
+        assert_eq!(counting.targets.load(Ordering::Relaxed), all.len());
 
         std::fs::write(src.join("ambient.d.ts"), ambient("string")).unwrap();
         let update = session.update_file(&src.join("ambient.d.ts"));
@@ -653,11 +661,12 @@ mod tests {
             update.updated_keys
         );
         checked.answers.forget();
-        let before = counting.requests.load(Ordering::Relaxed);
+        let before = counting.targets.load(Ordering::Relaxed);
         checked.answers.refine(&session, &session.component_keys());
 
-        // Every component is asked again, one request each: the cost of not knowing which programs the edit reached.
-        assert_eq!(counting.requests.load(Ordering::Relaxed) - before, all.len());
+        // Every component is asked again, in one request: the cost of not knowing which programs the edit reached.
+        assert_eq!(counting.requests.load(Ordering::Relaxed), 2);
+        assert_eq!(counting.targets.load(Ordering::Relaxed) - before, all.len());
         let held_now = held(&checked.output(&session));
         assert_eq!(held_now, cold(&options), "A's props are what a cold extract gives");
         let output = checked.output(&session);
@@ -794,6 +803,115 @@ mod tests {
         written.as_object_mut().unwrap().remove("stats");
         expected.as_object_mut().unwrap().remove("stats");
         assert_eq!(written, expected, "the slow component's props are the checker's, as in a cold extract");
+    }
+
+    /// A session over `checked_project` with a barrel and a component that reach `types.ts` only through imports.
+    fn reach_project(root: &TempDir) -> (PipelineOptions, WatchSession) {
+        let options = checked_project(root);
+        let src = &options.src_dirs[0];
+        std::fs::write(src.join("barrel.ts"), "export * from './types';\n").unwrap();
+        std::fs::write(
+            src.join("Wrapper.tsx"),
+            "import type { Made } from './barrel';\nexport function Wrapper(props: { made: Made }) { return null; }\n",
+        )
+        .unwrap();
+        let session = WatchSession::new(options.clone());
+        drop(session.initialize());
+        (options, session)
+    }
+
+    #[test]
+    fn a_change_reaches_the_components_that_import_the_file_through_any_chain_of_imports() {
+        let root = TempDir::new().unwrap();
+        let (options, session) = reach_project(&root);
+        let types = options.src_dirs[0].join("types.ts");
+
+        let reach = Reach::of(&session, &types, true);
+
+        assert_eq!(reach, Reach::Components(vec!["Other".to_owned(), "Widget".to_owned(), "Wrapper".to_owned()]));
+    }
+
+    #[test]
+    fn a_change_to_a_declaration_file_reaches_every_component() {
+        let root = TempDir::new().unwrap();
+        let (options, session) = reach_project(&root);
+        let ambient = options.src_dirs[0].join("ambient.d.ts");
+        std::fs::write(&ambient, "export declare const value: number;\n").unwrap();
+
+        assert_eq!(Reach::of(&session, &ambient, true), Reach::Every);
+    }
+
+    #[test]
+    fn a_change_to_a_script_with_no_imports_or_exports_reaches_every_component() {
+        let root = TempDir::new().unwrap();
+        let (options, session) = reach_project(&root);
+        let script = options.src_dirs[0].join("globals.ts");
+        std::fs::write(&script, "var shared = 1;\n").unwrap();
+
+        assert_eq!(Reach::of(&session, &script, true), Reach::Every);
+    }
+
+    #[test]
+    fn a_change_to_a_file_that_declares_global_reaches_every_component() {
+        let root = TempDir::new().unwrap();
+        let (options, session) = reach_project(&root);
+        let augmenting = options.src_dirs[0].join("augment.ts");
+        std::fs::write(&augmenting, "export {};\ndeclare global { interface Window { shared: number } }\n").unwrap();
+
+        assert_eq!(Reach::of(&session, &augmenting, true), Reach::Every);
+    }
+
+    #[test]
+    fn a_new_file_reaches_every_component() {
+        let root = TempDir::new().unwrap();
+        let (options, session) = reach_project(&root);
+        let fresh = options.src_dirs[0].join("fresh.ts");
+        std::fs::write(&fresh, "export const fresh = 1;\n").unwrap();
+
+        assert_eq!(Reach::of(&session, &fresh, false), Reach::Every);
+    }
+
+    #[test]
+    fn a_change_to_a_tsconfig_reaches_every_component() {
+        let root = TempDir::new().unwrap();
+        let (options, session) = reach_project(&root);
+        let tsconfig = options.tsconfig_path.clone().unwrap();
+
+        assert_eq!(Reach::of(&session, &tsconfig, true), Reach::Every);
+    }
+
+    #[test]
+    fn a_change_asks_the_checker_again_only_for_the_components_it_reaches_and_ends_where_a_cold_extract_does() {
+        let root = TempDir::new().unwrap();
+        let options = checked_project(&root);
+        let counting = Arc::new(Counting {
+            inner: warm_checker(&options).unwrap(),
+            requests: Default::default(),
+            targets: Default::default(),
+        });
+        let session = WatchSession::new(options.clone()).with_semantic(counting.clone(), CHECKER_WAIT);
+        let checked = Checked::on();
+        let out = root.path().join("out.json");
+        drop(session.initialize());
+        follow_with_checker(&session, &checked, &[], true, out.to_str(), &AtomicI32::new(0));
+        assert_eq!(counting.targets.load(Ordering::Relaxed), 3);
+        let types = options.src_dirs[0].join("types.ts");
+        std::fs::write(
+            &types,
+            "export const make = () => ({ size: 'one' });\nexport type Made = ReturnType<typeof make>;\n",
+        )
+        .unwrap();
+
+        let first =
+            handle_change(&session, &checked, types.as_std_path(), true, out.to_str(), &AtomicI32::new(0)).unwrap();
+        follow_with_checker(&session, &checked, &first, true, out.to_str(), &AtomicI32::new(0));
+
+        assert_eq!(counting.targets.load(Ordering::Relaxed) - 3, 2, "Widget and Other, not Plain");
+        let (mut written, mut expected): (serde_json::Value, serde_json::Value) =
+            (serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap(), cold(&options));
+        written.as_object_mut().unwrap().remove("stats");
+        expected.as_object_mut().unwrap().remove("stats");
+        assert_eq!(written, expected);
     }
 
     #[test]

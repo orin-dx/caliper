@@ -16,7 +16,7 @@ use dashmap::DashMap;
 use napi_derive::napi;
 
 use caliper_docgen_core::pipeline::{
-    CheckerAnswers, PipelineOptions, WatchSession, extraction_output_to_json, incremental_update_to_json,
+    CheckerAnswers, PipelineOptions, Reach, WatchSession, extraction_output_to_json, incremental_update_to_json,
 };
 
 #[global_allocator]
@@ -389,13 +389,15 @@ pub async fn extract_file_incremental(
 
             let path = Utf8Path::new(&file_path);
             let before = session.revision();
+            let known = session.source_file_known(path);
             let update = session.update_file(path);
-            // A change may reach any component's checker program, not only the ones the structural pass re-resolved
-            // (a global declaration, a `typeof` of an imported value), so every answer is asked for again.
+            // A change may reach a component's checker program without the structural pass re-resolving it (a global
+            // declaration, a `typeof` of an imported value): the answers of every component the import graph says it
+            // can reach, or of all of them when it cannot say, are asked for again.
             if update.revision != before
                 && let Some(checked) = checked_over(session_id, &session)
             {
-                checked.forget();
+                checked.forget_for(&Reach::of(&session, path, known));
             }
             incremental_update_to_json(&update).map_err(|e| napi::Error::from_reason(e.to_string()))
         }) {
@@ -1567,7 +1569,8 @@ mod tests {
         assert_ne!(held(id, project.options()).await, project.cold(), "between the two outputs of a change");
         let update: serde_json::Value =
             serde_json::from_str(&session_refine(id).await.unwrap().expect("the checker answered")).unwrap();
-        assert_eq!(update["updatedKeys"], serde_json::json!(["Other", "Plain", "Widget"]));
+        // Plain does not import the edited file, so its held answer stands and is not asked for again.
+        assert_eq!(update["updatedKeys"], serde_json::json!(["Other", "Widget"]));
         assert_eq!(held(id, project.options()).await, project.cold(), "the output after an edit to a dependency");
 
         // A removal leaves nothing of the component behind.
