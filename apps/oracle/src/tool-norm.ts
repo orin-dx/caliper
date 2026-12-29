@@ -143,6 +143,18 @@ function convert(node: ts.TypeNode, depth: number): Norm {
  * printer's `...` for a type it cut short) is `opaque`. */
 export function typeFromText(text: string): Norm {
   if (text.trim() === '') return OPAQUE
+  // Each parse is two round trips to the API process, and most prop texts repeat (`string`, the HTML attributes').
+  let norm = parsed.get(text)
+  if (norm === undefined) {
+    norm = parseType(text)
+    parsed.set(text, norm)
+  }
+  return norm
+}
+
+const parsed = new Map<string, Norm>()
+
+function parseType(text: string): Norm {
   parser ??= new API()
   const input = `type T = ${text}`
   // The parsed file carries no diagnostics; transpiling the same text reports the syntax errors.
