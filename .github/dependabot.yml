@@ -69,6 +69,12 @@ updates:
     # Moves with the Cargo pins of tsrs_api and tsrs_vfs (see the cargo entry above).
     ignore:
       - dependency-name: "tsrs"
+      # apps/oracle stays on TypeScript 6: react-docgen-typescript 2.4.0 crashes on TypeScript 7, and the RDT oracle
+      # and Storybook's docgen in the parity harness load it from there (docs/type-checker-integration.md, "The RDT
+      # oracle"; docs/storybook-parity.md). An ignore can't name a directory and this entry covers the whole pnpm
+      # workspace, so TypeScript majors are manual everywhere; minor and patch updates still come.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       routine-npm:
         applies-to: version-updates

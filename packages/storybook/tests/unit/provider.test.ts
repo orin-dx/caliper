@@ -67,6 +67,89 @@ const labelArgType = {
   table: { type: { summary: 'string' }, jsDocTags: undefined, defaultValue: undefined },
 }
 
+describe('the Storybook provider shapes', () => {
+  const button = {
+    id: 'button',
+    name: 'Button',
+    path: './src/stories/Button.stories.tsx',
+    description: 'Button docs.',
+    summary: undefined,
+    jsDocTags: {},
+    argTypes: { label: labelArgType },
+  }
+
+  it('answers a batch of 11.0.8 inputs in order, handing the ones it cannot answer to the next provider in one call', async () => {
+    const fake = binding()
+    delete fake.output.components!.Card
+    const docs: IndexEntry = {
+      type: 'docs',
+      id: 'intro--docs',
+      name: 'Docs',
+      title: 'Intro',
+      importPath: './src/Intro.mdx',
+      storiesImports: [],
+      tags: [],
+    }
+    const batches: string[][] = []
+    const provider = createDocgenProvider(
+      {},
+      fake,
+    )(async (inputs) => {
+      batches.push(inputs.map((input) => input.entry.id))
+      return inputs.map((input) => ({
+        status: 'fulfilled',
+        value: { id: `next:${input.entry.id}`, name: 'next', path: 'next', jsDocTags: {} },
+      }))
+    })
+    const results = await provider([{ entry: story('Button') }, { entry: story('Card') }, { entry: docs }])
+    expect(results).toEqual([
+      { status: 'fulfilled', value: button },
+      { status: 'fulfilled', value: { id: 'next:card--basic', name: 'next', path: 'next', jsDocTags: {} } },
+      { status: 'fulfilled', value: { id: 'next:intro--docs', name: 'next', path: 'next', jsDocTags: {} } },
+    ])
+    expect(batches).toEqual([['intro--docs', 'card--basic']])
+  })
+
+  it('hands every input of a batch to the next provider in one call when the session cannot start', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {})
+    const fake = binding()
+    fake.createSession = () => {
+      throw new Error('no binding for this platform')
+    }
+    const batches: string[][] = []
+    const provider = createDocgenProvider(
+      {},
+      fake,
+    )(async (inputs) => {
+      batches.push(inputs.map((input) => input.entry.id).toSorted())
+      return inputs.map((input) => ({ status: 'fulfilled', value: { ...NEXT, id: `next:${input.entry.id}` } }))
+    })
+    const results = await provider([{ entry: story('Button') }, { entry: story('Card') }])
+    expect(results).toEqual([
+      { status: 'fulfilled', value: { ...NEXT, id: 'next:button--basic' } },
+      { status: 'fulfilled', value: { ...NEXT, id: 'next:card--basic' } },
+    ])
+    expect(batches).toEqual([['button--basic', 'card--basic']])
+    warn.mockRestore()
+  })
+
+  it('answers a single 11.0.0 to 11.0.7 input with one payload, handing a missing one to the next provider', async () => {
+    const fake = binding()
+    delete fake.output.components!.Card
+    const asked: string[] = []
+    const provider = createDocgenProvider(
+      {},
+      fake,
+    )(async (input: { entry: IndexEntry }) => {
+      asked.push(input.entry.id)
+      return NEXT
+    })
+    expect(await provider({ entry: story('Button') })).toEqual(button)
+    expect(await provider({ entry: story('Card') })).toBe(NEXT)
+    expect(asked).toEqual(['card--basic'])
+  })
+})
+
 describe('createDocgenProvider', () => {
   it('documents the component a story imports through a barrel, without asking the next provider', async () => {
     const { payload, nextCalls } = await request(binding(), story('Button'))

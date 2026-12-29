@@ -11,13 +11,14 @@ import {
 } from 'storybook/internal/common'
 import { extractComponentDescription, extractDescription, loadCsf } from 'storybook/internal/csf-tools'
 import { logger } from 'storybook/internal/node-logger'
-import type { DocgenMiddleware, DocgenPayload, IndexEntry } from 'storybook/internal/types'
+import type { DocgenPayload, DocgenProvider, IndexEntry } from 'storybook/internal/types'
 import { type ExtractArgTypes, loadExtractArgTypes, toArgTypes } from './arg-types.js'
 import type { CaliperStorybookOptions } from './index.js'
 import { type Answered, Background, settle } from './background.js'
 import { Completions } from './lifecycle.js'
 import { channel, registerExitDisposer, type Link, type ToDevServer, type ToProvider } from './live.js'
 import { canonicalPath } from './lookups.js'
+import { type AnswerStory, type CompatibleDocgenProvider, type SingleDocgenProvider, bothShapes } from './shapes.js'
 import { DocgenSession, type Documentation, type SessionBinding } from './session.js'
 import {
   type LocatedComponent,
@@ -33,8 +34,10 @@ import { assertValidOptions } from './validate.js'
 
 type Subcomponent = NonNullable<DocgenPayload['subcomponents']>[string]
 
-/** A `DocgenMiddleware` with a cleanup hook that closes its native session and `BroadcastChannel`. */
-export type DisposableDocgenMiddleware = DocgenMiddleware & { dispose(): Promise<void> }
+/** A `DocgenMiddleware` for either Storybook 11 shape, with a cleanup hook for its native session and `BroadcastChannel`. */
+export type DisposableDocgenMiddleware = ((next: DocgenProvider | SingleDocgenProvider) => CompatibleDocgenProvider) & {
+  dispose(): Promise<void>
+}
 
 export function createDocgenProvider(
   options: CaliperStorybookOptions = {},
@@ -263,38 +266,35 @@ export function createDocgenProvider(
   }
   const unregisterExit = registerExitDisposer(closeResources)
 
-  return Object.assign(
-    ((next) => async (input) => {
-      const importPath = getStoryImportPathFromEntry(input.entry)
-      if (!importPath || !STORY_FILE_TEST_REGEXP.test(importPath)) return next(input)
-      const id = getComponentIdFromEntry(input.entry)
-      const version = completions.start()
-      const answered: Answered = { pending: [], revision: await background.revision() }
-      const payload = await settle(
-        () => document(input.entry, importPath, answered),
-        () => next(input),
-        importPath,
-      )
-      const kept = completions.complete(id, version, payload)
-      if (kept.announce) await background.answered({ component: id, ...answered })
-      return kept.payload
-    }) as DocgenMiddleware,
-    {
-      async dispose(): Promise<void> {
-        unregisterExit()
-        disposed = true
-        const pending = sessionPromise
-        sessionPromise = undefined
-        if (pending) {
-          try {
-            const session = await pending
-            session.close()
-          } catch {
-            // A failed session start created nothing to close.
-          }
+  const answer: AnswerStory = async (input, importPath, next) => {
+    const id = getComponentIdFromEntry(input.entry)
+    const version = completions.start()
+    const answered: Answered = { pending: [], revision: await background.revision() }
+    const payload = await settle(
+      () => document(input.entry, importPath, answered),
+      () => next(input),
+      importPath,
+    )
+    const kept = completions.complete(id, version, payload)
+    if (kept.announce) await background.answered({ component: id, ...answered })
+    return kept.payload
+  }
+
+  return Object.assign((next: DocgenProvider | SingleDocgenProvider) => bothShapes(next, answer), {
+    async dispose(): Promise<void> {
+      unregisterExit()
+      disposed = true
+      const pending = sessionPromise
+      sessionPromise = undefined
+      if (pending) {
+        try {
+          const session = await pending
+          session.close()
+        } catch {
+          // A failed session start created nothing to close.
         }
-        closeResources()
-      },
+      }
+      closeResources()
     },
-  )
+  })
 }
