@@ -193,12 +193,17 @@ def caliper_run(binary, src, runs, label='Caliper'):
             'json_mb': round(size / 2**20, 2), 'rerun_ms': round(statistics.median(s for s, _ in reruns) * 1000)}
 
 
+def rdt_omits(prop):
+    """Whether `--format rdt` leaves a prop out (`omits` and `listed_props` in crates/core/src/pipeline/rdt.rs)."""
+    return 'ignore' in (prop.get('tags') or {}) or (prop['name'] == 'children' and not prop.get('description'))
+
+
 def caliper_views(binary, src, root, label='Caliper components'):
     """Caliper's components from one canonical `extract --json`, as two maps keyed (file, name): the prop names RDT would
     list, and the names its collapsed inheritance layers hold (the output names them in a layer instead of listing them as
     props). The canonical JSON writes each distinct prop once, so on Chakra it is 181 MB where `--format rdt`, which
-    inlines every prop per component, is 30 GB. RDT's `skipChildrenPropWithoutDoc` drops a `children` nothing documents;
-    with that rule the names equal `--format rdt`'s on every component of Mantine and React Spectrum."""
+    inlines every prop per component, is 30 GB. With `rdt_omits` the names equal `--format rdt`'s on every component of
+    Mantine and React Spectrum."""
     command = [binary, 'extract', '--src', src, '--json', '--html-attributes', 'full', '--include-unexported', '--quiet',
                '--load-dependencies', '--collapse-inherited-props', 'none']
     out = capture(label, command)
@@ -207,8 +212,12 @@ def caliper_views(binary, src, root, label='Caliper components'):
     found, members = {}, {}
     for c in document['components'].values():
         key = (relative(c['filePath'], root), norm_name(c['displayName']))
-        found[key] = {name for set_id in c['props'] for name, prop in document['propSets'][set_id].items()
-                      if name != 'children' or document['props'][prop].get('description')}
+        # What `listed_props` (crates/core/src/pipeline/rdt.rs) lists: the props, then the notable inherited ones the
+        # component does not declare, less an `@ignore` prop and a `children` nothing documents.
+        entries = {name: prop for set_id in c['props'] for name, prop in document['propSets'][set_id].items()}
+        for name, prop in (c.get('notableInherited') or {}).items():
+            entries.setdefault(name, prop)
+        found[key] = {name for name, prop in entries.items() if not rdt_omits(document['props'][prop])}
         members[key] = {name for layer in c.get('inheritance', []) if layer.get('members') for name in lists[layer['members']]}
     return found, members
 
