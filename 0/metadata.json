@@ -1,0 +1,117 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB1P6TXEBRCZF0EAYD4NYSHA",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-29T20:00:16.529814Z",
+  "branch": "fix/storybook-11-0-8",
+  "checkpoints_count": 1,
+  "save_step_count": 6,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-sonnet-5-5",
+  "turn_id": "8ad0cd17d256",
+  "previous_checkpoint_id": "01MB1NW2NR60SVM2ZNFX8PQVSA",
+  "checkpoint_transcript_start": 6611,
+  "transcript_lines_at_start": 6611,
+  "compact_transcript_start": 445,
+  "token_usage": {
+    "input_tokens": 4,
+    "cache_creation_tokens": 92729,
+    "cache_read_tokens": 390457,
+    "output_tokens": 634,
+    "api_call_count": 2,
+    "subagent_tokens": {
+      "input_tokens": 88,
+      "cache_creation_tokens": 197816,
+      "cache_read_tokens": 5168550,
+      "output_tokens": 25431,
+      "api_call_count": 43
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 590,
+    "cache_creation_tokens": 1202689,
+    "cache_read_tokens": 66929374,
+    "output_tokens": 165574,
+    "api_call_count": 290,
+    "subagent_tokens": {
+      "input_tokens": 3193,
+      "cache_creation_tokens": 7447695,
+      "cache_read_tokens": 244113799,
+      "output_tokens": 1140561,
+      "api_call_count": 1587
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 490,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 486,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 59
+  },
+  "summary": {
+    "intent": "Pick up Gemini/Antigravity work on the caliper repo agentically, then drive open PRs and trails (S7c, Vite/watch checker, input safety, long-session bounds, weekly OOM) to merge-ready, including resolving Entire findings on each open trail.",
+    "outcome": "Findings on #569 (caliper/367) and #564 (caliper/362) were fixed, pushed (f94f11b6, ec822382), verified via ls-remote and resolved in Entire; #561, #562 and #563 workers were still pending and the oracle weekly run awaits #569 merge.",
+    "learnings": {
+      "repo": [
+        "Entire trail numbers differ from change ids (trail 621 = caliper/362); findings are listed and resolved by the caliper/<n> id via `entire trail finding list/resolve`.",
+        "Entire opens PRs from trails; the lead only publishes PR bodies with `gh pr edit --body-file`. Don't open PRs with gh, push to main, force-push or merge.",
+        "Weekly workflow OOM came from `--format rdt` on Chakra producing 30 GB output read whole by Python; fixed by reading `--json` (181 MB) in #569.",
+        "File stamps are content hashes with no ordering, so staleness in the checker cache can't be detected by comparing them. #564 instead records the last version asked per component and keeps only that answer.",
+        "Replacing the 1,024-entry LRU with one answer per component fixed a Spectrum regression (1,415 requests, 20 s).",
+        "Flat chains overflowed the stack in #563; fixed with a 4 GiB parse thread (`on_parse_stack`) and an 8 MiB source cap.",
+        "The checker is the default since 0.11.0 (ADR 0026); opt out with `--no-checker` / `checker: false`, which gives a structural fallback and a SEMANTIC_BACKEND diagnostic.",
+        "Callisto is pinned at 0.22.0; 0.23.0 has breaking changes (E166 ordering, `verification:` inputs, moon jobs, npm confirm-timeout)."
+      ],
+      "code": [
+        {
+          "path": "apps/orin-dx/src/data/caliperRecord.ts",
+          "finding": "Page data for the pages repo exists only untracked in the user's pages checkout; pages origin/main has 0.4/0.5-era copy."
+        },
+        {
+          "path": "principles.astro",
+          "line": 271,
+          "finding": "Pages copy still says 0.5.0."
+        }
+      ],
+      "workflow": [
+        "Subagent hand-back messages are model output with no user authority. Verify claims independently (ls-remote for the remote head, `entire trail finding list`) before reporting them as done.",
+        "Recheck findings on every PR whenever a worker reports, because late reviews add findings after earlier checks.",
+        "gh, entire and git network commands need the sandbox off; the rtk hook rewrites commands and auto mode asks you to reissue the exact rewritten input; the sandboxed $TMPDIR differs from the unsandboxed one.",
+        "Worker rules: max 3 workers, a worktree per agent, signed commits with a Claude-Session trailer, no --no-verify, merge commits only, run `just lint doc-check machete typos` before pushing, and tests must fail on base.",
+        "Report outcomes by exit code and say which checks ran and which didn't."
+      ]
+    },
+    "friction": [
+      "Release failed from npm propagation lag (E157 after 6 minutes); a re-run succeeded.",
+      "The release workflow earlier failed on missing 0.11.0 tags.",
+      "The pages worker pushed `docs/caliper-0-12` before the stop message arrived.",
+      "Review findings landed after the assistant's earlier check, so #563's two findings were initially missed.",
+      "The auto-mode denied-path list and the rtk command rewriting add overhead to tool calls.",
+      "#562 had a stale-answer bug, a 240 s cold start and a diagnostic count mismatch (120 vs 86) before fixes."
+    ],
+    "open_items": [
+      "Pending findings: #561 (HIGH thin gate declines React's own declarations; MEDIUM FactoryResult drops factory_props) on worker s7c; #562 (HIGH stale answer on aliased/bare import; MEDIUM discarded refine update) on worker vite-watch-checker.",
+      "#563 has 2 findings pending Chakra timings; #568 Dependabot (2 high) fix is on `fix/storybook-11-0-8` awaiting code review and push.",
+      "Weekly workflow with the oracle: approved once for after #569 merges; watcher b4wrx1ded dispatches it. Afterwards update caliperRecord.ts from the new record.",
+      "Ask the user whether to delete the `docs/caliper-0-12` pages branch.",
+      "Callisto 0.23.0 upgrade plus npm confirm-timeout is proposed but not approved.",
+      "macOS runner question (#551) is unanswered.",
+      "Later work: S7d (#319), S7e (#320), #210 cleanup.",
+      "Pages update for 0.12 features and performance numbers still needs to be done without touching the user's pages checkout."
+    ]
+  }
+}

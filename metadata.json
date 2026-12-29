@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB1P6TXEBRCZF0EAYD4NYSHA",
+  "strategy": "manual-commit",
+  "branch": "fix/storybook-11-0-8",
+  "checkpoints_count": 1,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 4,
+    "cache_creation_tokens": 92729,
+    "cache_read_tokens": 390457,
+    "output_tokens": 634,
+    "api_call_count": 2,
+    "subagent_tokens": {
+      "input_tokens": 88,
+      "cache_creation_tokens": 197816,
+      "cache_read_tokens": 5168550,
+      "output_tokens": 25431,
+      "api_call_count": 43
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 490,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 486,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "f59b60905f1ba5d9412e345bee7cb96d4741d7a4"
+  ]
+}
