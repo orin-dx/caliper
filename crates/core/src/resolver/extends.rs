@@ -129,7 +129,7 @@ pub(super) fn component_props_of(
     state: &mut ResolveState,
     depth: u8,
 ) -> ResolvedChain {
-    if ctx.thin {
+    if ctx.thin_at(file) {
         return super::thin::decline_chain(CheckerForm::TypeOf, format!("typeof {name}"), file, state);
     }
     let (canonical_file, canonical_name) = resolve_to_canonical(name, file, ctx, &mut state.diagnostics)

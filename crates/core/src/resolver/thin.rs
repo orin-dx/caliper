@@ -178,7 +178,8 @@ pub(super) fn decline_chain(
     ResolvedChain::give_up(written, Some(diagnostic), state)
 }
 
-/// The warning for a `factoryResult` component under the thin fallback whose props are only a generic callee's result.
+/// The warning for a `factoryResult` component under the thin fallback whose props are a generic callee's result: the
+/// props its own arguments give (a render function's) are still listed.
 pub(super) fn callee_declined(mapping: &ComponentMapping) -> Diagnostic {
     let (name, file) = (&mapping.component_name, &mapping.file_path);
     Diagnostic::new(

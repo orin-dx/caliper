@@ -199,3 +199,70 @@ fn a_props_base_outside_the_subset_is_named_in_composes_with_a_warning() {
     assert_eq!(warnings.len(), 3, "{warnings:#?}");
     assert!(warnings.iter().all(|message| message.ends_with("its props are not listed")), "{warnings:#?}");
 }
+
+/// `files` extracted with the structural resolver alone, thin and then full (dependencies loaded), every React
+/// attribute listed (`htmlAttributes: full`, no collapse).
+fn thin_and_full(files: &[(&str, &str)]) -> (ExtractionOutput, ExtractionOutput) {
+    let tmp = TempDir::new_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let root = Utf8PathBuf::from_path_buf(tmp.path().to_owned()).unwrap();
+    for (name, body) in files {
+        std::fs::write(root.join(name), body).unwrap();
+    }
+    let run = |thin: bool| {
+        extract(&PipelineOptions {
+            src_dirs: vec![root.clone()],
+            use_cache: false,
+            html_attributes: caliper_docgen_core::pipeline::HtmlAttributeMode::Full,
+            collapse_inherited_props: CollapseInheritedProps::None,
+            checker: false,
+            thin_fallback: thin,
+            load_dependencies: !thin,
+            ..Default::default()
+        })
+    };
+    (run(true), run(false))
+}
+
+#[test]
+fn react_s_own_declarations_are_read_as_the_full_resolver_reads_them() {
+    let source = r#"
+import * as React from 'react';
+interface CProps extends React.HTMLAttributes<HTMLDivElement> { own: string }
+export function C(props: CProps) { return null; }
+"#;
+    let (thin, full) = thin_and_full(&[("C.tsx", source)]);
+    // React's attribute interfaces name `AriaAttributes`, `DOMAttributes<T>`, `CSSProperties`, `AriaRole` and
+    // `Booleanish` inside @types/react: React's types, which the gate leaves to the resolver there.
+    let props = props_of(&thin, "C");
+    assert_eq!(props, props_of(&full, "C"));
+    assert!(props.len() > 250, "{}", props.len());
+}
+
+#[test]
+fn a_declined_factory_result_still_lists_its_render_function_s_props() {
+    let source = r#"
+import * as React from 'react';
+export function createLeafComponent<T, P extends object>(
+  type: T,
+  render: (props: P, ref: React.Ref<HTMLElement>) => React.ReactElement | null
+): React.ForwardRefExoticComponent<P & React.RefAttributes<HTMLElement>> {
+  return React.forwardRef(render as any) as any;
+}
+interface LabelProps { /** The text. */ text: string; size?: number }
+export const Label = createLeafComponent('node', (props: LabelProps, ref) => null);
+"#;
+    let (thin, full) = thin_and_full(&[("Label.tsx", source)]);
+    let names: Vec<String> = props_of(&full, "Label").into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["ref", "size", "text"]);
+    // The render function's own props, as the full resolver reads them; `ref` comes from the generic result
+    // (`ForwardRefExoticComponent<P & RefAttributes<HTMLElement>>`), which is the checker's to read.
+    let own: Vec<_> = props_of(&full, "Label").into_iter().filter(|(name, _)| name != "ref").collect();
+    assert_eq!(props_of(&thin, "Label"), own);
+    assert_eq!(thin.components["Label"].composes, ["createLeafComponent"]);
+    let warnings = thin_messages(&thin, DiagnosticSeverity::Warning);
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+    assert!(
+        warnings[0].starts_with("'Label' in '") && warnings[0].contains("is built by a generic call"),
+        "{warnings:#?}"
+    );
+}

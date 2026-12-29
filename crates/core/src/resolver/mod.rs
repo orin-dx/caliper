@@ -663,6 +663,12 @@ impl ResolutionContext {
         }
     }
 
+    /// Whether the thin fallback's gate applies to a type written in `file`: a project file. An installed package's
+    /// declarations (React's own, read for its terminals and attributes) are read as the full resolver reads them.
+    pub(crate) fn thin_at(&self, file: &Utf8Path) -> bool {
+        self.thin && !crate::types::options::in_node_modules(file.as_str())
+    }
+
     /// Whether `file` is a loaded dependency file.
     pub(crate) fn is_dependency_file(&self, file: &Utf8Path) -> bool {
         self.dependencies.as_ref().is_some_and(|layer| layer.is_dependency_file(file))
@@ -1245,13 +1251,15 @@ pub(crate) fn resolve_component_shared(
     // that is only that result is kept with its props declined (the callee named in `composes`, and a warning), so a
     // checker that runs still answers it; any other keeps the props type the extractor chose.
     let declined = ctx.thin && callee::result_is_generic(mapping, ctx);
-    if declined && mapping.rule == DetectionRule::FactoryResult {
-        let mut entry = unpublished_entry(mapping);
-        entry.composes = mapping.wrapper_callee.iter().map(|callee| callee.name.to_string()).collect();
-        let own = vec![thin::callee_declined(mapping)];
-        return (entry, Attributes::default(), ResolvedDiagnostics { own, shared: Vec::new() });
-    }
-    let result = if declined { None } else { callee::result_chain(mapping, ctx, &mut state) };
+    let result = if declined && mapping.rule == DetectionRule::FactoryResult {
+        state.diagnostics.push(thin::callee_declined(mapping));
+        let callee = mapping.wrapper_callee.iter().map(|callee| callee.name.to_string()).collect();
+        Some(ResolvedChain { composes: callee, ..ResolvedChain::empty() })
+    } else if declined {
+        None
+    } else {
+        callee::result_chain(mapping, ctx, &mut state)
+    };
     // A call to a function whose result is no component is no component: nothing to document, nothing to report.
     if result.is_none() && mapping.rule == DetectionRule::FactoryResult {
         return (

@@ -131,7 +131,7 @@ pub(super) fn resolve_props_chain(
         return ResolvedChain::give_up(type_name.to_owned(), Some(diag), state);
     }
     // The alias the extractor writes for an inline props type is the component's own, wherever it is declared.
-    if ctx.thin
+    if ctx.thin_at(consuming_file)
         && !is_synthesized_alias(type_name)
         && let Some(form) = super::thin::reference_form(type_name, type_args, consuming_file, true, ctx, state)
     {

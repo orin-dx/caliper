@@ -40,8 +40,8 @@ pub(super) fn resolve_type_alias_chain(
     state: &mut ResolveState,
     depth: u8,
 ) -> ResolvedChain {
-    if ctx.thin
-        && let Some((utility, base, keys, file)) = utility_parts(alias)
+    if let Some((utility, base, keys, file)) = utility_parts(alias)
+        && ctx.thin_at(file)
     {
         let args = std::iter::once(base).chain(keys).cloned().collect();
         let written = CollectedType::Named { name: utility.into(), args };
@@ -307,7 +307,7 @@ pub(super) fn resolve_base_as_chain(
     state: &mut ResolveState,
     depth: u8,
 ) -> ResolvedChain {
-    if ctx.thin
+    if ctx.thin_at(file_path)
         && let Some(form) = super::thin::form_of(base)
     {
         return super::thin::decline_chain(form, base.to_raw_string(), file_path, state);

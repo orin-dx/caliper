@@ -110,7 +110,7 @@ fn resolve_named_uncycled(
         None => (name, false),
     };
 
-    if ctx.thin
+    if ctx.thin_at(consuming_file)
         && let Some(form) = super::thin::reference_form(name, args, consuming_file, !as_declaration, ctx, state)
     {
         let written = CollectedType::Named { name: unmarked(name).into(), args: args.to_vec() }.to_raw_string();
