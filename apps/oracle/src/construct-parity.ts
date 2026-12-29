@@ -1,5 +1,5 @@
 // The tsrs-against-Go parity run (docs/adr/0026-the-checker-is-the-type-authority.md, construct-suite/README.md): the
-// one-program capture of src/construct-capture.ts, once with the Go checker (typescript-beta) and once with tsrs, both
+// one-program capture of src/construct-capture.ts, once with the Go checker (typescript) and once with tsrs, both
 // normalized by src/oracle-checker.ts and compared row by row. A row differs when the normalized type, the
 // `typeToString` text, or the facts Caliper reads off the type through the API (`flags`, `intrinsicName`) differ.
 // `pnpm --filter caliper-docgen-oracle construct:parity` prints the differences and exits non-zero on any that
@@ -162,7 +162,7 @@ export function renderReport(result: ParityResult): string {
 export const failed = (r: ParityResult): boolean =>
   r.unexpected.length > 0 || r.staleAllowed.length > 0 || r.missing.length > 0
 
-/** The slice of an `API` module (typescript-beta/sync or tsrs/sync) the capture uses. */
+/** The slice of an `API` module (typescript/sync or tsrs/sync) the capture uses. */
 export interface ApiModule {
   API: new (options: { cwd: string }) => any
 }
@@ -223,7 +223,7 @@ export async function loadTsrs(): Promise<ApiModule | undefined> {
 /** The whole run: both captures, compared under the allow-list file. */
 export async function runParity(tsrs: ApiModule): Promise<ParityResult> {
   const suite = suiteDir()
-  const go = captureRows(await import('typescript-beta/sync'), suite)
+  const go = captureRows(await import('typescript/sync'), suite)
   return compareCaptures(go, captureRows(tsrs, suite), readAllowlist(suite))
 }
 

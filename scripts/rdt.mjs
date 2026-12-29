@@ -3,11 +3,23 @@
 //
 // Usage: node scripts/rdt.mjs <file-list> <tsconfig> <out.json>
 import { readFileSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { createRequire, registerHooks } from 'node:module'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isReactTypes } from '../apps/oracle/src/path-class.ts'
 
-const require = createRequire(fileURLToPath(new URL('../apps/oracle/package.json', import.meta.url)))
+const oracle = fileURLToPath(new URL('../apps/oracle/package.json', import.meta.url))
+// RDT 2.4.0 calls TypeScript's in-process compiler API, which TypeScript 7 does not ship (its `typescript` export is the
+// version alone), and pnpm resolves RDT's `typescript` peer to apps/oracle's 7.1. So RDT, and nothing else, gets the
+// `typescript-6` alias apps/oracle keeps for it.
+registerHooks({
+  resolve(specifier, context, next) {
+    const fromRdt = specifier === 'typescript' && context.parentURL?.includes('/react-docgen-typescript/')
+    return fromRdt
+      ? next('typescript-6', { ...context, parentURL: pathToFileURL(oracle).href })
+      : next(specifier, context)
+  },
+})
+const require = createRequire(oracle)
 const { withCustomConfig } = require('react-docgen-typescript')
 
 const [listFile, tsconfig, out] = process.argv.slice(2)

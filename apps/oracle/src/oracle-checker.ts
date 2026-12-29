@@ -1,6 +1,6 @@
 // The checker side of src/oracle.ts: a TypeScript 7.1 type reduced to the shape src/oracle-compare.ts compares,
 // once per type id and depth.
-import { SignatureKind, SymbolFlags, TypeFlags } from 'typescript-beta/sync'
+import { SignatureKind, SymbolFlags, TypeFlags } from 'typescript/sync'
 import { isBareObject, lit, MAX_DEPTH, prim, type LiteralKind, type Norm } from './oracle-compare.ts'
 
 const ANONYMOUS = new Set(['__type', '__object', '__function', '__call', ''])
@@ -40,6 +40,19 @@ function typeName(t: any): string | undefined {
   return undefined
 }
 
+/** A primitive or a literal type, or undefined for any other. */
+function scalar(t: any): Norm | undefined {
+  const f: number = t.flags
+  if (t.isErrorType()) return { k: 'error' }
+  if (f & TypeFlags.Boolean) return { ...prim('boolean'), alias: typeName(t) }
+  const intrinsic = INTRINSICS.find(([flag]) => f & flag)
+  if (intrinsic) return prim(intrinsic[1])
+  if (f & TypeFlags.BooleanLiteral) return lit(String(t.value), 'boolean')
+  const of = LITERAL_FLAGS.find(([flag]) => f & flag)?.[1]
+  if (of) return lit(String(t.value), of)
+  return undefined
+}
+
 /** A normalizer bound to one checker, caching by type id and depth. */
 export function checkerNormalizer(checker: any): (t: any) => Norm {
   const cache = new Map<string, Norm>()
@@ -51,19 +64,6 @@ export function checkerNormalizer(checker: any): (t: any) => Norm {
     const result = uncached(t, depth)
     cache.set(key, result)
     return result
-  }
-
-  function scalar(t: any): Norm | undefined {
-    const f: number = t.flags
-    if (t.isErrorType()) return { k: 'error' }
-    if (f & TypeFlags.Boolean) return { ...prim('boolean'), alias: typeName(t) }
-    const intrinsic = INTRINSICS.find(([flag]) => f & flag)
-    if (intrinsic) return prim(intrinsic[1])
-    // The beta's responses carry neither `value` nor `intrinsicName` for `true` and `false`.
-    if (f & TypeFlags.BooleanLiteral) return lit(checker.typeToString(t), 'boolean')
-    const of = LITERAL_FLAGS.find(([flag]) => f & flag)?.[1]
-    if (of) return lit(String(t.value), of)
-    return undefined
   }
 
   /** A type parameter with what Caliper may have put in its place: its default, and its constraint. */

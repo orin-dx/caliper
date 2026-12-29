@@ -4,8 +4,8 @@
 // are held to (`Facts`). One program holds all fixtures.
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { SyntaxKind } from 'typescript-beta/ast'
-import { API, SymbolFlags } from 'typescript-beta/sync'
+import { SyntaxKind } from 'typescript/ast'
+import { API, SymbolFlags } from 'typescript/sync'
 import { exportAt, propsTypeOf } from './checker-components.ts'
 import { listFixtures, PROP, redactPnpmVersions, type Facts, type Fixture, type Golden } from './construct-suite.ts'
 import { checkerNormalizer } from './oracle-checker.ts'
@@ -17,7 +17,7 @@ const fixtures = listFixtures(suite)
 if (fixtures.length === 0) throw new Error(`no fixtures under ${suite}`)
 
 const api = new API({ cwd: suite })
-// `parseConfigFile`, not options by hand: the 7.1 beta's server panics on string-valued enum options (src/oracle.ts).
+// `parseConfigFile`, not options by hand: TypeScript 7.1's server panics on string-valued enum options (src/oracle.ts).
 const { options } = api.parseConfigFile(join(suite, 'tsconfig.json'))
 const program = api.createProgram([...new Set(fixtures.map((f) => f.file))], options)
 const { checker } = program.getProject()

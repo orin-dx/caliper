@@ -2,7 +2,7 @@
 // the names it is exported under. The rule is react-docgen-typescript's (an exported function whose only or `props`
 // parameter is the props type), so src/oracle.ts and src/agent-truth.ts must both agree on it; they share
 // this file so they cannot drift.
-import { SignatureKind, SymbolFlags } from 'typescript-beta/sync'
+import { SignatureKind, SymbolFlags } from 'typescript/sync'
 
 /** The props type of a component export, the way react-docgen-typescript finds it. */
 export function propsTypeOf(checker: any, exported: any): any | undefined {

@@ -3,10 +3,12 @@
 // here talks to the checker.
 //
 // Both tools state a type as source text (RDT prints it, react-docgen keeps what was written), so there is one mapper,
-// `typeFromText`, which reads the text with TypeScript's parser. What a tool leaves as a name stays a name, and what it
+// `typeFromText`, which reads the text with TypeScript's parser. TypeScript 7 has no parser in JavaScript, so it asks one
+// API process of its own, with no program, started on first use and stopped by `closeTypeParser`. What a tool leaves as a name stays a name, and what it
 // cannot state (a truncated `Foo<...>`, an indexed access, a conditional type) is `opaque`, which the comparison reads
 // as less precise, never wrong.
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
+import { API } from 'typescript/sync'
 import { bareName, isBareObject, lit, MAX_DEPTH, prim, type Norm } from './oracle-compare.ts'
 
 const OPAQUE: Norm = { k: 'opaque' }
@@ -41,7 +43,7 @@ function literal(node: ts.LiteralTypeNode['literal']): Norm {
     }
     case ts.SyntaxKind.NumericLiteral: {
       // The checker's literal value is the number, so `1.0` is `1`.
-      return lit(String(Number(node.text)), 'number')
+      return lit(String(Number((node as ts.NumericLiteral).text)), 'number')
     }
     case ts.SyntaxKind.PrefixUnaryExpression: {
       const { operand } = node as ts.PrefixUnaryExpression
@@ -103,12 +105,15 @@ function convert(node: ts.TypeNode, depth: number): Norm {
       return { k: 'function', params, returns: only.type ? inner(only.type) : OPAQUE }
     }
     // A member with no type (`{string}`) is not something either tool states: RDT prints a type it could not name that way.
-    if (node.members.some((m) => ts.isPropertySignature(m) && !m.type)) return OPAQUE
+    if (node.members.some((m) => ts.isPropertySignatureDeclaration(m) && !m.type)) return OPAQUE
     const fields = node.members.flatMap((m) => {
-      const name = ts.isPropertySignature(m) || ts.isMethodSignature(m) ? memberName(m.name) : undefined
+      const name =
+        ts.isPropertySignatureDeclaration(m) || ts.isMethodSignatureDeclaration(m) ? memberName(m.name) : undefined
       return name === undefined ? [] : [name]
     })
-    const indexValues = node.members.filter(ts.isIndexSignatureDeclaration).map((m) => inner(m.type))
+    const indexValues = node.members
+      .filter(ts.isIndexSignatureDeclaration)
+      .map((m) => (m.type ? inner(m.type) : OPAQUE))
     return {
       k: 'object',
       fields: fields.toSorted(),
@@ -138,12 +143,27 @@ function convert(node: ts.TypeNode, depth: number): Norm {
  * printer's `...` for a type it cut short) is `opaque`. */
 export function typeFromText(text: string): Norm {
   if (text.trim() === '') return OPAQUE
-  // Parents are set so a node can print its own name. `parseDiagnostics` is not in the public typings.
-  const source = ts.createSourceFile('type.ts', `type T = ${text}`, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-  const diagnostics = (source as unknown as { parseDiagnostics: unknown[] }).parseDiagnostics
-  const [statement] = source.statements
-  if (diagnostics.length > 0 || source.statements.length !== 1 || !ts.isTypeAliasDeclaration(statement)) return OPAQUE
-  return convert(statement.type, 0)
+  parser ??= new API()
+  const input = `type T = ${text}`
+  // The parsed file carries no diagnostics; transpiling the same text reports the syntax errors.
+  if ((parser.transpileModule(input, { reportDiagnostics: true }).diagnostics?.length ?? 0) > 0) return OPAQUE
+  const retained = parser.createSourceFile('/type.ts', input, { scriptKind: ts.ScriptKind.TS })
+  try {
+    const { statements } = retained.sourceFile
+    const [statement] = statements
+    if (statements.length !== 1 || !ts.isTypeAliasDeclaration(statement)) return OPAQUE
+    return convert(statement.type, 0)
+  } finally {
+    retained.dispose()
+  }
+}
+
+let parser: API | undefined
+
+/** Stops `typeFromText`'s API process; the next call starts another. */
+export function closeTypeParser(): void {
+  parser?.close()
+  parser = undefined
 }
 
 /** What react-docgen-typescript reports for a prop's type (`prop.type`): the printed text as `name`, or `enum` with the

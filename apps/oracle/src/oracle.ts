@@ -26,7 +26,7 @@
 // `universe_excluded` counts them.
 import { readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { API } from 'typescript-beta/sync'
+import { API } from 'typescript/sync'
 import { checkCaliperShape, flattenProps, requireComparison } from './caliper-input.ts'
 import { declaredExports, listedName, propsTypeOf, type DeclaredExport } from './checker-components.ts'
 import { exportedAs } from './component-join.ts'
@@ -36,6 +36,7 @@ import { caliperNorm } from './caliper-norm.ts'
 import { compare, type Norm } from './oracle-compare.ts'
 import { isReactTypes } from './path-class.ts'
 import { assertSchemaVersion } from './schema-version.ts'
+import { closeTypeParser } from './tool-norm.ts'
 import { collapsedLayerFiles, loadTool, pathKey, universeRecorder } from './tool-universe.ts'
 import { VERDICTS, type Verdict } from './vocabulary.ts'
 
@@ -72,8 +73,8 @@ const files: string[] = args.files
 const api = new API({ cwd: root })
 const programStart = performance.now()
 // The same program react-docgen-typescript parses in scripts/weekly.py: the component files, with the tsconfig it
-// uses. The options go through `parseConfigFile` because the 7.1 beta's server panics on string-valued enum options
-// passed to `createProgram` directly.
+// uses. The options go through `parseConfigFile`: TypeScript 7.1's server (still in 7.1.2) panics on string-valued enum
+// options passed to `createProgram` directly.
 const { options } = api.parseConfigFile(args.tsconfig)
 const program = api.createProgram(files, options)
 const { checker } = program.getProject()
@@ -283,6 +284,7 @@ if (args.rows) writeFileSync(args.rows, JSON.stringify(rows))
 if (args.missing) writeFileSync(args.missing, JSON.stringify(missingDetails))
 program.dispose()
 api.close()
+closeTypeParser()
 console.error(
   `${totals.componentsMatched}/${totals.componentsChecker} components, ${totals.propsShared} shared props, ` +
     `${verdictCache.size} distinct comparisons, program ${(programMs / 1000).toFixed(1)} s, ` +
