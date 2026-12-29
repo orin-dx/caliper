@@ -89,21 +89,27 @@ fn follow_with_checker(
     if !checked.enabled {
         return;
     }
-    let ask = |keys: &[String]| {
-        let refined = checked.answers.refine(session, keys);
-        if refined.keys.is_empty() {
-            return;
-        }
-        if quiet {
-            print_error_diagnostics(&refined.diagnostics);
-        } else {
-            use owo_colors::OwoColorize;
-            println!("  {}  {}", "checker".dimmed(), refined.keys.join(", ").bold());
-            print_diagnostics(&refined.diagnostics);
-        }
-        publish(&checked.output(session), out, exit_code);
-    };
     let revision = session.revision();
+    // A component the checker was too slow for is asked again once it has the others: its work went on meanwhile.
+    // Each pass that answers anything shrinks what is left, so this ends.
+    let ask = |keys: &[String]| {
+        let mut pending = keys.to_vec();
+        while !pending.is_empty() {
+            let refined = checked.answers.refine(session, &pending);
+            if refined.keys.is_empty() {
+                return;
+            }
+            if quiet {
+                print_error_diagnostics(&refined.diagnostics);
+            } else {
+                use owo_colors::OwoColorize;
+                println!("  {}  {}", "checker".dimmed(), refined.keys.join(", ").bold());
+                print_diagnostics(&refined.diagnostics);
+            }
+            publish(&checked.output(session), out, exit_code);
+            pending = checked.answers.pending(&pending);
+        }
+    };
     ask(first);
     // A newer change asks for everything again, so the rest of this one's answers would be dropped.
     if session.revision() != revision {
@@ -730,6 +736,64 @@ mod tests {
         written.as_object_mut().unwrap().remove("stats");
         expected.as_object_mut().unwrap().remove("stats");
         assert_eq!(written, expected, "and --out ends with what a cold extract gives");
+    }
+
+    /// Gives the first request for `Plain` to the checker late, as a checker with a queue does.
+    struct Late {
+        inner: Arc<caliper_docgen_semantic::OnDemand>,
+        held_back: std::sync::atomic::AtomicBool,
+    }
+
+    impl caliper_docgen_core::types::semantic::SemanticProvider for Late {
+        fn request(
+            &self,
+            targets: Vec<caliper_docgen_core::types::semantic::SemanticTarget>,
+        ) -> std::sync::mpsc::Receiver<caliper_docgen_core::types::semantic::SemanticOutcome> {
+            self.inner.request(targets)
+        }
+
+        fn request_at(
+            &self,
+            targets: Vec<caliper_docgen_core::types::semantic::SemanticTarget>,
+            priority: caliper_docgen_core::types::semantic::SharedPriority,
+            delivery: caliper_docgen_core::types::semantic::Delivery,
+        ) {
+            if targets.iter().any(|target| target.key == "Plain") && !self.held_back.swap(true, Ordering::Relaxed) {
+                let inner = self.inner.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(900));
+                    inner.request_at(targets, priority, delivery);
+                });
+                return;
+            }
+            self.inner.request_at(targets, priority, delivery);
+        }
+
+        fn changed(&self, change: caliper_docgen_core::types::semantic::SourceChange) {
+            self.inner.changed(change);
+        }
+    }
+
+    #[test]
+    fn a_component_the_checker_was_too_slow_for_is_asked_again_until_it_answers() {
+        let root = TempDir::new().unwrap();
+        let options = checked_project(&root);
+        let provider = Late { inner: warm_checker(&options).unwrap(), held_back: Default::default() };
+        let session =
+            WatchSession::new(options.clone()).with_semantic(Arc::new(provider), std::time::Duration::from_millis(600));
+        let answers = CheckerAnswers::default();
+        let checked = Checked { enabled: true, answers };
+        let out = root.path().join("out.json");
+        let first = session.initialize();
+
+        follow_with_checker(&session, &checked, &[], true, out.to_str(), &AtomicI32::new(0));
+
+        assert_eq!(checked.answers.unanswered(&first), Vec::<String>::new());
+        let (mut written, mut expected): (serde_json::Value, serde_json::Value) =
+            (serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap(), cold(&options));
+        written.as_object_mut().unwrap().remove("stats");
+        expected.as_object_mut().unwrap().remove("stats");
+        assert_eq!(written, expected, "the slow component's props are the checker's, as in a cold extract");
     }
 
     #[test]

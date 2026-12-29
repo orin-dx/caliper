@@ -453,6 +453,24 @@ describe('caliperDocgen', () => {
         expect(ctx.environment.moduleGraph.invalidateModule).toHaveBeenCalledWith(virtualModule)
       })
 
+      it('asks again for what the checker was too slow for until it answers nothing more', async () => {
+        ;(napi.extractFileIncremental as any).mockResolvedValueOnce(update(2, ['Button'], [], 'structural'))
+        ;(napi.sessionRefine as any)
+          .mockResolvedValueOnce(update(2, ['Button'], [], 'checker one'))
+          .mockResolvedValueOnce(update(2, ['Button'], [], 'checker two'))
+        const ctx = clientEnv(true)
+
+        await (plugin.hotUpdate as Function).call(ctx, makeOpts('/project/src/Button.tsx'))
+        await vi.waitFor(() => expect(sentUpdates(ctx)).toHaveLength(3))
+
+        expect(descriptions(ctx)).toEqual([
+          [2, 'structural'],
+          [2, 'checker one'],
+          [2, 'checker two'],
+        ])
+        await vi.waitFor(() => expect(napi.sessionRefine).toHaveBeenCalledTimes(3))
+      })
+
       it('drops an answer for a revision a newer change has replaced', async () => {
         ;(napi.sessionRefine as any).mockResolvedValueOnce(update(1, ['Button'], [], 'stale'))
         const ctx = clientEnv()
@@ -1207,6 +1225,17 @@ describe('caliperDocgen', () => {
       expect((napi.sessionRefine as any).mock.invocationCallOrder[0]).toBeGreaterThan(
         (napi.initializeSession as any).mock.invocationCallOrder[0],
       )
+    })
+
+    it('asks again for what the checker was too slow for, until it answers nothing more', async () => {
+      ;(napi.sessionRefine as any)
+        .mockResolvedValueOnce(update(1, ['Button'], [], 'first'))
+        .mockResolvedValueOnce(update(1, ['Card'], [], 'second'))
+      ;(plugin.configResolved as Function)({ root: '/project', command: 'build' })
+
+      await (plugin.buildStart as Function).call(pluginContext())
+
+      expect(napi.sessionRefine).toHaveBeenCalledTimes(3)
     })
 
     it('builds with the structural props, and says so, when the checker cannot answer', async () => {

@@ -56,6 +56,12 @@ impl CheckerAnswers {
         output.components.keys().filter(|key| !held.answers.contains_key(*key)).cloned().collect()
     }
 
+    /// The `keys` the checker has not answered for.
+    pub fn pending(&self, keys: &[String]) -> Vec<String> {
+        let held = self.held();
+        keys.iter().filter(|key| !held.answers.contains_key(*key)).cloned().collect()
+    }
+
     /// The component under `key` as the checker answered it.
     pub fn entry(&self, key: &str) -> Option<crate::types::ComponentEntry> {
         self.held().answers.get(key).map(|answer| answer.entry.clone())

@@ -29,6 +29,14 @@ interface RefineHost {
 }
 
 /**
+ * Runs `step` until it reports nothing more. Each step that reports something has taken at least one answer, so this
+ * ends; recursion because the steps are one after another by design.
+ */
+async function untilNothingMore(step: () => Promise<boolean>): Promise<void> {
+  if (await step()) await untilNothingMore(step)
+}
+
+/**
  * Asks the checker for what it has not answered (ADR 0022: structural first). Asking never holds up a change or a
  * request: answers are applied one at a time, after the structural output they refine has gone out.
  */
@@ -55,10 +63,13 @@ export function createRefiner(host: RefineHost) {
     return update
   }
 
-  /** A build has no client to update, so it waits for the checker: what `load` serves is its answer. */
+  /**
+   * A build has no client to update, so it waits for the checker: what `load` serves is its answer. A component the
+   * checker was too slow for is asked again once it has the others, until none is left.
+   */
   async function refineForBuild(context: { warn(message: string): void }): Promise<void> {
     try {
-      await refine()
+      await untilNothingMore(async () => (await refine()) !== undefined)
     } catch (error) {
       context.warn(
         `[caliper-docgen] the checker could not answer, so the props are the structural resolver's: ${String(error)}`,
@@ -66,24 +77,30 @@ export function createRefiner(host: RefineHost) {
     }
   }
 
-  /** Dev server: refine in the background and send what the checker answered as one more update. */
+  /**
+   * Dev server: refine in the background and send what the checker answered as one more update each time, asking again
+   * for the components it was too slow for.
+   */
   function refineInBackground(env: ClientEnvironment | undefined, file: string): void {
     if (options.checker === false || !env) return
     const earlier = refinement
     refinement = (async () => {
       await earlier
       try {
-        const update = await refine()
-        if (!update) return
-        const payload = updatePayload(file, relativizeUpdate(update, host.state().root))
-        env.hot.send('caliper-docgen:update', payload)
-        const graph = env.moduleGraph
-        if (!graph) return
-        const virtual = graph.getModuleById(host.virtualId)
-        if (virtual) graph.invalidateModule(virtual)
-        const docgenModules = options.injectDocgenInfo ? invalidateDeclaringModules(graph, update, '') : []
-        const reloads = [...(virtual ? [virtual] : []), ...docgenModules]
-        await Promise.all(reloads.map((mod) => env.reloadModule?.(mod)))
+        await untilNothingMore(async () => {
+          const update = await refine()
+          if (!update) return false
+          const payload = updatePayload(file, relativizeUpdate(update, host.state().root))
+          env.hot.send('caliper-docgen:update', payload)
+          const graph = env.moduleGraph
+          if (!graph) return true
+          const virtual = graph.getModuleById(host.virtualId)
+          if (virtual) graph.invalidateModule(virtual)
+          const docgenModules = options.injectDocgenInfo ? invalidateDeclaringModules(graph, update, '') : []
+          const reloads = [...(virtual ? [virtual] : []), ...docgenModules]
+          await Promise.all(reloads.map((mod) => env.reloadModule?.(mod)))
+          return true
+        })
       } catch (error) {
         console.warn(`[caliper-docgen] the checker's answer could not be applied: ${String(error)}`)
       }
