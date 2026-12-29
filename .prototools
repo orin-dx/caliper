@@ -3,8 +3,9 @@ pnpm = "11.27.1"
 rust = "1.100.0"
 moon = "2.4.5"
 
-[plugins]
-moon = "source:https://raw.githubusercontent.com/moonrepo/moon/master/proto-plugin.toml"
+# No [plugins] entry for moon on purpose. proto ships moon as a built-in registry plugin and ignores a `moon` override
+# here. The old source:...moonrepo/moon/.../proto-plugin.toml URL is dead (moon deleted that file), so the plugin
+# version follows the proto version that setup-toolchain installs.
 
 [settings]
 auto-install = true

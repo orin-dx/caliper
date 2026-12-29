@@ -1,5 +1,5 @@
-# https://moonrepo.dev/docs/config/workspace
-$schema: "https://moonrepo.dev/schemas/workspace.json"
+# https://titon.dev/docs/config/workspace
+$schema: "https://titon.dev/schemas/workspace.json"
 
 projects:
   core: "crates/core"

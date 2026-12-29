@@ -1,5 +1,5 @@
-# https://moonrepo.dev/docs/config/tasks
-$schema: "https://moonrepo.dev/schemas/tasks.json"
+# https://titon.dev/docs/config/tasks
+$schema: "https://titon.dev/schemas/tasks.json"
 
 fileGroups:
   sources:
