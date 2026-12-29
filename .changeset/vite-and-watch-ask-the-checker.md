@@ -12,8 +12,8 @@ npm/caliper-docgen-napi: minor
 - Builds: `vite build` waits for the checker, so the module a build serves is its answer. If the checker cannot answer, the build keeps the structural props and warns.
 - Memory: the checker holds the project's program in memory next to the dev server or `watch`.
 - First answer: the checker answers the whole project in one request, as `extract` does, so a project's first complete output costs about what `extract` does (Chakra, 629 components: 3.3 s, `extract` 2.4 s) and not a request per component.
-- Cost: after an edit the checker is asked again for the components the change can reach (those in the file and in the files that import it, through type and value imports and re-exports), the edited ones first; a save of one Chakra component is complete in about 1 s. A new or removed file, a declaration file, a script with no imports or exports, a `declare`, a `/// <reference>`, a tsconfig or a package.json ask again for every component. `--no-checker` or `checker: false` avoids it.
-- Limits: the checker adds about 1 GiB over the structural session (Chakra: 1.9 GiB against 1.1 GiB for `extract`), and an import through a bare or aliased specifier is not followed when scoping a save.
+- Cost: after an edit the checker is asked again for every component, the edited ones first, because the structural pass cannot say which components an edit reaches (a global declaration, a path alias, a bare import). On Chakra (629 components) the edited component's props follow after about 1 s and every component's after about 4 s. `--no-checker` or `checker: false` avoids it.
+- Limits: the checker adds about 1 GiB over the structural session (Chakra: 1.9 GiB against 1.1 GiB for `extract`).
 
 **Action:** to keep the structural resolver alone (faster, and it misses what only the checker evaluates), pass `--no-checker` to `watch`, or `checker: false` to `caliperDocgen({ ... })` or in `docgen.config.ts`. Nothing else changes: `checker` is the same option `extract` and the Storybook addon use.
 

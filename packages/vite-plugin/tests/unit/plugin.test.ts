@@ -482,6 +482,34 @@ describe('caliperDocgen', () => {
         expect(descriptions(ctx)).toEqual([[2, '']])
       })
 
+      it("sends the checker's answer for the newer change when a change lands while an earlier answer is on its way", async () => {
+        // The native session has already stored the answer when the change is applied; the plugin discards what it
+        // returns, and the component's update must still reach the client with the next answer.
+        let answer!: (json: string) => void
+        const late = new Promise<string>((resolve) => {
+          answer = resolve
+        })
+        ;(napi.extractFileIncremental as any)
+          .mockResolvedValueOnce(update(2, ['Button'], [], 'structural two'))
+          .mockResolvedValueOnce(update(3, ['Button'], [], 'structural three'))
+        ;(napi.sessionRefine as any)
+          .mockReturnValueOnce(late)
+          .mockResolvedValueOnce(update(3, ['Button'], [], 'checker three'))
+        const ctx = clientEnv()
+
+        await (plugin.hotUpdate as Function).call(ctx, makeOpts('/project/src/Button.tsx'))
+        await vi.waitFor(() => expect(napi.sessionRefine).toHaveBeenCalledTimes(1))
+        await (plugin.hotUpdate as Function).call(ctx, makeOpts('/project/src/Button.tsx'))
+        answer(update(2, ['Button'], [], 'checker two'))
+
+        await vi.waitFor(() => expect(descriptions(ctx)).toHaveLength(3))
+        expect(descriptions(ctx)).toEqual([
+          [2, 'structural two'],
+          [3, 'structural three'],
+          [3, 'checker three'],
+        ])
+      })
+
       it('keeps serving the structural output when the checker fails', async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         ;(napi.sessionRefine as any).mockRejectedValueOnce(new Error('checker down'))

@@ -818,52 +818,6 @@ impl Revision {
         (next, update)
     }
 
-    /// The keys of the components whose checker answer an edit to `file` can change: those declared in it, in a file
-    /// whose structural resolution read it, or in a file that imports it, through any chain of relative imports and
-    /// re-exports (a type import and a `typeof` of a value count: the checker follows both, the structural pass may
-    /// not). An import by a bare or aliased specifier is not followed.
-    pub(crate) fn components_reaching(&self, file: &Utf8Path) -> Vec<String> {
-        let mut importers: FxHashMap<Utf8PathBuf, Vec<&Utf8Path>> = FxHashMap::default();
-        let specifiers = self.global.import_map.iter().flat_map(|(from, bindings)| {
-            bindings.iter().map(move |binding| (from.as_path(), binding.specifier.as_str()))
-        });
-        let re_exports = self.global.re_export_map.iter().flat_map(|(from, exports)| {
-            exports.iter().filter_map(move |export| match export {
-                LexedExport::ReExportNamed { source_specifier, .. }
-                | LexedExport::ReExportAll { source_specifier, .. }
-                | LexedExport::ReExportNamespace { source_specifier, .. } => {
-                    Some((from.as_path(), source_specifier.as_str()))
-                }
-                _ => None,
-            })
-        });
-        for (from, specifier) in specifiers.chain(re_exports) {
-            if let Some(target) = relative_target(from, specifier, &self.files) {
-                importers.entry(target).or_default().push(from);
-            }
-        }
-        let mut reaching: FxHashSet<Utf8PathBuf> = FxHashSet::default();
-        let mut queue: Vec<Utf8PathBuf> = vec![file.to_owned()];
-        queue.extend(
-            self.resolved
-                .iter()
-                .filter(|(_, resolved)| resolved.depends_on.files.contains(file.as_str()))
-                .map(|(id, _)| id.file.clone()),
-        );
-        while let Some(next) = queue.pop() {
-            if !reaching.insert(next.clone()) {
-                continue;
-            }
-            queue.extend(importers.get(&next).into_iter().flatten().map(|from| (*from).to_owned()));
-        }
-        self.output
-            .components
-            .iter()
-            .filter(|(_, entry)| reaching.contains(&entry.file_path))
-            .map(|(key, _)| key.clone())
-            .collect()
-    }
-
     /// The project's source files this revision parsed.
     pub(crate) fn source_files(&self) -> &FxHashSet<Utf8PathBuf> {
         &self.files
@@ -1147,32 +1101,6 @@ pub(crate) fn empty_output() -> ExtractionOutput {
         diagnostics: Vec::new(),
         stats: ExtractionStats::default(),
     }
-}
-
-/// The project file a relative import specifier written in `from` names: the path as written, or with a TypeScript
-/// extension or `index` file where a JavaScript one is written or none at all.
-fn relative_target(from: &Utf8Path, specifier: &str, files: &FxHashSet<Utf8PathBuf>) -> Option<Utf8PathBuf> {
-    if !specifier.starts_with('.') {
-        return None;
-    }
-    let mut base = from.parent()?.to_owned();
-    for part in specifier.split('/') {
-        match part {
-            "." | "" => {}
-            ".." => {
-                base.pop();
-            }
-            part => base.push(part),
-        }
-    }
-    let written = base.as_str();
-    let stem =
-        ["js", "jsx", "mjs", "cjs"].iter().find_map(|ext| written.strip_suffix(&format!(".{ext}"))).unwrap_or(written);
-    let extensions = ["ts", "tsx", "mts", "cts", "d.ts", "js", "jsx"];
-    std::iter::once(base.clone())
-        .chain(extensions.iter().map(|ext| Utf8PathBuf::from(format!("{stem}.{ext}"))))
-        .chain(extensions.iter().map(|ext| base.join(format!("index.{ext}"))))
-        .find(|candidate| files.contains(candidate))
 }
 
 #[cfg(test)]

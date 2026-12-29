@@ -527,22 +527,6 @@ impl WatchSession {
         self.components_at(keys, Priority::Interactive)
     }
 
-    /// Whether `path` is one of the project files the session holds now.
-    pub fn source_file_known(&self, path: &Utf8Path) -> bool {
-        let path = canonicalize_best_effort(path);
-        self.current.load_full().is_some_and(|revision| revision.source_files().contains(&path))
-    }
-
-    /// The keys of the components whose checker answer an edit to `path` can change, by way of the imports between the
-    /// project's files; empty for a lazy session.
-    pub fn components_reaching(&self, path: &Utf8Path) -> Vec<String> {
-        let path = canonicalize_best_effort(path);
-        match self.current.load_full() {
-            Some(revision) if !revision.is_lazy() => revision.components_reaching(&path),
-            _ => Vec::new(),
-        }
-    }
-
     /// [`Self::components`] with the checker asked about all of them in one request, as `extract` asks it, and waited
     /// for up to `wait` in all: a request for each component re-roots the checker's program every time, which on a
     /// large project is minutes. A lazy session, and one without a checker, answers as [`Self::components`] does.

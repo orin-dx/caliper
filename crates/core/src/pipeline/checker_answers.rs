@@ -6,8 +6,7 @@
 //! for the same files. An answer describes a component's props as the checker read them, which depends on every file
 //! the checker's program loaded, and the structural pass does not know which those are (a global declaration, a
 //! `typeof` of an imported value, a path mapping only the checker follows). So a host calls
-//! [`CheckerAnswers::forget_for`] on a change with the [`Reach`] of the file, and asks again for what it dropped, the
-//! edited components first: the components the file's imports reach, or every one when they cannot say.
+//! [`CheckerAnswers::forget`] on every change, and asks again for every component, the edited ones first.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -45,39 +44,6 @@ pub struct Refined {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// Which components' checker answers a change to one file can alter.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Reach {
-    /// Any: the file can affect files that do not import it, or what it affects is not known.
-    Every,
-    /// These alone: the components in the file and in the files that import it, as the import graph says.
-    Components(Vec<String>),
-}
-
-impl Reach {
-    /// The reach of the change to `path` the session has just applied; `known_before` is whether the session held the
-    /// file before it. Every component for a file the import graph cannot bound: a new or removed one, a declaration
-    /// file, a script with no imports or exports, a `declare` (global and module augmentations), a `/// <reference>`,
-    /// a file that is not TypeScript or JavaScript, and a tsconfig or package.json.
-    pub fn of(session: &WatchSession, path: &camino::Utf8Path, known_before: bool) -> Self {
-        let script = matches!(path.extension(), Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"))
-            && !path.as_str().ends_with(".d.ts")
-            && !path.as_str().ends_with(".d.mts")
-            && !path.as_str().ends_with(".d.cts");
-        let Ok(text) = std::fs::read_to_string(path) else { return Self::Every };
-        let unbounded = !known_before
-            || !script
-            || session.is_resolution_config(path)
-            || text.contains("declare ")
-            || text.contains("/// <reference")
-            || !(text.contains("import") || text.contains("export"));
-        if unbounded {
-            return Self::Every;
-        }
-        Self::Components(session.components_reaching(path))
-    }
-}
-
 impl CheckerAnswers {
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
@@ -88,20 +54,6 @@ impl CheckerAnswers {
         let mut held = self.held();
         held.answers.clear();
         held.forgotten += 1;
-    }
-
-    /// Drops the answers `reach` says a change can alter: every one, or those of the named components.
-    pub fn forget_for(&self, reach: &Reach) {
-        match reach {
-            Reach::Every => self.forget(),
-            Reach::Components(keys) => {
-                let mut held = self.held();
-                for key in keys {
-                    held.answers.remove(key);
-                }
-                held.forgotten += 1;
-            }
-        }
     }
 
     /// The components of `output` the checker has not answered for.

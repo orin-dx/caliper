@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
 
-use caliper_docgen_core::pipeline::{CheckerAnswers, PipelineOptions, Reach, WatchSession};
+use caliper_docgen_core::pipeline::{CheckerAnswers, PipelineOptions, WatchSession};
 use caliper_docgen_core::types::{Diagnostic, DiagnosticCode, DiagnosticSeverity, ExtractionOutput};
 use camino::Utf8PathBuf;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -350,13 +350,11 @@ fn handle_change(
     let path = camino::Utf8PathBuf::from_path_buf(path.to_owned()).ok()?;
 
     let before = session.revision();
-    let known = session.source_file_known(&path);
     let update = session.update_file(&path);
     if update.revision == before {
         return None;
     }
-    let reach = Reach::of(session, &path, known);
-    checked.answers.forget_for(&reach);
+    checked.answers.forget();
 
     if quiet {
         print_error_diagnostics(&update.diagnostics);
@@ -374,11 +372,7 @@ fn handle_change(
     // The cumulative snapshot, not this event's delta: a clean update to one file must not reset the exit code while
     // an earlier file in the session still has an unresolved error.
     publish(&checked.output(session), out, exit_code);
-    let mut first = update.updated_keys;
-    if let Reach::Components(reaching) = reach {
-        first.extend(reaching.into_iter().filter(|key| !first.contains(key)).collect::<Vec<_>>());
-    }
-    Some(first)
+    Some(update.updated_keys)
 }
 
 /// The source directories, and the tsconfigs, `package.json` files and lockfiles above them: editing one rebuilds the
@@ -805,110 +799,31 @@ mod tests {
         assert_eq!(written, expected, "the slow component's props are the checker's, as in a cold extract");
     }
 
-    /// A session over `checked_project` with a barrel and a component that reach `types.ts` only through imports.
-    fn reach_project(root: &TempDir) -> (PipelineOptions, WatchSession) {
-        let options = checked_project(root);
-        let src = &options.src_dirs[0];
-        std::fs::write(src.join("barrel.ts"), "export * from './types';\n").unwrap();
-        std::fs::write(
-            src.join("Wrapper.tsx"),
-            "import type { Made } from './barrel';\nexport function Wrapper(props: { made: Made }) { return null; }\n",
-        )
-        .unwrap();
-        let session = WatchSession::new(options.clone());
-        drop(session.initialize());
-        (options, session)
-    }
-
+    /// `Widget` reaches `types.ts` through a tsconfig `paths` alias and a re-export, which no relative specifier names.
     #[test]
-    fn a_change_reaches_the_components_that_import_the_file_through_any_chain_of_imports() {
-        let root = TempDir::new().unwrap();
-        let (options, session) = reach_project(&root);
-        let types = options.src_dirs[0].join("types.ts");
-
-        let reach = Reach::of(&session, &types, true);
-
-        assert_eq!(reach, Reach::Components(vec!["Other".to_owned(), "Widget".to_owned(), "Wrapper".to_owned()]));
-    }
-
-    #[test]
-    fn a_change_to_a_declaration_file_reaches_every_component() {
-        let root = TempDir::new().unwrap();
-        let (options, session) = reach_project(&root);
-        let ambient = options.src_dirs[0].join("ambient.d.ts");
-        std::fs::write(&ambient, "export declare const value: number;\n").unwrap();
-
-        assert_eq!(Reach::of(&session, &ambient, true), Reach::Every);
-    }
-
-    #[test]
-    fn a_change_to_a_script_with_no_imports_or_exports_reaches_every_component() {
-        let root = TempDir::new().unwrap();
-        let (options, session) = reach_project(&root);
-        let script = options.src_dirs[0].join("globals.ts");
-        std::fs::write(&script, "var shared = 1;\n").unwrap();
-
-        assert_eq!(Reach::of(&session, &script, true), Reach::Every);
-    }
-
-    #[test]
-    fn a_change_to_a_file_that_declares_global_reaches_every_component() {
-        let root = TempDir::new().unwrap();
-        let (options, session) = reach_project(&root);
-        let augmenting = options.src_dirs[0].join("augment.ts");
-        std::fs::write(&augmenting, "export {};\ndeclare global { interface Window { shared: number } }\n").unwrap();
-
-        assert_eq!(Reach::of(&session, &augmenting, true), Reach::Every);
-    }
-
-    #[test]
-    fn a_new_file_reaches_every_component() {
-        let root = TempDir::new().unwrap();
-        let (options, session) = reach_project(&root);
-        let fresh = options.src_dirs[0].join("fresh.ts");
-        std::fs::write(&fresh, "export const fresh = 1;\n").unwrap();
-
-        assert_eq!(Reach::of(&session, &fresh, false), Reach::Every);
-    }
-
-    #[test]
-    fn a_change_to_a_tsconfig_reaches_every_component() {
-        let root = TempDir::new().unwrap();
-        let (options, session) = reach_project(&root);
-        let tsconfig = options.tsconfig_path.clone().unwrap();
-
-        assert_eq!(Reach::of(&session, &tsconfig, true), Reach::Every);
-    }
-
-    #[test]
-    fn a_change_to_a_package_json_reaches_every_component() {
-        let root = TempDir::new().unwrap();
-        let (options, session) = reach_project(&root);
-        let package = options.src_dirs[0].parent().unwrap().join("package.json");
-        std::fs::write(&package, "{ \"dependencies\": { \"export\": \"1\" } }\n").unwrap();
-
-        assert_eq!(Reach::of(&session, &package, true), Reach::Every);
-    }
-
-    #[test]
-    fn a_change_asks_the_checker_again_only_for_the_components_it_reaches_and_ends_where_a_cold_extract_does() {
+    fn an_edit_reached_through_a_path_alias_ends_where_a_cold_extract_does() {
         let root = TempDir::new().unwrap();
         let options = checked_project(&root);
-        let counting = Arc::new(Counting {
-            inner: warm_checker(&options).unwrap(),
-            requests: Default::default(),
-            targets: Default::default(),
-        });
-        let session = WatchSession::new(options.clone()).with_semantic(counting.clone(), CHECKER_WAIT);
-        let checked = Checked::on();
+        let src = &options.src_dirs[0];
+        std::fs::write(
+            options.tsconfig_path.clone().unwrap(),
+            r#"{ "compilerOptions": { "jsx": "preserve", "strict": true, "baseUrl": ".", "paths": { "@/*": ["src/*"] } } }"#,
+        )
+        .unwrap();
+        std::fs::write(src.join("mid.ts"), "import { make } from './types';\nexport const thing = make();\n").unwrap();
+        std::fs::write(
+            src.join("Widget.tsx"),
+            "import { thing } from '@/mid';\nexport function Widget(props: { made: typeof thing }) { return null; }\n",
+        )
+        .unwrap();
+        let (session, checked) = session_for(&options);
         let out = root.path().join("out.json");
         drop(session.initialize());
         follow_with_checker(&session, &checked, &[], true, out.to_str(), &AtomicI32::new(0));
-        assert_eq!(counting.targets.load(Ordering::Relaxed), 3);
-        let types = options.src_dirs[0].join("types.ts");
+        let types = src.join("types.ts");
         std::fs::write(
             &types,
-            "export const make = () => ({ size: 'one' });\nexport type Made = ReturnType<typeof make>;\n",
+            "export const make = () => ({ size: 'one', unit: 'px' });\nexport type Made = ReturnType<typeof make>;\n",
         )
         .unwrap();
 
@@ -916,12 +831,11 @@ mod tests {
             handle_change(&session, &checked, types.as_std_path(), true, out.to_str(), &AtomicI32::new(0)).unwrap();
         follow_with_checker(&session, &checked, &first, true, out.to_str(), &AtomicI32::new(0));
 
-        assert_eq!(counting.targets.load(Ordering::Relaxed) - 3, 2, "Widget and Other, not Plain");
         let (mut written, mut expected): (serde_json::Value, serde_json::Value) =
             (serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap(), cold(&options));
         written.as_object_mut().unwrap().remove("stats");
         expected.as_object_mut().unwrap().remove("stats");
-        assert_eq!(written, expected);
+        assert_eq!(written, expected, "Widget's props are what a cold extract gives after the edit");
     }
 
     /// Two components that take a type from one file that names an unresolvable import and a mapped type, so structural
