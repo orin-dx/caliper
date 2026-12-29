@@ -19,6 +19,7 @@ fn args_for(src: &str, json: bool) -> crate::ExtractArgs {
         semantic_timeout_ms: crate::DEFAULT_SEMANTIC_TIMEOUT_MS,
         no_resolver_facts: false,
         no_structural_fallback: false,
+        thin_fallback: false,
     }
 }
 
@@ -498,6 +499,7 @@ export function Button(props: ButtonProps) { return null; }
         semantic_timeout_ms: crate::DEFAULT_SEMANTIC_TIMEOUT_MS,
         no_resolver_facts: false,
         no_structural_fallback: false,
+        thin_fallback: false,
     };
 
     assert_eq!(cmd_extract(args, false, ConfigSource::Auto).unwrap(), 0);
@@ -603,6 +605,7 @@ fn extract_with_semantic_flag(tmp: &tempfile::TempDir, semantic: bool) -> serde_
         semantic_timeout_ms: if semantic { 1 } else { crate::DEFAULT_SEMANTIC_TIMEOUT_MS },
         no_resolver_facts: false,
         no_structural_fallback: false,
+        thin_fallback: false,
     };
 
     assert_eq!(cmd_extract(args, true, ConfigSource::Auto).unwrap(), 0);
@@ -650,6 +653,14 @@ fn the_checker_is_on_by_default_with_a_ten_second_timeout() {
     for flag in [&["--semantic-timeout-ms", "500"][..], &["--no-resolver-facts"], &["--no-structural-fallback"]] {
         let refused = crate::Cli::try_parse_from([&["caliper-docgen", "extract", "--no-checker"][..], flag].concat());
         assert!(refused.is_err(), "{flag:?} with --no-checker is refused");
+    }
+    // The thin fallback runs with or without the checker, and loads no dependency.
+    let thin = crate::Cli::try_parse_from(["caliper-docgen", "extract", "--no-checker", "--thin-fallback"]).unwrap();
+    let crate::Command::Extract(args) = thin.command else { panic!("not extract") };
+    assert!(args.thin_fallback && args.no_checker);
+    for flag in ["--load-dependencies", "--no-structural-fallback"] {
+        let refused = crate::Cli::try_parse_from(["caliper-docgen", "extract", "--thin-fallback", flag]);
+        assert!(refused.is_err(), "{flag} with --thin-fallback is refused");
     }
     let removed = crate::Cli::try_parse_from(["caliper-docgen", "extract", "--experimental-semantic-types"]);
     assert!(removed.is_err(), "the old opt-in flag is gone");

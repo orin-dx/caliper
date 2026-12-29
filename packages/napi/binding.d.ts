@@ -147,6 +147,17 @@ export declare function sessionCheckerSettled(sessionId: number, keys: Array<str
 export declare function sessionComponentAnswers(sessionId: number, keys: Array<string>): Promise<string>
 
 /**
+ * Asks the checker for every component of an eager session it has not answered for (all of them at first, and again
+ * after every change), waiting up to `semanticWaitMs` for each, and keeps what it answers: `initializeSession`
+ * and `sessionDocgenInfo` return it from then on. Returns the change from the output held before to the one held now
+ * as the JSON of an `IncrementalUpdate` at the session's revision, for a client holding the structural output; `null`
+ * when the checker answered nothing new, for a lazy session (which answers per component), a session with
+ * `checker: false`, and an output a newer change has replaced. Errors for an unknown or closed session. Runs off the
+ * calling thread.
+ */
+export declare function sessionRefine(sessionId: number): Promise<string | null>
+
+/**
  * One component as TOON, the compact text an agent reads (`render_component_slice_toon` in the core crate): its prop table
  * with each prop's declaring type, why a prop's type is partly a guess, its inherited layers, and the warnings and
  * errors that say its props may be incomplete. For an in-process host that answers one question about one component

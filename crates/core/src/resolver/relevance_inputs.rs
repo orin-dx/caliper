@@ -95,8 +95,12 @@ impl Resolver<'_> {
                 .unwrap_or_else(|| (from.to_owned(), name.to_owned()));
             let alias = || {
                 let (key, alias) = lookup_type_alias_module(ctx, file.as_str(), &name)?;
-                // Instantiated as the resolver reads it, so a generic alias's keys are the ones written at the use.
-                Some(if args.is_empty() {
+                // Instantiated as the resolver reads it, so a generic alias's keys are the ones written at the use. The
+                // thin fallback instantiates nothing: syntax alone does not prove what such an alias selects.
+                if ctx.thin && !args.is_empty() {
+                    return Some(Declaration::Uninstantiated);
+                }
+                Some(Declaration::Alias(Box::new(if args.is_empty() {
                     Cow::Borrowed(alias)
                 } else {
                     let declared = (file.as_path(), key.as_str());
@@ -109,11 +113,11 @@ impl Resolver<'_> {
                         ctx,
                         &mut Vec::new(),
                     ))
-                })
+                })))
             };
             lookup_interface_module(ctx, file.as_str(), &name)
                 .map(Declaration::Interface)
-                .or_else(|| alias().map(|alias| Declaration::Alias(Box::new(alias))))
+                .or_else(alias)
                 .map(|declaration| (declaration, file))
         })
     }

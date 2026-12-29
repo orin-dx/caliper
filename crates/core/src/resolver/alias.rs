@@ -14,6 +14,22 @@ use super::collected::resolve_collected_type;
 use super::primitives::union_of;
 use super::{ResolutionContext, ResolvedChain};
 
+/// The utility `alias` is, its base, its keys and the file declaring it; `None` for an alias of another form.
+fn utility_parts(
+    alias: &CollectedTypeAlias,
+) -> Option<(&'static str, &CollectedType, Option<&CollectedType>, &Utf8Path)> {
+    match alias {
+        CollectedTypeAlias::Omit { base, keys, file_path } => Some(("Omit", base, Some(keys), file_path)),
+        CollectedTypeAlias::Pick { base, keys, file_path } => Some(("Pick", base, Some(keys), file_path)),
+        CollectedTypeAlias::Partial { base, file_path } => Some(("Partial", base, None, file_path)),
+        CollectedTypeAlias::Required { base, file_path } => Some(("Required", base, None, file_path)),
+        CollectedTypeAlias::Union { .. }
+        | CollectedTypeAlias::Intersection { .. }
+        | CollectedTypeAlias::LiteralUnion { .. }
+        | CollectedTypeAlias::Passthrough { .. } => None,
+    }
+}
+
 /// Resolve a `CollectedTypeAlias` as a props chain.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_type_alias_chain(
@@ -24,6 +40,13 @@ pub(super) fn resolve_type_alias_chain(
     state: &mut ResolveState,
     depth: u8,
 ) -> ResolvedChain {
+    if let Some((utility, base, keys, file)) = utility_parts(alias)
+        && ctx.thin_at(file)
+    {
+        let args = std::iter::once(base).chain(keys).cloned().collect();
+        let written = CollectedType::Named { name: utility.into(), args };
+        return super::thin::decline_chain(CheckerForm::UtilityType, written.to_raw_string(), file, state);
+    }
     match alias {
         // Delegate to the generic CollectedType→chain resolver, which already
         // handles Named (interfaces/type aliases), Object (inline literals),
@@ -284,6 +307,11 @@ pub(super) fn resolve_base_as_chain(
     state: &mut ResolveState,
     depth: u8,
 ) -> ResolvedChain {
+    if ctx.thin_at(file_path)
+        && let Some(form) = super::thin::form_of(base)
+    {
+        return super::thin::decline_chain(form, base.to_raw_string(), file_path, state);
+    }
     match base {
         CollectedType::Named { name, args } => {
             if name.strip_prefix("React.").unwrap_or(name) == "PropsWithoutRef"

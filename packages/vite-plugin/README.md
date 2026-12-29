@@ -1,6 +1,6 @@
 # caliper-docgen-vite-plugin
 
-A Vite plugin that exposes your React components' props on a virtual module and updates it through HMR as you edit. Its props come from caliper-docgen's OXC structural resolver: unlike the CLI and the Storybook 11 addon, it does not run the TypeScript checker, keeping single-file updates around 2 ms.
+A Vite plugin that exposes your React components' props on a virtual module and updates it through HMR as you edit. Each change is published from caliper-docgen's OXC structural resolver first (single-file updates around 2 ms), then again with the props the built-in TypeScript checker gives, as `extract` and the Storybook 11 addon do. `checker: false` keeps the structural resolver alone.
 
 ```bash
 npm install --save-dev caliper-docgen-vite-plugin
@@ -36,6 +36,7 @@ const label = docgen.props[docgen.propSets[firstSetId].label]
 | `collapseInheritedProps` | `'dependencies'` | `'dependencies'` lists own, API, and body/call-site-used props while collapsing unused DOM/ARIA/style-system bulk into named layers; `'all'` also collapses project sources >30 props; `'none'` expands every inherited prop flat. |
 | `cache` | `true` | Read and write on-disk caches under `node_modules/.cache`. `false` skips disk caching; output is identical. |
 | `loadDependencies` | `true` | Resolve prop types imported from installed packages; `false` leaves them as named references. |
+| `checker` | `true` | Ask the built-in TypeScript checker for each component's props. The dev server never waits for it: its props arrive as a second `caliper-docgen:update` at the revision they refine, and `vite build` waits for it. `false` keeps the structural resolver's props alone. |
 | `injectDocgenInfo` | `false` | Assign each component's `react-docgen-typescript`-shaped `__docgenInfo` during transform (for Storybook 10 or Storybook 11 without the docgen server). |
 | `logLevel` | `'warn'` | Least severe diagnostic to log once each: `'error'`, `'warn'`, `'info'`, or `'silent'`. |
 | `onDiagnostic` |  | Callback invoked once for every diagnostic regardless of `logLevel`. |
@@ -55,7 +56,7 @@ import.meta.hot?.on(
 )
 ```
 
-A change to a `tsconfig.json`, `package.json`, or lockfile in or above `srcDirs` re-extracts everything and arrives as an ordinary update event. In `vite build --watch`, editing any file under `srcDirs` or those config files triggers a rebuild; a build fails if extraction fails.
+With the checker on, each change is followed by a second event at the same revision, carrying the checker's entries for the components the change re-resolved; apply it like any other. A change to a `tsconfig.json`, `package.json`, or lockfile in or above `srcDirs` re-extracts everything and arrives as an ordinary update event. In `vite build --watch`, editing any file under `srcDirs` or those config files triggers a rebuild; a build fails if extraction fails.
 
 ## Storybook 10 (or Storybook 11 without the docgen server)
 

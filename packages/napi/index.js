@@ -863,3 +863,4 @@ module.exports.sessionComponentAnswers = nativeBinding.sessionComponentAnswers
 module.exports.sessionComponentToon = nativeBinding.sessionComponentToon
 module.exports.sessionDocgenInfo = nativeBinding.sessionDocgenInfo
 module.exports.sessionPrefetch = nativeBinding.sessionPrefetch
+module.exports.sessionRefine = nativeBinding.sessionRefine

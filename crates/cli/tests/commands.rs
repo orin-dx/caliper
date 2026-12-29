@@ -214,7 +214,7 @@ struct Watch {
     _scratch: TempDir,
 }
 
-fn spawn_watch(src: &TempDir, quiet: bool) -> Watch {
+fn spawn_watch(src: &TempDir, quiet: bool, extra: &[&str]) -> Watch {
     let scratch = TempDir::new().unwrap();
     let (out, stdout, stderr) =
         (scratch.path().join("out.json"), scratch.path().join("stdout.log"), scratch.path().join("stderr.log"));
@@ -224,6 +224,7 @@ fn spawn_watch(src: &TempDir, quiet: bool) -> Watch {
     }
     let child = command
         .args(["watch", "--src", src.path().to_str().unwrap(), "--out", out.to_str().unwrap()])
+        .args(extra)
         .stdin(Stdio::null())
         .stdout(std::fs::File::create(&stdout).unwrap())
         .stderr(std::fs::File::create(&stderr).unwrap())
@@ -330,11 +331,11 @@ fn extract_keeps_the_checker_answer_and_a_rerun_writes_the_same_bytes() {
 #[test]
 fn watch_reports_a_change_and_writes_out_what_extract_produces() {
     let src = widget_dir();
-    let watch = spawn_watch(&src, false);
+    let watch = spawn_watch(&src, false, &["--no-checker"]);
 
     let watched = watch.edit_until_out_is_written(&src);
 
-    // `watch` is the structural resolver's, so it equals `extract` without the checker.
+    // `--no-checker` makes `watch` the structural resolver's, so it equals `extract` without the checker.
     let extracted: serde_json::Value = serde_json::from_str(&stdout_of(&run(&[
         "extract",
         "--json",
@@ -361,10 +362,51 @@ fn watch_reports_a_change_and_writes_out_what_extract_produces() {
     );
 }
 
+/// An edit to a component whose props only the checker evaluates: `watch` publishes it structurally, then with the
+/// checker's types, and the last output is the one `extract` gives for the edited files.
+#[test]
+fn watch_takes_the_checkers_types_by_default_and_ends_where_extract_does() {
+    let src = dir_with_a_computed_type();
+    let watch = spawn_watch(&src, true, &[]);
+    let widget = src.path().join("Widget.tsx");
+    let edited = "const make = () => ({ size: 1 });\nexport function Widget(props: { made: ReturnType<typeof make>; \
+                  again: ReturnType<typeof make> }) { return null; }\n";
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while !watch.out.exists() {
+        assert!(Instant::now() < deadline, "watch never wrote --out at startup");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::fs::write(&widget, edited).unwrap();
+    let extract = |extra: &[&str]| -> serde_json::Value {
+        let args = [&["extract", "--json", "--src", src.path().to_str().unwrap()][..], extra].concat();
+        serde_json::from_str(&stdout_of(&run(&args))).unwrap()
+    };
+    let (checked, structural) = (extract(&[]), extract(&["--no-checker"]));
+    assert_ne!(checked["components"], structural["components"], "the edit must be one only the checker evaluates");
+
+    let held = |written: &serde_json::Value| {
+        (written["components"].clone(), written["props"].clone(), written["propSets"].clone())
+    };
+    let mut watched = serde_json::Value::Null;
+    loop {
+        // An edit made before the watcher listens is lost, so it is repeated until the output shows it.
+        std::fs::write(&widget, edited).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        if let Ok(json) = std::fs::read_to_string(&watch.out) {
+            watched = serde_json::from_str(&json).unwrap();
+            if held(&watched) == held(&checked) {
+                break;
+            }
+        }
+        assert!(Instant::now() < deadline, "watch never published the checker's answer for the edit: {watched}");
+    }
+    assert_eq!(prop_names(&watched, "Widget"), ["again", "made"]);
+}
+
 #[test]
 fn watch_writes_out_before_any_change() {
     let src = widget_dir();
-    let watch = spawn_watch(&src, true);
+    let watch = spawn_watch(&src, true, &["--no-checker"]);
 
     let deadline = Instant::now() + Duration::from_secs(30);
     let written = loop {
@@ -389,7 +431,7 @@ fn watch_writes_out_before_any_change() {
 #[test]
 fn a_quiet_watch_still_writes_out_but_prints_nothing() {
     let src = widget_dir();
-    let watch = spawn_watch(&src, true);
+    let watch = spawn_watch(&src, true, &["--no-checker"]);
 
     watch.edit_until_out_is_written(&src);
 

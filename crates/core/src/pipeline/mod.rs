@@ -11,6 +11,7 @@ use crate::cache::DtsCache;
 use crate::resolver::ResolutionContext;
 use crate::types::*;
 
+mod checker_answers;
 mod discover;
 pub mod rdt;
 mod revision;
@@ -18,6 +19,7 @@ mod semantic_hook;
 pub mod watch;
 
 pub use crate::types::options::{CollapseInheritedProps, HtmlAttributeMode, PipelineOptions};
+pub use checker_answers::{CheckerAnswers, Refined};
 pub use revision::{ComponentAnswer, ComponentLocation};
 pub use semantic_hook::awaits_checker;
 pub use watch::{LazyStats, WatchSession};

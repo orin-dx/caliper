@@ -49,6 +49,20 @@ export type OpaqueReason =
   | { type: 'depthExceeded' }
   | { type: 'indexedAccess'; expression: string }
   | { type: 'unsupportedExpression' }
+  | { type: 'needsChecker'; form: CheckerForm }
+
+/** A form the thin structural fallback (`extract --thin-fallback`) leaves to the checker. */
+export type CheckerForm =
+  | 'generic'
+  | 'typeParameter'
+  | 'typeOf'
+  | 'keyOf'
+  | 'indexedAccess'
+  | 'conditional'
+  | 'mapped'
+  | 'utilityType'
+  | 'dependencyType'
+  | 'functionLocal'
 
 export interface FunctionParam {
   /** `null` for a destructured parameter. */

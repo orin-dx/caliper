@@ -119,6 +119,14 @@ fn erase_unbound_params<'p>(chain: &mut super::ResolvedChain, params: impl Itera
 /// call signature and of the callee, and the scope the callee writes the props type in.
 type ResultProps = (CollectedType, Utf8PathBuf, Vec<TypeName>, Vec<TypeName>, DeclarationScope);
 
+/// Whether the thin fallback declines `mapping`'s callee result: the callee, or the function its result is built in,
+/// has type parameters.
+pub(super) fn result_is_generic(mapping: &ComponentMapping, ctx: &ResolutionContext) -> bool {
+    let Some(callee) = mapping.wrapper_callee.as_ref() else { return false };
+    result_props(callee, &mapping.file_path, &DeclarationScope::default(), ctx, 0)
+        .is_some_and(|(_, _, type_params, factory_params, _)| !type_params.is_empty() || !factory_params.is_empty())
+}
+
 fn result_props(
     callee: &WrapperCallee,
     caller_file: &Utf8Path,
