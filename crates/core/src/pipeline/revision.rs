@@ -852,9 +852,12 @@ impl Revision {
             let Some((entry, resolved_diagnostics)) = take(&id) else { continue };
             // An alias of an imported component whose package isn't loaded, or a call whose result is no component,
             // has nothing to document.
+            // The thin fallback keeps a factory result whose props it declined, naming the callee in `composes`.
+            let declined = options.thin_fallback && !entry.composes.is_empty();
             if matches!(entry.detected_by, DetectionRule::ImportedMemberAlias | DetectionRule::FactoryResult)
                 && entry.props.is_empty()
                 && entry.inheritance.is_empty()
+                && !declined
             {
                 continue;
             }

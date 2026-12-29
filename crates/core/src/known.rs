@@ -46,6 +46,7 @@ pub fn push_known_opaque_diagnostic(
         OpaqueReason::DepthExceeded => "exceeded the maximum resolution depth".to_string(),
         OpaqueReason::IndexedAccess { expression } => format!("is an indexed access type ('{expression}')"),
         OpaqueReason::UnsupportedExpression => "is a type expression this tool doesn't recognize".to_string(),
+        OpaqueReason::NeedsChecker { form } => format!("is {}, which only the checker resolves", form.describe()),
     };
     diagnostics.push(Diagnostic {
         severity: DiagnosticSeverity::Info,

@@ -4,7 +4,7 @@
 //! function. A call to a function that returns anything else is not, and is not reported either.
 
 use caliper_docgen_core::pipeline::{HtmlAttributeMode, PipelineOptions, extract};
-use caliper_docgen_core::types::{DetectionRule, DiagnosticCode, ExtractionOutput};
+use caliper_docgen_core::types::{DetectionRule, DiagnosticCode, DiagnosticSeverity, ExtractionOutput};
 use camino::Utf8PathBuf;
 use tempfile::TempDir;
 
@@ -110,4 +110,41 @@ fn a_call_to_a_function_that_returns_no_component_is_neither_published_nor_repor
         .filter(|message| ["Label", "Items", "Missing"].iter().any(|name| message.contains(&format!("'{name}'"))))
         .collect();
     assert_eq!(skipped, Vec::<&str>::new());
+}
+
+#[test]
+fn the_thin_fallback_keeps_a_generic_factory_result_with_its_props_declined() {
+    let project = project();
+    let output = extract(&PipelineOptions {
+        src_dirs: vec![project.root.join("src")],
+        use_cache: false,
+        html_attributes: HtmlAttributeMode::None,
+        checker: false,
+        thin_fallback: true,
+        load_dependencies: false,
+        ..Default::default()
+    });
+    // `makePanel<T>`'s result is an instantiation, the checker's to read: kept, so a checker that runs answers it.
+    let panel = output.components.get("Panel").unwrap_or_else(|| panic!("missing: {:?}", output.components.keys()));
+    assert_eq!(panel.detected_by, DetectionRule::FactoryResult);
+    assert!(panel.props.is_empty() && panel.inheritance.is_empty(), "{panel:?}");
+    assert_eq!(panel.composes, ["makePanel"]);
+    // A non-generic factory's rendering function reads as before; a call returning no component is still no component.
+    let icon = output.components.get("IconA").unwrap_or_else(|| panic!("missing: {:?}", output.components.keys()));
+    assert_eq!(icon.props.keys().map(String::as_str).collect::<Vec<_>>(), ["name"]);
+    for name in ["Label", "Items", "Missing"] {
+        assert!(!output.components.contains_key(name), "{name}");
+    }
+    let file = project.root.join("src/use.tsx");
+    let warnings: Vec<(DiagnosticCode, String, Option<String>)> = output
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == DiagnosticSeverity::Warning && d.message.contains("built by a generic call"))
+        .map(|d| (d.code.clone(), d.message.clone(), d.file.clone()))
+        .collect();
+    let message = format!(
+        "'Panel' in '{file}' is built by a generic call, whose result the thin structural fallback leaves to the \
+         checker — its props are not listed"
+    );
+    assert_eq!(warnings, [(DiagnosticCode::OpaqueType, message, Some(file.to_string()))]);
 }

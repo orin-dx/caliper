@@ -209,6 +209,9 @@ fn to_tagged_value(pt: &PropType) -> serde_json::Value {
                 OpaqueReason::UnsupportedExpression => {
                     serde_json::json!({"type": "unsupportedExpression"})
                 }
+                OpaqueReason::NeedsChecker { form } => {
+                    serde_json::json!({"type": "needsChecker", "form": form})
+                }
             };
             serde_json::json!({"kind": "opaque", "raw": raw, "reason": reason_val})
         }
@@ -559,6 +562,7 @@ mod streaming_serialize_tests {
             OpaqueReason::DepthExceeded,
             OpaqueReason::IndexedAccess { expression: "T[\"k\"]".into() },
             OpaqueReason::UnsupportedExpression,
+            OpaqueReason::NeedsChecker { form: CheckerForm::UtilityType },
         ];
         let mut shapes = vec![
             PropType::String,
@@ -942,6 +946,7 @@ fn opaque_reason_kinds_lists_every_variant_in_declaration_order() {
             OpaqueReason::DepthExceeded => 6,
             OpaqueReason::IndexedAccess { .. } => 7,
             OpaqueReason::UnsupportedExpression => 8,
+            OpaqueReason::NeedsChecker { .. } => 9,
         }
     }
     let samples = [
@@ -954,6 +959,7 @@ fn opaque_reason_kinds_lists_every_variant_in_declaration_order() {
         OpaqueReason::DepthExceeded,
         OpaqueReason::IndexedAccess { expression: "P[\"a\"]".into() },
         OpaqueReason::UnsupportedExpression,
+        OpaqueReason::NeedsChecker { form: CheckerForm::TypeOf },
     ];
     for (index, reason) in samples.iter().enumerate() {
         assert_eq!(position(reason), index);
