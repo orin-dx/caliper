@@ -59,7 +59,7 @@ enum Command {
     /// Extract prop types and write to stdout or --out file
     Extract(ExtractArgs),
 
-    /// Watch for changes and re-extract with the structural resolver (no checker)
+    /// Watch for changes and re-extract, with the built-in TypeScript checker's answers following each change
     Watch(WatchArgs),
 
     /// Validate extraction — exits 2 if any errors, or 1 if --strict and there are warnings. For CI.
@@ -260,6 +260,12 @@ pub struct WatchArgs {
     /// included, of more than 200 props
     #[arg(long, value_enum)]
     pub collapse_inherited_props: Option<CollapseInheritedPropsArg>,
+
+    /// Do not ask the built-in TypeScript checker: the structural resolver answers alone, as it does wherever the
+    /// checker cannot. By default each change is published structurally first, then again with the checker's props for
+    /// the components it re-resolved
+    #[arg(long)]
+    pub no_checker: bool,
 }
 
 /// The options of `check`.

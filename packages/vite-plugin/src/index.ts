@@ -1,4 +1,4 @@
-import type { Plugin, ResolvedConfig, ViteDevServer, HotUpdateOptions, EnvironmentModuleNode } from 'vite'
+import type { Plugin, ResolvedConfig, ViteDevServer, HotUpdateOptions } from 'vite'
 import * as napi from 'caliper-docgen-napi'
 import type { ExtractionOutput, IncrementalUpdate, RdtComponentDoc } from 'caliper-docgen-napi'
 import { DiagnosticReporter } from './diagnostics.js'
@@ -11,6 +11,7 @@ import {
 } from './docgen-info.js'
 import { toNapiOptions, type CaliperDocgenOptions } from './options.js'
 import { canonicalPath, isInsideDir, relativizePath, resolvePath } from './paths.js'
+import { createRefiner, type ClientEnvironment } from './refine.js'
 import { relativizeDocgenInfo, relativizeOutput, relativizeUpdate } from './relativize.js'
 import { assertSchemaVersion, expandDiagnostics } from './schema.js'
 import { changeFailure, updatePayload } from './update.js'
@@ -52,6 +53,8 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
   let reporter = new DiagnosticReporter(options.logLevel ?? 'warn', console, options.onDiagnostic)
 
   const napiOptions = () => toNapiOptions(options, resolvedSrcDirs)
+  const state = () => ({ sessionId: sessionId!, latestRevision, reporter, root })
+  const { refineForBuild, refineInBackground } = createRefiner({ options, state, virtualId: RESOLVED_VIRTUAL_ID })
 
   function isSrcFile(file: string): boolean {
     const normalized = canonicalPath(resolvePath(root, file))
@@ -133,7 +136,10 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
         if (failures.length > 0) this.error(failures.join('\n'))
       }
       // A watch rebuild reuses the session; its changes arrived through watchChange.
-      if (extracted) return
+      if (extracted) {
+        await refineForBuild(this)
+        return
+      }
       try {
         const json = await napi.initializeSession(sessionId!, napiOptions())
         const output = assertSchemaVersion(JSON.parse(json) as ExtractionOutput, 'output')
@@ -143,6 +149,7 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
       } catch (error) {
         this.error(`[caliper-docgen] extraction failed: ${String(error)}`)
       }
+      await refineForBuild(this)
     },
 
     // `vite build --watch` never calls hotUpdate; Rollup reports each changed file here before rebuilding.
@@ -180,6 +187,7 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
             propSets: emitted.propSets,
             nameLists: emitted.nameLists,
           })
+          refineInBackground((server as any).environments?.client as ClientEnvironment | undefined, '')
         })
         .catch((error: unknown) => {
           console.error('[caliper-docgen] initializeSession failed:', error)
@@ -195,17 +203,7 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
 
     async hotUpdate(opts: HotUpdateOptions) {
       // Vite 6+ supplies this.environment in hotUpdate; cast avoids typing differences across patch versions.
-      const env = (this as any).environment as
-        | {
-            name: string
-            hot: { send(event: string, data?: unknown): void }
-            moduleGraph?: {
-              getModuleById(id: string): EnvironmentModuleNode | undefined
-              getModulesByFile(file: string): Set<EnvironmentModuleNode> | undefined
-              invalidateModule(mod: EnvironmentModuleNode): void
-            }
-          }
-        | undefined
+      const env = (this as any).environment as ClientEnvironment | undefined
 
       if (!env || env.name !== 'client' || !isTrackedFile(opts.file)) return
       if (initPromise) await initPromise
@@ -225,6 +223,7 @@ export function caliperDocgen(options: CaliperDocgenOptions): Plugin {
         return applied
       })
       if (!update) return
+      refineInBackground(env, relativizePath(opts.file, root))
       const docgenModules =
         options.injectDocgenInfo && env.moduleGraph
           ? invalidateDeclaringModules(env.moduleGraph, update, opts.file)

@@ -22,7 +22,7 @@
 | --- | --- | --- |
 | CLI (`extract`, `check`, `inspect`) | Built-in TypeScript checker by default (`--no-checker` for structural-only) | CI validation, docs generation, RDT/canonical/TOON export |
 | Storybook 11 addon (`caliper-docgen-storybook`) | Built-in TypeScript checker on demand with instant structural fallback (`checker: false` turns it off) | Live Controls and argTypes in Storybook 11+ |
-| Vite plugin (`caliper-docgen-vite-plugin`) & CLI `watch` | Structural-only (OXC, no checker wait) | ~2 ms HMR virtual module; Storybook 10 via `injectDocgenInfo: true` |
+| Vite plugin (`caliper-docgen-vite-plugin`) & CLI `watch` | Structural first (OXC, ~2 ms HMR), the checker's props follow; `checker: false` / `--no-checker` for structural only | HMR virtual module; Storybook 10 via `injectDocgenInfo: true` |
 
 ## A component through Caliper
 
@@ -90,7 +90,7 @@ caliper-docgen extract --src src --out docgen.json
 # Props of one component, as a table
 caliper-docgen inspect Button --src src
 
-# Re-extract on every change (structural: watch does not run the checker)
+# Re-extract on every change (structural first, then the checker's props; --no-checker skips them)
 caliper-docgen watch --src src
 
 # Fail CI on extraction errors (--strict also fails on warnings)
@@ -127,7 +127,7 @@ const buttonProps = Object.fromEntries(
 )
 ```
 
-The module updates through HMR as components change. The plugin serves the structural resolver's output: it does not run the checker. The virtual module uses the canonical format; set `injectDocgenInfo: true` to assign `__docgenInfo` in the `react-docgen-typescript` shape (for Storybook 10 or Storybook 11 without the docgen server — see the [plugin README](packages/vite-plugin/README.md)).
+The module updates through HMR as components change. The plugin publishes each change structurally, then sends the checker's props as a second update (`checker: false` keeps the structural resolver alone). The virtual module uses the canonical format; set `injectDocgenInfo: true` to assign `__docgenInfo` in the `react-docgen-typescript` shape (for Storybook 10 or Storybook 11 without the docgen server — see the [plugin README](packages/vite-plugin/README.md)).
 
 ## Storybook
 
