@@ -29,14 +29,62 @@ function isBatch(
   return Array.isArray(inputs)
 }
 
-function unsettle(result: PromiseSettledResult<DocgenPayload | undefined> | undefined): DocgenPayload | undefined {
-  if (result?.status === 'rejected') throw result.reason
-  return result?.value
+interface Waiting {
+  input: DocgenProviderInput
+  resolve(payload: DocgenPayload | undefined): void
+  reject(error: unknown): void
 }
 
 /**
- * Wraps `next` in whichever shape it has. In a batch, every input is answered concurrently and keeps its place; the
- * inputs that name no story file go to `next` in one call, so it shares its work across them as Storybook intends.
+ * Gathers what a batch hands on, the inputs that name no story file and the story inputs whose answer falls back, into
+ * one call to the next provider, sent once every story input is answered or waiting: it shares its work across them, as
+ * Storybook intends, even when the session can't start and every input falls back.
+ */
+function handOnTogether(provider: DocgenProvider, stories: number) {
+  let active = stories
+  let queue: Waiting[] = []
+  const send = async (batch: Waiting[]) => {
+    try {
+      const results = await provider(batch.map(({ input }) => input))
+      for (const [index, { resolve, reject }] of batch.entries()) {
+        const result = results[index]
+        if (result?.status === 'rejected') reject(result.reason)
+        else resolve(result?.value)
+      }
+    } catch (error) {
+      for (const { reject } of batch) reject(error)
+    }
+  }
+  const flush = () => {
+    if (active > 0 || queue.length === 0) return
+    const batch = queue
+    queue = []
+    void send(batch)
+  }
+  const handOn: SingleDocgenProvider = (input) =>
+    // oxlint-disable-next-line promise/avoid-new -- settled by the one batched call that `flush` sends
+    new Promise((resolve, reject) => {
+      queue.push({ input, resolve, reject })
+    })
+  return {
+    handOn,
+    fallBack(input: DocgenProviderInput): Promise<DocgenPayload | undefined> {
+      const payload = handOn(input)
+      active--
+      flush()
+      return payload
+    },
+    answered(): void {
+      active--
+      flush()
+    },
+    flush,
+  }
+}
+
+/**
+ * Wraps `next` in whichever shape it has. In a batch, every input is answered concurrently and keeps its place, and
+ * the inputs handed on go to `next` together.
  */
 export function bothShapes(next: DocgenProvider | SingleDocgenProvider, answer: AnswerStory): CompatibleDocgenProvider {
   return ((inputs: readonly DocgenProviderInput[] | DocgenProviderInput) => {
@@ -45,24 +93,24 @@ export function bothShapes(next: DocgenProvider | SingleDocgenProvider, answer: 
       const importPath = storyImportPath(inputs)
       return importPath ? answer(inputs, importPath, single) : single(inputs)
     }
-    const batched = next as DocgenProvider
-    const one: SingleDocgenProvider = async (input) => {
-      const [result] = await batched([input])
-      return unsettle(result)
-    }
-    const passed = inputs.filter((input) => !storyImportPath(input))
-    const handedOn = passed.length > 0 ? batched(passed) : Promise.resolve([])
-    let passedIndex = 0
-    return Promise.allSettled(
-      inputs.map((input) => {
-        const importPath = storyImportPath(input)
-        if (importPath) return answer(input, importPath, one)
-        const index = passedIndex++
-        return (async () => {
-          const results = await handedOn
-          return unsettle(results[index])
-        })()
-      }),
-    ) satisfies ReturnType<DocgenProvider>
+    const stories = inputs.map((input) => storyImportPath(input))
+    const gate = handOnTogether(next as DocgenProvider, stories.filter(Boolean).length)
+    const results = inputs.map((input, index) => {
+      const importPath = stories[index]
+      if (!importPath) return gate.handOn(input)
+      let fellBack = false
+      return (async () => {
+        try {
+          return await answer(input, importPath, (asked) => {
+            fellBack = true
+            return gate.fallBack(asked)
+          })
+        } finally {
+          if (!fellBack) gate.answered()
+        }
+      })()
+    })
+    gate.flush()
+    return Promise.allSettled(results) satisfies ReturnType<DocgenProvider>
   }) as CompatibleDocgenProvider
 }
