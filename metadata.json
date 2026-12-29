@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB1QCP5X4V2YMY3SSWH2S7B3",
+  "strategy": "manual-commit",
+  "branch": "oracle-ts71",
+  "checkpoints_count": 5,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 41814,
+    "cache_read_tokens": 2308440,
+    "output_tokens": 8624,
+    "api_call_count": 17,
+    "subagent_tokens": {
+      "input_tokens": 118,
+      "cache_creation_tokens": 126798,
+      "cache_read_tokens": 5323873,
+      "output_tokens": 21872,
+      "api_call_count": 59
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 507,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 503,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "5385e3b317b0a4df59f1272ae4ce642377d65fcb"
+  ]
+}
