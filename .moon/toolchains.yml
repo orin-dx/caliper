@@ -4,7 +4,7 @@
 # the old name moon silently ignored it, so every version declared here was
 # dead config -- which is why node/pnpm/rust versions live in `.prototools`
 # and are inherited below rather than restated.
-$schema: "https://titon.dev/schemas/toolchains.json"
+$schema: "https://titon.dev/schemas/v2/toolchains.json"
 
 node:
   versionFromPrototools: true

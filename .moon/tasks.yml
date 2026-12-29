@@ -1,5 +1,5 @@
 # https://titon.dev/docs/config/tasks
-$schema: "https://titon.dev/schemas/tasks.json"
+$schema: "https://titon.dev/schemas/v2/tasks.json"
 
 fileGroups:
   sources:
