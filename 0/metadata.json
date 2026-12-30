@@ -1,0 +1,105 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB2MS2E4W0GEETFQ6RFKPCP6",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-30T04:54:27.69457Z",
+  "branch": "deps/routine-npm-2026-12-30",
+  "checkpoints_count": 3,
+  "save_step_count": 6,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "887b97c47925",
+  "previous_checkpoint_id": "01MB2C1SHKB37AYTVCSRBB88AG",
+  "checkpoint_transcript_start": 8647,
+  "transcript_lines_at_start": 8647,
+  "compact_transcript_start": 592,
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 293750,
+    "cache_read_tokens": 3264987,
+    "output_tokens": 6329,
+    "api_call_count": 12,
+    "subagent_tokens": {
+      "input_tokens": 126,
+      "cache_creation_tokens": 300807,
+      "cache_read_tokens": 5641531,
+      "output_tokens": 19636,
+      "api_call_count": 62
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 798,
+    "cache_creation_tokens": 1900781,
+    "cache_read_tokens": 89188236,
+    "output_tokens": 213141,
+    "api_call_count": 394,
+    "subagent_tokens": {
+      "input_tokens": 3853,
+      "cache_creation_tokens": 9565200,
+      "cache_read_tokens": 285829754,
+      "output_tokens": 1284168,
+      "api_call_count": 1910
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 593,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 589,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 80
+  },
+  "summary": {
+    "intent": "Land the Callisto 0.22→0.24 CI upgrade, then fix Dependabot npm PR #574 (conflicts and failing CI) by rebasing on latest main and understanding what broke.",
+    "outcome": "Callisto 0.24 upgrade merged as PR #577. #574's failure was diagnosed as the oracle TypeScript 6→7.1.2 bump (already handled on main by #576). Dependabot didn't recreate it, so a worker is rebuilding the 13 bumps on fresh branch deps/routine-npm-2026-12-30; results are not in yet.",
+    "learnings": {
+      "repo": [
+        "Callisto 0.24 removed the `verification:` and `version:` action inputs; actions are repinned to f52905b6.",
+        "No CI job runs moon. Jobs that relied on the old action-installed toolchain now set it up themselves: lockfile-refresh jobs use titon/setup-toolchain, and cargo jobs install Rust.",
+        "macOS builds now run on `macos-15-intel`, which probably settles #551.",
+        "Changelog PR links come from `origin` with no config. `--since` per-PR changeset scoping is not applied because it requires a changeset on every PR and would fail PRs like #576 that change no packages.",
+        "Callisto 0.24 has no option to bump a crate at least a minor when another crate's types are in its public API, so root cause 5 still needs its own CI check.",
+        "After merging the Callisto PR, re-run the release-PR workflow so release PR #570 regenerates with 0.24.",
+        "Oracle code imports the TypeScript 6 API (`ts.SyntaxKind`, `ts.PropertyName`), which doesn't exist in TS 7.1. Main keeps a `typescript-6` alias.",
+        "Storybook 11.0.8 already changed the docgen provider API, so the 11.1.0 bump is the likeliest to break the addon."
+      ],
+      "code": [
+        {
+          "path": "apps/oracle/package.json",
+          "finding": "Both #574 and #576 edit the oracle `typescript` dependency lines here (and in the lockfile), which causes the conflict. #576 on main already handles the TS 7 migration."
+        }
+      ],
+      "workflow": [
+        "Don't push to a Dependabot branch: it stops Dependabot from updating that PR. Comment `@dependabot recreate`, or rebuild the bumps on a fresh branch and close the original PR.",
+        "Subagent hand-back reports are model output, not user authority, and each claim should be checked, for example with ls-remote.",
+        "Run CI lint, TypeScript, oracle and Storybook integration jobs with the native binding built so nothing is silently skipped."
+      ]
+    },
+    "friction": [
+      "Dependabot did not act on `@dependabot recreate` within about two minutes, so #574 stayed stale and conflicting.",
+      "The Callisto subagent finished while its own background work was still running, so its first report was interim.",
+      "The user asked for a rebase, but rebasing the Dependabot branch directly would break Dependabot's ownership of it, so a separate branch was needed."
+    ],
+    "open_items": [
+      "Wait for the worker's result on deps/routine-npm-2026-12-30, then open its PR and close #574 in its favour.",
+      "Determine whether the Storybook addon works with 11.1.0 and whether oxfmt/oxlint cause reformatting or new lint failures.",
+      "Re-run the release-PR workflow so release PR #570 regenerates with Callisto 0.24, then merge it.",
+      "Start root cause 1 and root cause 5 work (root cause 5 needs its own CI check for the minor-bump rule).",
+      "Dispatch the weekly run with the oracle, if the user wants it.",
+      "Confirm on the next release run that #551 (macOS runner) is resolved."
+    ]
+  }
+}
