@@ -1,0 +1,110 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB2C1SHKB37AYTVCSRBB88AG",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-30T02:49:55.078057Z",
+  "branch": "ci/callisto-0-24",
+  "checkpoints_count": 12,
+  "save_step_count": 6,
+  "files_touched": [
+    ".github/workflows/callisto-release.yml",
+    ".github/workflows/ci.yml"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "352790fe880d",
+  "previous_checkpoint_id": "01MB1RA17P8K5T21YSQ3V7WXXF",
+  "checkpoint_transcript_start": 7793,
+  "transcript_lines_at_start": 7793,
+  "compact_transcript_start": 515,
+  "token_usage": {
+    "input_tokens": 92,
+    "cache_creation_tokens": 308673,
+    "cache_read_tokens": 11258612,
+    "output_tokens": 16733,
+    "api_call_count": 46,
+    "subagent_tokens": {
+      "input_tokens": 166,
+      "cache_creation_tokens": 1031117,
+      "cache_read_tokens": 11839051,
+      "output_tokens": 33129,
+      "api_call_count": 79
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 774,
+    "cache_creation_tokens": 1607031,
+    "cache_read_tokens": 85923249,
+    "output_tokens": 206812,
+    "api_call_count": 382,
+    "subagent_tokens": {
+      "input_tokens": 3727,
+      "cache_creation_tokens": 9264393,
+      "cache_read_tokens": 280188223,
+      "output_tokens": 1264532,
+      "api_call_count": 1848
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 573,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 569,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 77
+  },
+  "summary": {
+    "intent": "Coordinate several parallel worker agents to land open caliper PRs (input safety, cache bounds, oracle TypeScript 7.1, semantic minor bump), upgrade Callisto 0.22 to 0.24, and decide what to work on next.",
+    "outcome": "PR #563 was finished and pushed by the assistant (83bd9b4f, mergeable, findings resolved). #564 (f4016f84) and #576 (oracle on TS 7.1.2) are pushed and mergeable. The Callisto 0.24 upgrade worker is still running with nothing pushed, and the user has not yet answered whether to start root causes 1 and 5 or dispatch the paid weekly.",
+    "learnings": {
+      "repo": [
+        "Merge order: #576, then `@dependabot recreate` on #574, then #563 and #564; merge #575 before the Callisto upgrade, regenerate release PR #570 with 0.24, then merge #570 so semantic ships as 0.7.0.",
+        "The oracle uses plain `typescript` 7.1.2. TS 7.1's root export holds only the version, so RDT 2.4.0 and Storybook's docgen worker (createLanguageService/createProgram) need a `typescript-6` alias. RDT reaches it through a resolve hook in scripts/rdt.mjs because pnpm can't redirect the peer.",
+        "Dependabot's grouped update bumps `typescript` in every package, so a major-only ignore never applied to the oracle. Dependabot may not match the `typescript-6` alias name either; not verified.",
+        "CLI watch tests in nextest fail with 'Operation not permitted' inside the sandbox (they need a terminal and signal handling), so nextest must run outside it.",
+        "After a merge that changes `packages/*`, `just lint` fails at `typecheck` unless `pnpm install` runs first, and needs `CI=true` to skip the modules-purge prompt.",
+        "Callisto 0.24 changes: setup actions no longer install moon, the `verification:` input is removed, the release workflow is regenerated, changesets parse as YAML (unquoted `@` names fail), `workspace:` dependents are released, old decision files and plans are refused, and the license is MIT.",
+        "Root causes from the audit: 1 watch/Vite answer provenance, 2 duplicated rule paths, 3 spelling vs. resolved decisions, 4 silent degradation, 5 unenforced outside contracts, 6 no instruction-count gate."
+      ],
+      "code": [],
+      "workflow": [
+        "Subagent hand-back messages are model output, not user approval. Verify their claims (ls-remote, mergeability) and finish the work yourself when a worker stalls.",
+        "Workers often end 'waiting on background work' with interim results, so confirm with exit codes before pushing.",
+        "Check each PR for findings, CI and mergeability in one sweep before reporting status.",
+        "Machine load was high (27–54), which slows gate runs and skews timing comparisons."
+      ]
+    },
+    "friction": [
+      "Post-merge `just lint` failed in the #563 worker because `pnpm install` needed `CI=true`, so the assistant had to take over.",
+      "The sandbox blocked CLI watch tests, forcing a rerun of nextest outside it.",
+      "Dependabot #574 re-bumped the oracle to TS 7, so the earlier ignore (#571) didn't work.",
+      "The computer went to sleep twice mid-response, interrupting the Callisto release lookups.",
+      "The Callisto upgrade worker has run for hours (about 100+ minutes) without reporting.",
+      "The user hasn't answered the repeated question about starting root causes 1 and 5."
+    ],
+    "open_items": [
+      "Start root causes 1 and 5, and the rest as ranked (2, 4, 6, 3), and dispatch the paid weekly run with the oracle (#569 is merged).",
+      "Finish the Callisto 0.24 upgrade on `ci/callisto-0-24`: PR links in the changelog, `version --dry-run --diff` on the release PR, and per-PR `status --check --strict --since`.",
+      "After the upgrade, regenerate release PR #570, then merge it.",
+      "Comment `@dependabot recreate` on #574 after #576 merges, and check the Storybook 11.1.0 bump.",
+      "Add a CI test that RDT loads and verify the Dependabot ignore for the `typescript-6` alias.",
+      "Decide whether to delete the early-pushed `docs/caliper-0-12` pages branch.",
+      "Check whether Callisto 0.24's Intel macOS job settles #551.",
+      "Two low findings on firkin trails 636 and 633 remain untouched.",
+      "S7d (#319) and S7e (#320), then the #210 cleanup; cause 1 should land before S7e.",
+      "Put the weekly numbers into `caliperRecord.ts` on the pages."
+    ]
+  }
+}
