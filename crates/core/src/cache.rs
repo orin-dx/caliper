@@ -615,9 +615,13 @@ mod tests {
         let file_path = make_temp_file(&tmp, "stable.d.ts", content.as_bytes());
         cache.insert(&file_path, content, SourceData::default());
 
-        // Rewrite with byte-identical content — mtime changes, bytes don't.
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        // Rewrite with byte-identical content and an mtime set an hour on — mtime changes, bytes don't.
+        let modified = |path: &Utf8PathBuf| std::fs::metadata(path.as_std_path()).unwrap().modified().unwrap();
+        let later = modified(&file_path) + std::time::Duration::from_secs(3600);
         std::fs::write(file_path.as_std_path(), content).unwrap();
+        let rewritten = std::fs::File::options().write(true).open(file_path.as_std_path()).unwrap();
+        rewritten.set_modified(later).expect("the filesystem sets a modification time");
+        assert_eq!(modified(&file_path), later);
 
         assert!(cache.get(&file_path, content).is_some(), "identical content must still hit regardless of mtime");
     }

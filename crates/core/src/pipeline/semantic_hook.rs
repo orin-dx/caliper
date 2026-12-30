@@ -102,7 +102,11 @@ impl Pending {
 struct AnswerCache {
     /// Raised by every [`SemanticHook::invalidate`]; an answer asked for under an earlier one is not stored.
     generation: u64,
-    answers: FxHashMap<(String, u64), Answered>,
+    /// The answer for each component, with the stamp of the file version it was asked at: one per component, so a
+    /// session's edits replace answers and never pile them up ([`AnswerCache::keep`]).
+    answers: FxHashMap<String, (u64, Answered)>,
+    /// The file version each component was last asked about: the answer to an earlier one that lands later is not kept.
+    asked: FxHashMap<String, u64>,
     /// Requests in flight under the current generation, by the same key as `answers`.
     pending: FxHashMap<(String, u64), Arc<Pending>>,
     /// The requests the checker last answered with nothing ([`Settled::Degraded`]), when, and what it said. Not an
@@ -137,14 +141,34 @@ impl AnswerCache {
 }
 
 impl AnswerCache {
-    /// `component` with each prop the one copy the kept answers share. A design system's components repeat the same
-    /// props (Chakra's about a thousand style props each), and an answer kept with its own copies held about 6.7 MiB
-    /// per Chakra component, so a session that answered a few hundred stories held gigabytes.
-    fn shared(&self, component: Arc<SemanticComponent>) -> Arc<SemanticComponent> {
-        let SemanticComponent { key, props, composes, whole } = Arc::unwrap_or_clone(component);
-        let props = props.into_iter().map(|prop| self.props.share_arc(prop)).collect();
-        Arc::new(SemanticComponent { key, props, composes, whole })
+    /// The kept answer for `key`, when it was asked at the file version `key` names.
+    fn recall(&self, key: &(String, u64)) -> Option<Answered> {
+        let (stamp, answered) = self.answers.get(&key.0)?;
+        (*stamp == key.1).then(|| answered.clone())
     }
+
+    /// Keep `answered` for `key`, in place of the answer for an earlier version of the same component: the cache holds
+    /// what is live (a component's current answer, until an edit drops them all), so it grows with the project and
+    /// not with the session. The interner lets go of the props only the replaced answer held.
+    fn keep(&mut self, (component, stamp): (String, u64), answered: &mut Answered) {
+        // An answer to a version asked about before the latest one is stale, whenever it lands: its props are not shared.
+        if self.asked.get(&component) != Some(&stamp) {
+            return;
+        }
+        answered.component = answered.component.take().map(|component| shared(&self.props, component));
+        if self.answers.insert(component, (stamp, answered.clone())).is_some() {
+            self.props.forget_unshared();
+        }
+    }
+}
+
+/// `component` with each prop the one copy the kept answers share. A design system's components repeat the same
+/// props (Chakra's about a thousand style props each), and an answer kept with its own copies held about 6.7 MiB
+/// per Chakra component, so a session that answered a few hundred stories held gigabytes.
+fn shared(interner: &PropInterner, component: Arc<SemanticComponent>) -> Arc<SemanticComponent> {
+    let SemanticComponent { key, props, composes, whole } = Arc::unwrap_or_clone(component);
+    let props = props.into_iter().map(|prop| interner.share_arc(prop)).collect();
+    Arc::new(SemanticComponent { key, props, composes, whole })
 }
 
 type Answers = Mutex<AnswerCache>;
@@ -237,6 +261,7 @@ impl SemanticHook {
         let mut cache = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
         cache.generation += 1;
         cache.answers.clear();
+        cache.asked.clear();
         cache.degraded.clear();
         cache.outage = None;
         for pending in cache.pending.values() {
@@ -306,8 +331,11 @@ impl SemanticHook {
         let mut cache = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
         let generation = cache.generation;
         if let Some(key) = key {
-            if let Some(cached) = cache.answers.get(key) {
-                return (Found::Cached(cached.clone()), generation);
+            if cache.asked.get(&key.0) != Some(&key.1) {
+                cache.asked.insert(key.0.clone(), key.1);
+            }
+            if let Some(cached) = cache.recall(key) {
+                return (Found::Cached(cached), generation);
             }
             // A request already made is joined whatever happened since: an outage or a refusal stops new requests,
             // not one the checker may still answer.
@@ -561,10 +589,7 @@ fn conclude(
     if cache.generation == generation {
         match (&mut settled, key) {
             (Settled::Unavailable(said), _) => cache.outage = Some((now(), said.clone())),
-            (Settled::Answered(answered), Some(key)) => {
-                answered.component = answered.component.take().map(|component| cache.shared(component));
-                cache.answers.insert(key, answered.clone());
-            }
+            (Settled::Answered(answered), Some(key)) => cache.keep(key, answered),
             (Settled::Degraded(said), Some(key)) => cache.hold_degraded(key, now(), said.clone()),
             (Settled::Stopped, Some(key)) => cache.hold_degraded(key, now(), vec![stopped_warning(asked)]),
             // Not an answer, nor one the checker failed to give, or one for a file with no key to keep it by.
@@ -704,8 +729,8 @@ mod tests {
     #[test]
     fn kept_answers_share_one_copy_of_an_equal_prop_until_the_cache_is_invalidated() {
         let mut cache = AnswerCache::default();
-        let first = cache.shared(component("A", &["color", "size"]));
-        let second = cache.shared(component("B", &["color", "label"]));
+        let first = shared(&cache.props, component("A", &["color", "size"]));
+        let second = shared(&cache.props, component("B", &["color", "label"]));
 
         assert!(Arc::ptr_eq(&first.props[0], &second.props[0]), "both answers hold the one `color`");
         assert!(!Arc::ptr_eq(&first.props[1], &second.props[1]));
@@ -714,13 +739,13 @@ mod tests {
 
         // What `invalidate` does to the cache: a later answer no longer reaches the props of the dropped ones.
         cache.props = PropInterner::default();
-        let third = cache.shared(component("C", &["color"]));
+        let third = shared(&cache.props, component("C", &["color"]));
         assert!(!Arc::ptr_eq(&first.props[0], &third.props[0]));
     }
 
     /// A checker that holds every request with its priority; the test answers one or reads its priority.
     #[derive(Default)]
-    struct Holding(Mutex<Vec<(String, SharedPriority, Option<Delivery>)>>);
+    struct Holding(Mutex<Vec<(String, SharedPriority, Option<Delivery>)>>, Mutex<Vec<std::sync::Weak<SemanticProp>>>);
 
     impl Holding {
         /// The key, priority now and whether it was cancelled, of every request in the order asked.
@@ -735,12 +760,18 @@ mod tests {
         }
 
         fn answer(&self, n: usize) {
+            self.answer_with(n, "label");
+        }
+
+        /// Answers request `n` with one prop called `prop`, whose copy a test can see let go ([`Holding::1`]).
+        fn answer_with(&self, n: usize, prop: &str) {
             let (key, delivery) = {
                 let mut held = self.0.lock().unwrap();
                 (held[n].0.clone(), held[n].2.take().unwrap())
             };
-            let outcome =
-                SemanticOutcome { components: vec![(*component(&key, &["label"])).clone()], ..Default::default() };
+            let answered = component(&key, &[prop]);
+            self.1.lock().unwrap().push(Arc::downgrade(&answered.props[0]));
+            let outcome = SemanticOutcome { components: vec![(*answered).clone()], ..Default::default() };
             delivery.deliver(Some(outcome));
         }
     }
@@ -888,6 +919,134 @@ mod tests {
         }
         assert_eq!(cache.degraded.len(), DEGRADED_HELD, "at twice the size the expired ones went, the fresh stayed");
         assert!((0..DEGRADED_HELD).all(|n| cache.degraded.contains_key(&key(3 * DEGRADED_HELD + n))));
+    }
+
+    /// A checker that answers every request at once with one prop of its own, named for the component, and keeps a weak
+    /// handle to each, to see which the cache lets go of.
+    #[derive(Default)]
+    struct Answering {
+        asked: Mutex<Vec<String>>,
+        props: Mutex<Vec<(String, std::sync::Weak<SemanticProp>)>>,
+    }
+
+    impl Answering {
+        fn asked_for(&self, key: &str) -> usize {
+            self.asked.lock().unwrap().iter().filter(|asked| *asked == key).count()
+        }
+
+        /// How many of the answers made for `key` are still held anywhere: only the cache holds one once the request
+        /// is done.
+        fn held(&self, key: &str) -> usize {
+            self.props.lock().unwrap().iter().filter(|(held, prop)| held == key && prop.strong_count() > 0).count()
+        }
+    }
+
+    impl SemanticProvider for Answering {
+        fn request(&self, _targets: Vec<SemanticTarget>) -> std::sync::mpsc::Receiver<SemanticOutcome> {
+            std::sync::mpsc::channel().1
+        }
+
+        fn request_at(&self, targets: Vec<SemanticTarget>, _priority: SharedPriority, delivery: Delivery) {
+            let key = targets.into_iter().next().unwrap().key;
+            self.asked.lock().unwrap().push(key.clone());
+            let answered = component(&key, &[&format!("prop_of_{key}")]);
+            self.props.lock().unwrap().push((key, Arc::downgrade(&answered.props[0])));
+            delivery.deliver(Some(SemanticOutcome { components: vec![(*answered).clone()], ..Default::default() }));
+        }
+    }
+
+    /// A hook over `Answering`, and the structural answer every request is made from.
+    fn answering_hook()
+    -> (tempfile::TempDir, Arc<Answering>, SemanticHook, ComponentAnswer, HtmlAttributeMode, CollapseContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = camino::Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+        std::fs::write(root.join("Button.tsx"), BUTTON).unwrap();
+        let options = crate::pipeline::PipelineOptions { src_dirs: vec![root], ..Default::default() };
+        let structural = crate::pipeline::WatchSession::lazy(options.clone());
+        drop(structural.initialize());
+        let answer = structural.component("Button").unwrap();
+        let checker = Arc::new(Answering::default());
+        let hook = SemanticHook::new(checker.clone(), Duration::from_secs(60));
+        (dir, checker, hook, answer, options.html_attributes, CollapseContext::of(&options))
+    }
+
+    /// A project with more components than any constant would hold is answered once: a second full pass asks the
+    /// checker nothing.
+    #[test]
+    fn a_second_pass_over_every_component_of_a_large_project_asks_nothing() {
+        let (_dir, checker, hook, answer, mode, cx) = answering_hook();
+        let pass = || {
+            for n in 0..1500 {
+                let asked = ComponentAnswer { key: format!("C{n}"), ..answer.clone() };
+                drop(hook.refine(asked, mode, cx, Priority::Interactive));
+            }
+        };
+        pass();
+        assert_eq!(checker.asked.lock().unwrap().len(), 1500);
+        pass();
+        assert_eq!(checker.asked.lock().unwrap().len(), 1500, "the second pass asked again");
+    }
+
+    /// Edits to one component replace its answer: the cache holds one however many versions were asked, and lets go
+    /// of what the others held.
+    #[test]
+    fn many_edits_to_one_component_leave_exactly_one_answer() {
+        let (_dir, checker, hook, answer, mode, cx) = answering_hook();
+        for edit in 0..50 {
+            let source =
+                format!("export function Button(props: {{ label: string; edit{edit}: string }}) {{ return null; }}");
+            std::fs::write(&answer.entry.file_path, source).unwrap();
+            drop(hook.refine(answer.clone(), mode, cx, Priority::Interactive));
+            assert_eq!(hook.answers.lock().unwrap().answers.len(), 1, "after edit {edit}");
+        }
+        assert_eq!(checker.asked_for("Button"), 50, "every version is a new question");
+        assert_eq!(checker.held("Button"), 1, "only the answer to the last version is held");
+    }
+
+    /// A change to the project frees every answer, those of removed components included.
+    #[test]
+    fn a_removed_components_answer_is_freed() {
+        let (_dir, checker, hook, answer, mode, cx) = answering_hook();
+        for key in ["Kept", "Removed"] {
+            drop(hook.refine(
+                ComponentAnswer { key: key.to_owned(), ..answer.clone() },
+                mode,
+                cx,
+                Priority::Interactive,
+            ));
+        }
+        assert_eq!((checker.held("Kept"), checker.held("Removed")), (1, 1));
+
+        hook.invalidate(SourceChange::Files(vec![answer.entry.file_path.clone()]));
+
+        assert_eq!(hook.answers.lock().unwrap().answers.len(), 0);
+        assert_eq!((checker.held("Kept"), checker.held("Removed")), (0, 0));
+    }
+
+    /// A request for an older version of a component whose newer version was asked since can answer last: its answer
+    /// is the older version's, so it is not kept over the newer one's, and what it holds is let go.
+    #[test]
+    fn an_answer_to_an_older_version_that_lands_last_is_not_kept() {
+        let (_dir, _answering, _, answer, mode, cx) = answering_hook();
+        let checker = Arc::new(Holding::default());
+        let hook = SemanticHook::new(checker.clone(), Duration::ZERO);
+        let ask = |source: &str| {
+            std::fs::write(&answer.entry.file_path, source).unwrap();
+            drop(hook.refine(answer.clone(), mode, cx, Priority::Interactive));
+        };
+        ask("export function Button(props: { v1: string }) { return null; }");
+        ask("export function Button(props: { v2: string }) { return null; }");
+        assert_eq!(checker.asked().len(), 2);
+
+        checker.answer_with(1, "from_v2");
+        checker.answer_with(0, "from_v1");
+
+        assert_eq!(hook.answers.lock().unwrap().answers.len(), 1);
+        // A kept prop is held by the answer and by the interner.
+        let held = |n: usize| checker.1.lock().unwrap()[n].strong_count();
+        assert_eq!((held(0), held(1)), (2, 0), "v2's answer is kept (it landed first), v1's is let go");
+        ask("export function Button(props: { v2: string }) { return null; }");
+        assert_eq!(checker.asked().len(), 2, "v2 is served from the cache");
     }
 
     /// A batch of 300 components while the backend cannot serve any request asks it once. While each request times out

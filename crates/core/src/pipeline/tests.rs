@@ -129,6 +129,22 @@ pub(super) fn install_stub_typescript(root: &std::path::Path) {
     }
 }
 
+/// A project directory outside the source tree, with the nearest `node_modules` above this crate linked in: a test that
+/// resolves `react` or the TypeScript lib files finds the repo's installed ones, as it would in a directory below the
+/// crate, and nothing a test writes lands in the source tree.
+fn project_tmp() -> TempDir {
+    let tmp = TempDir::new().unwrap();
+    #[cfg(unix)]
+    if let Some(modules) = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|dir| dir.join("node_modules"))
+        .find(|dir| dir.is_dir())
+    {
+        std::os::unix::fs::symlink(modules, tmp.path().join("node_modules")).unwrap();
+    }
+    tmp
+}
+
 /// Write a file into a temp dir and return its Utf8PathBuf.
 fn write_file(dir: &TempDir, name: &str, content: &str) -> Utf8PathBuf {
     let path = dir.path().join(name);
@@ -690,7 +706,7 @@ export function Button(props: ButtonProps) { return null; }
 
 #[test]
 fn full_mode_does_not_emit_components_declared_in_merged_react_types() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     write_file(&tmp, "Button.tsx", BUTTON_SOURCE);
 
     let output = extract(&full_mode_options_for(&tmp));
@@ -708,7 +724,7 @@ fn full_mode_does_not_emit_components_declared_in_merged_react_types() {
 #[test]
 fn full_mode_binds_the_element_in_inherited_react_event_handlers() {
     // `SVGProps<SVGSVGElement>` reaches `DOMAttributes<T>` through `SVGAttributes<T>`; its handlers take the element.
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "Icon.tsx",
@@ -742,11 +758,9 @@ export function Button(props: ButtonProps) { return null; }
 fn test_html_attribute_mode_full_resolves_real_button_attrs_end_to_end() {
     // Real end-to-end proof, not synthetic GlobalSourceData: Full mode should
     // actually find and parse this repo's real @types/react and merge a real
-    // ButtonHTMLAttributes field into a real component's props. Placed inside
-    // the crate dir (not a bare system tempdir) so ancestor-walking node_modules
-    // resolution reaches this repo's real, installed @types/react.
-    let manifest_dir = camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tmp = TempDir::new_in(manifest_dir).unwrap();
+    // ButtonHTMLAttributes field into a real component's props. `project_tmp` links
+    // this repo's installed node_modules in, so the resolution reaches its real @types/react.
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "Button.tsx",
@@ -803,7 +817,7 @@ export function Button(props: ButtonProps) { return null; }
 /// declares. Curated mode reads React's declarations for this lookup too.
 #[test]
 fn a_prop_beside_an_html_layer_also_has_the_elements_attribute_type_in_full_and_curated_mode() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "Legend.tsx",
@@ -861,8 +875,7 @@ export function Omitted(props: Omit<React.ComponentProps<"div">, "onTimeUpdate">
 
 #[test]
 fn test_generic_svg_attributes_extends_resolves_to_its_element_in_full_mode() {
-    let manifest_dir = camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tmp = TempDir::new_in(manifest_dir).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "Icon.tsx",
@@ -912,8 +925,7 @@ Icon.displayName = "Icon";
 
 #[test]
 fn test_unresolvable_intersection_member_records_raw_type_in_composes() {
-    let manifest_dir = camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tmp = TempDir::new_in(manifest_dir).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "Comp.tsx",
@@ -958,10 +970,9 @@ export function Comp(props: CompProps) { return null; }
 
 #[test]
 fn test_same_display_name_across_files_with_identical_stem_does_not_collide() {
-    let manifest_dir = camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"));
-    let lib_a = TempDir::new_in(manifest_dir).unwrap();
-    let lib_b = TempDir::new_in(manifest_dir).unwrap();
-    let lib_c = TempDir::new_in(manifest_dir).unwrap();
+    let lib_a = project_tmp();
+    let lib_b = project_tmp();
+    let lib_c = project_tmp();
     write_file(&lib_a, "Button.tsx", "export function Button(props: { a?: string }) { return null; }\n");
     write_file(&lib_b, "Button.tsx", "export function Button(props: { b?: string }) { return null; }\n");
     write_file(&lib_c, "Button.tsx", "export function Button(props: { c?: string }) { return null; }\n");
@@ -1015,8 +1026,7 @@ fn test_same_display_name_across_files_with_identical_stem_does_not_collide() {
 
 #[test]
 fn test_named_type_only_import_from_react_resolves_to_real_dts() {
-    let manifest_dir = camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tmp = TempDir::new_in(manifest_dir).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "Panel.tsx",
@@ -1072,8 +1082,7 @@ export function Panel(props: PanelProps) { return null; }
 
 #[test]
 fn test_namespace_import_member_access_resolves_to_real_dts() {
-    let manifest_dir = camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tmp = TempDir::new_in(manifest_dir).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "Table.tsx",
@@ -1249,8 +1258,7 @@ export function Namespaced(props: React.ComponentPropsWithoutRef<typeof MenuPrim
 
 #[test]
 fn test_native_js_global_resolves_via_real_typescript_lib_files() {
-    let manifest_dir = camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tmp = TempDir::new_in(manifest_dir).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "DatePicker.tsx",
@@ -1303,8 +1311,7 @@ export function DatePicker(props: DatePickerProps) { return null; }
 
 #[test]
 fn test_indexed_access_into_ambient_dom_interface_resolves_via_real_lib() {
-    let manifest_dir = camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tmp = TempDir::new_in(manifest_dir).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "Foo.tsx",
@@ -1349,8 +1356,7 @@ export function Foo(props: FooProps) { return null; }
 
 #[test]
 fn test_named_type_reexported_through_a_barrel_file_resolves() {
-    let manifest_dir = camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tmp = TempDir::new_in(manifest_dir).unwrap();
+    let tmp = project_tmp();
     write_file(&tmp, "types.ts", "export interface ButtonProps { label: string; }\n");
     write_file(&tmp, "index.ts", "export type { ButtonProps } from './types';\n");
     write_file(
@@ -1398,8 +1404,7 @@ export function Button(props: ButtonProps) { return null; }
 // redirected to, not just where it was written.
 #[test]
 fn test_unresolvable_named_type_reports_barrel_redirected_location() {
-    let manifest_dir = camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tmp = TempDir::new_in(manifest_dir).unwrap();
+    let tmp = project_tmp();
     write_file(&tmp, "empty.ts", "export const nothing = 1;\n");
     write_file(&tmp, "barrel.ts", "export * from './empty';\n");
     write_file(
@@ -1431,8 +1436,7 @@ export function Component(props: { value: Array<NeverDeclared> }) { return null;
 
 #[test]
 fn test_named_type_reexported_through_a_wildcard_barrel_file_resolves() {
-    let manifest_dir = camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tmp = TempDir::new_in(manifest_dir).unwrap();
+    let tmp = project_tmp();
     write_file(&tmp, "types.ts", "export interface ButtonProps { label: string; }\n");
     write_file(&tmp, "index.ts", "export * from './types';\n");
     write_file(
@@ -1494,8 +1498,7 @@ export function Button(props: ButtonProps) { return null; }
 // 2^8 = 256 calls; with it, exactly 9 (one per graph node, barrel_0..8).
 #[test]
 fn test_barrel_resolution_does_not_exponentially_blow_up_on_shared_descendants() {
-    let manifest_dir = camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tmp = TempDir::new_in(manifest_dir).unwrap();
+    let tmp = project_tmp();
 
     const DEPTH: usize = 8;
     for level in 0..DEPTH {
@@ -2124,8 +2127,7 @@ fn test_excludes_match_inside_the_source_directory_only() {
 
 #[test]
 fn test_overlapping_src_dirs_two_directories_deduplicates_without_a_duplicate_listing() {
-    let manifest_dir = camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tmp = TempDir::new_in(manifest_dir).unwrap();
+    let tmp = project_tmp();
     let components_dir = tmp.path().join("components");
     fs::create_dir(&components_dir).unwrap();
     fs::write(components_dir.join("Button.tsx"), "export function Button(props: { a?: string }) { return null; }\n")
@@ -2836,9 +2838,9 @@ fn extract_one(files: &[(&str, &str)]) -> ExtractionOutput {
     })
 }
 
-/// The project is a directory inside the crate, so `react` and `typescript` resolve from the workspace's `node_modules`.
+/// The project links the workspace's `node_modules` ([`project_tmp`]), so `react` and `typescript` resolve from it.
 fn extract_with_installed_libs(files: &[(&str, &str)]) -> ExtractionOutput {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     for (name, body) in files {
         write_file(&tmp, name, body);
     }
@@ -3496,7 +3498,7 @@ fn without_custom_conditions_a_source_only_workspace_package_does_not_resolve() 
 /// both declare intersects as in TypeScript, and a callee with no known result leaves the payload's props.
 #[test]
 fn a_wrapper_built_component_gets_the_props_its_callees_result_type_adds() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     fs::create_dir_all(tmp.path().join("core/factory")).unwrap();
     write_file(&tmp, "core/factory/factory.tsx", CALLEE_FACTORY);
     write_file(
@@ -3573,7 +3575,7 @@ export const Typed = factory<ButtonFactory>((props: ButtonProps) => <button>{pro
 
 #[test]
 fn a_polymorphic_factory_result_through_local_aliases_adds_its_props() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "factory.tsx",
@@ -3625,7 +3627,7 @@ export const Link = polymorphicFactory<LinkPayload>((props) => <a>{props.label}<
 
 #[test]
 fn a_local_alias_of_a_generic_component_factory_keeps_its_result() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "factory.tsx",
@@ -3668,7 +3670,7 @@ export const Box = polymorphic<'div', BoxProps>(_Box);
 
 #[test]
 fn a_factory_returned_through_a_local_const_keeps_its_result_props() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "Table.tsx",
@@ -3702,7 +3704,7 @@ export const TableTh = tableElement<TableThFactory>('th');
 /// declared as a const two barrels away, renamed exports included.
 #[test]
 fn an_export_star_barrel_reaches_an_exported_value() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     fs::create_dir_all(tmp.path().join("ui/button")).unwrap();
     write_file(
         &tmp,
@@ -3747,7 +3749,7 @@ export function Faint(props: React.ComponentProps<typeof GhostButton>) { return 
 /// interface the component names, and the component that declares them keeps having none.
 #[test]
 fn a_destructuring_default_applies_to_a_prop_another_component_declares() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "Button.tsx",
@@ -3784,7 +3786,7 @@ export function Cancel({ variant = "outline", size = 'md', ...rest }: Pick<React
 /// `Pick<Partial<T>, K> & Omit<T, K>` (Ark UI's), and the second member used to be dropped as a cycle.
 #[test]
 fn intersection_members_that_share_a_base_type_each_keep_its_props() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "Field.tsx",
@@ -3918,7 +3920,7 @@ export function opaque<Payload extends FactoryPayload>(ui: (props: Payload["prop
 
 #[test]
 fn an_omitted_type_argument_takes_the_parameters_default() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "dom.ts",
@@ -3961,7 +3963,7 @@ export function Input(props: InputProps) { return null; }
 
 #[test]
 fn literal_types_evaluate_as_typescript_does() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "Badge.tsx",
@@ -4004,7 +4006,7 @@ export function Badge(props: {
 
 #[test]
 fn a_conditional_alias_distributes_over_the_members_of_its_argument() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "sizes.ts",
@@ -4048,7 +4050,7 @@ export function Tag(props: {
 
 #[test]
 fn a_generic_alias_with_a_long_expansion_is_shown_by_name_with_its_arguments() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     let keys: Vec<String> = (0..80).map(|i| format!("\"k{i}\"")).collect();
     write_file(
         &tmp,
@@ -4073,7 +4075,7 @@ fn a_generic_alias_with_a_long_expansion_is_shown_by_name_with_its_arguments() {
 
 #[test]
 fn an_indexed_member_reads_through_imported_generic_ancestors_with_their_arguments_bound() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     write_file(&tmp, "base.ts", "export interface Base<T> { value?: T; tone?: \"a\" | \"b\" }\n");
     write_file(
         &tmp,
@@ -4102,7 +4104,7 @@ export function Field(props: { value: Leaf["value"]; tone: Leaf["tone"] }) { ret
 
 #[test]
 fn a_union_lists_each_member_once_however_it_was_spelled() {
-    let tmp = TempDir::new_in(camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let tmp = project_tmp();
     write_file(
         &tmp,
         "List.tsx",

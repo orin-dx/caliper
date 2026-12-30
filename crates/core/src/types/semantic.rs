@@ -103,6 +103,16 @@ impl PropInterner {
         self.share_arc(Arc::new(prop))
     }
 
+    /// Lets go of every prop that only the interner holds: those of answers dropped since they were shared. A prop an
+    /// answer or a caller still holds stays, so the shared copies are the ones kept.
+    pub(crate) fn forget_unshared(&self) {
+        let Ok(mut by_hash) = self.by_hash.lock() else { return };
+        by_hash.retain(|_, bucket| {
+            bucket.retain(|prop| Arc::strong_count(prop) > 1);
+            !bucket.is_empty()
+        });
+    }
+
     /// [`Self::share`] for a prop already behind an `Arc`, such as one another interner shared: the one copy equal to
     /// it, or `prop` itself the first time.
     pub fn share_arc(&self, prop: Arc<SemanticProp>) -> Arc<SemanticProp> {

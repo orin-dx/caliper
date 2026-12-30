@@ -9,7 +9,9 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use caliper_docgen_core::pipeline::{CollapseInheritedProps, HtmlAttributeMode, PipelineOptions, WatchSession};
-use caliper_docgen_core::types::semantic::{SemanticOutcome, SemanticProvider, SemanticTarget, SourceChange};
+use caliper_docgen_core::types::semantic::{
+    Delivery, SemanticOutcome, SemanticProvider, SemanticTarget, SharedPriority, SourceChange,
+};
 use caliper_docgen_core::types::{ComponentExport, DiagnosticCode, DiagnosticSeverity, PropType};
 use camino::Utf8PathBuf;
 
@@ -19,7 +21,8 @@ use support::{semantic_component, semantic_prop};
 const BUTTON: &str = "export function Button(props: { label: string }) { return null; }";
 const CARD: &str = "export function Card(props: { title: string }) { return null; }";
 
-/// Answers every request with `reply(target)`, after `delay`, and counts the requests.
+/// Answers every request with `reply(target)`, after `delay`, and counts the requests. A `delay` is for a test of how long
+/// a caller waits for an answer; one about what an answer that comes late does uses [`Late`], which has no clock.
 struct Fake {
     requests: AtomicUsize,
     delay: Duration,
@@ -45,6 +48,40 @@ impl SemanticProvider for Fake {
             sender.send(reply(&targets[0])).ok();
         });
         receiver
+    }
+}
+
+/// A checker that holds every request until the test calls [`Late::release`], which answers them with `reply(target)`
+/// and settles each before it returns: a late answer, with nothing to wait for but the call.
+struct Late {
+    requests: AtomicUsize,
+    reply: fn(&SemanticTarget) -> SemanticOutcome,
+    held: std::sync::Mutex<Vec<(SemanticTarget, Delivery)>>,
+}
+
+impl Late {
+    fn new(reply: fn(&SemanticTarget) -> SemanticOutcome) -> Arc<Self> {
+        Arc::new(Self { requests: AtomicUsize::new(0), reply, held: std::sync::Mutex::default() })
+    }
+    fn requests(&self) -> usize {
+        self.requests.load(Ordering::SeqCst)
+    }
+    fn release(&self) {
+        let held = std::mem::take(&mut *self.held.lock().unwrap());
+        for (target, delivery) in held {
+            delivery.deliver(Some((self.reply)(&target)));
+        }
+    }
+}
+
+impl SemanticProvider for Late {
+    fn request(&self, _: Vec<SemanticTarget>) -> Receiver<SemanticOutcome> {
+        channel().1
+    }
+
+    fn request_at(&self, mut targets: Vec<SemanticTarget>, _: SharedPriority, delivery: Delivery) {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        self.held.lock().unwrap().push((targets.remove(0), delivery));
     }
 }
 
@@ -105,7 +142,7 @@ fn project(files: &[(&str, &str)]) -> Project {
     Project { _dir: dir, root }
 }
 
-fn session(project: &Project, checker: Arc<Fake>, wait: Duration) -> WatchSession {
+fn session<T: SemanticProvider + 'static>(project: &Project, checker: Arc<T>, wait: Duration) -> WatchSession {
     let session = WatchSession::lazy(PipelineOptions { src_dirs: vec![project.root.clone()], ..Default::default() })
         .with_semantic(checker, wait);
     drop(session.initialize());
@@ -202,7 +239,7 @@ fn the_checker_is_asked_once_per_version_of_the_file() {
 #[test]
 fn a_slow_checker_leaves_the_structural_props_and_its_late_answer_serves_the_next_request() {
     let project = project(&[("Button.tsx", BUTTON)]);
-    let checker = Fake::new(Duration::from_millis(300), finds_size);
+    let checker = Late::new(finds_size);
     let session = session(&project, checker.clone(), Duration::from_millis(10));
 
     let early = session.component("Button").unwrap();
@@ -211,7 +248,7 @@ fn a_slow_checker_leaves_the_structural_props_and_its_late_answer_serves_the_nex
     assert_eq!(pending.len(), 1);
     assert!(pending[0].message.contains("has not answered yet"), "{}", pending[0].message);
 
-    std::thread::sleep(Duration::from_millis(900));
+    checker.release();
 
     assert_eq!(prop_names(&session, "Button"), ["label", "size"]);
     assert_eq!(checker.requests(), 1, "the late answer was kept, not asked for again");
@@ -511,18 +548,20 @@ fn ensure_fresh_asks_the_checker_again_after_an_imported_file_changed() {
     assert_eq!(checker.requests(), 2);
 }
 
-/// Holds every request until the test answers it.
+/// Holds every request until the test answers it, which settles it before the answer returns.
 struct Gated {
     requests: AtomicUsize,
-    held: std::sync::Mutex<Vec<std::sync::mpsc::Sender<SemanticOutcome>>>,
+    held: std::sync::Mutex<Vec<Delivery>>,
 }
 
 impl SemanticProvider for Gated {
     fn request(&self, _: Vec<SemanticTarget>) -> Receiver<SemanticOutcome> {
+        channel().1
+    }
+
+    fn request_at(&self, _: Vec<SemanticTarget>, _: SharedPriority, delivery: Delivery) {
         self.requests.fetch_add(1, Ordering::SeqCst);
-        let (sender, receiver) = channel();
-        self.held.lock().unwrap().push(sender);
-        receiver
+        self.held.lock().unwrap().push(delivery);
     }
 }
 
@@ -549,8 +588,7 @@ fn an_answer_that_arrives_after_an_edit_is_not_kept_for_the_edited_project() {
         layering: None,
     };
     let stale = types_file_outcome(&target, TYPES_ONE_PROP);
-    gated.held.lock().unwrap().pop().unwrap().send(stale).unwrap();
-    std::thread::sleep(Duration::from_millis(300));
+    gated.held.lock().unwrap().pop().unwrap().deliver(Some(stale));
 
     let _ = session.component("Button");
     assert_eq!(gated.requests.load(Ordering::SeqCst), 2, "the stale answer must not satisfy the next request");
@@ -779,15 +817,12 @@ fn messages(session: &WatchSession, key: &str) -> Vec<String> {
 #[test]
 fn a_late_answer_reports_the_warning_that_came_with_it_on_every_request_it_serves() {
     let project = project(&[("Button.tsx", BUTTON)]);
-    let session = session(
-        &project,
-        Fake::new(Duration::from_millis(300), warns_of_an_unannounced_edit),
-        Duration::from_millis(10),
-    );
+    let checker = Late::new(warns_of_an_unannounced_edit);
+    let session = session(&project, checker.clone(), Duration::from_millis(10));
 
     let early = messages(&session, "Button");
     assert!(!early.iter().any(|message| message == NOT_TOLD), "{early:?}");
-    std::thread::sleep(Duration::from_millis(900));
+    checker.release();
 
     for request in ["first", "second"] {
         let served = messages(&session, "Button");
@@ -826,14 +861,11 @@ fn a_fallback_reason_is_reported_again_when_the_cache_serves_the_component() {
 #[test]
 fn a_late_fallback_reason_is_reported_by_the_request_that_finds_it() {
     let project = project(&[("Button.tsx", BUTTON)]);
-    let session = session(
-        &project,
-        Fake::new(Duration::from_millis(300), keeps_structural_props_for_a_generic_component),
-        Duration::from_millis(10),
-    );
+    let checker = Late::new(keeps_structural_props_for_a_generic_component);
+    let session = session(&project, checker.clone(), Duration::from_millis(10));
 
     drop(messages(&session, "Button"));
-    std::thread::sleep(Duration::from_millis(900));
+    checker.release();
 
     let served = messages(&session, "Button");
     assert!(served.iter().any(|message| message.contains("could not be formed")), "{served:?}");
@@ -872,7 +904,7 @@ fn a_component_with_no_structural_props_waits_for_the_checker_past_the_short_wai
 fn a_component_with_structural_props_answers_at_the_short_wait_exactly_as_before() {
     let project = project(&[("Button.tsx", BUTTON)]);
     let structural = structural_answer(&project, "Button");
-    let checker = Fake::new(Duration::from_millis(300), finds_size);
+    let checker = Late::new(finds_size);
     let session = session(&project, checker.clone(), Duration::from_millis(10));
 
     let answer = session.component("Button").unwrap();
@@ -893,7 +925,7 @@ fn a_component_with_structural_props_answers_at_the_short_wait_exactly_as_before
 #[test]
 fn an_answer_slower_than_the_longer_wait_is_kept_with_what_the_checker_said_for_the_next_request() {
     let project = project(&[("Empty.tsx", EMPTY)]);
-    let checker = Fake::new(Duration::from_millis(300), warns_of_an_unannounced_edit);
+    let checker = Late::new(warns_of_an_unannounced_edit);
     let session = WatchSession::lazy(PipelineOptions { src_dirs: vec![project.root.clone()], ..Default::default() })
         .with_semantic(checker.clone(), Duration::from_millis(5))
         .with_semantic_wait_empty(Duration::from_millis(20));
@@ -902,7 +934,7 @@ fn an_answer_slower_than_the_longer_wait_is_kept_with_what_the_checker_said_for_
     let early = session.component("Empty").unwrap();
     assert_eq!(early.entry.props.len(), 0);
     assert!(early.diagnostics.iter().any(|d| d.message.contains("has not answered yet")), "{:?}", early.diagnostics);
-    std::thread::sleep(Duration::from_millis(900));
+    checker.release();
 
     let late = session.component("Empty").unwrap();
     assert_eq!(late.entry.props.keys().cloned().collect::<Vec<_>>(), ["label", "size"]);
@@ -1026,9 +1058,10 @@ fn an_answer_for_another_component_of_the_same_file_is_not_merged() {
     let project = project(&[("Menu.tsx", MENU)]);
     let structural = structural_session(&project, HtmlAttributeMode::Full).component("Item").unwrap().entry;
     let in_time = session(&project, Fake::new(Duration::ZERO, answers_for_menu), Duration::from_secs(5));
-    let late = session(&project, Fake::new(Duration::from_millis(200), answers_for_menu), Duration::from_millis(10));
+    let checker = Late::new(answers_for_menu);
+    let late = session(&project, checker.clone(), Duration::from_millis(10));
     drop(late.component("Item"));
-    std::thread::sleep(Duration::from_millis(700));
+    checker.release();
 
     for (path, session) in [("in time", &in_time), ("late", &late), ("cached", &in_time)] {
         let item = session.component("Item").unwrap();
@@ -1091,13 +1124,14 @@ fn the_structural_cannot_find_the_component_warning_goes_once_the_checker_answer
     assert_eq!(unresolvable(&structural), [(DiagnosticSeverity::Warning, cannot_find)]);
 
     let in_time = session(&project, Fake::new(Duration::ZERO, finds_size), Duration::from_secs(5));
+    let checker = Late::new(finds_size);
     let late = WatchSession::lazy(PipelineOptions { src_dirs: vec![project.root.clone()], ..Default::default() })
-        .with_semantic(Fake::new(Duration::from_millis(300), finds_size), Duration::from_millis(5))
+        .with_semantic(checker.clone(), Duration::from_millis(5))
         .with_semantic_wait_empty(Duration::from_millis(10));
     drop(late.initialize());
     let early = late.component("Wrapper").unwrap();
     assert_eq!(unresolvable(&early), unresolvable(&structural), "the checker has not answered: the structural answer");
-    std::thread::sleep(Duration::from_millis(900));
+    checker.release();
 
     for (path, session) in [("in time", &in_time), ("cached", &in_time), ("late", &late)] {
         let answer = session.component("Wrapper").unwrap();
