@@ -279,10 +279,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@9234c02c00f65c7b742da4f4dd8b9fdbfbb0215a # callisto@0.22.0
+      # `callisto version` refreshes pnpm-lock.yaml and Cargo.lock; the Callisto actions install no pnpm or Rust.
+      - uses: titon/setup-toolchain@c4aa12fe097d6e6170213db1e7dbe63ab1e23955 # v0.6.6
         with:
-          version: callisto@0.22.0
-          verification: require
+          auto-install: true
+          cache: false
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@f52905b688b3fc29e4751d8dd026107d6fccb56e # callisto@0.24.0
       - run: callisto status --check --strict
       - name: Preview the versioned release plan
         shell: bash
