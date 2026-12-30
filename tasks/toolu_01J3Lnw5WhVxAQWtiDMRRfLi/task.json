@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01J3Lnw5WhVxAQWtiDMRRfLi",
+  "agent_id": "a018b1266770bcb0b",
+  "subagent_type": "general-purpose",
+  "task_description": "Summarise Callisto changes since 0.14.2",
+  "token_usage": {
+    "input_tokens": 38,
+    "cache_creation_tokens": 155848,
+    "cache_read_tokens": 1877508,
+    "output_tokens": 11296,
+    "api_call_count": 19
+  },
+  "started_at": "2026-12-29T15:30:26.302054-08:00",
+  "completed_at": "2026-12-29T15:34:49.013566-08:00"
+}

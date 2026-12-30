@@ -1,0 +1,116 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB4NS0Z2NPWER70QQYEZJHV6",
+  "session_id": "4c72440d-a6e2-4bf8-9c73-6f5da1acdec2",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-30T23:50:28.900059Z",
+  "branch": "main",
+  "checkpoints_count": 24,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-sonnet-5-5",
+  "turn_id": "5ecffd3feea4",
+  "previous_checkpoint_id": "",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 396,
+    "cache_creation_tokens": 2089599,
+    "cache_read_tokens": 93352252,
+    "output_tokens": 195160,
+    "api_call_count": 198,
+    "subagent_tokens": {
+      "input_tokens": 142,
+      "cache_creation_tokens": 329524,
+      "cache_read_tokens": 7781505,
+      "output_tokens": 37859,
+      "api_call_count": 71
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1784,
+    "cache_creation_tokens": 7651730,
+    "cache_read_tokens": 391235334,
+    "output_tokens": 886612,
+    "api_call_count": 851,
+    "subagent_tokens": {
+      "input_tokens": 476,
+      "cache_creation_tokens": 1287641,
+      "cache_read_tokens": 27210123,
+      "output_tokens": 177618,
+      "api_call_count": 239
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 142,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 136,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 24
+  },
+  "summary": {
+    "intent": "Get Caliper to a v1 alpha by coordinating Entire trails and worker agents, upgrade and set up Callisto releases properly, then update and make consistent the Orin DX product pages (Caliper, Firkin, Callisto, etc.) so they are user-centered and easy to scan.",
+    "outcome": "Created six Entire trails (#153-#158) and opened draft PRs #280-#283 for the oracle and weekly stacks, with trail 154 perf and trail 158 release workers built locally. The Callisto page was updated to 0.24.0 and pushed as docs/callisto-0-24; readability and tool-specific consistency recommendations were given but not yet applied.",
+    "learnings": {
+      "repo": [
+        "Caliper repo requires planning trails before branches; commits must be GPG-signed with a Claude-Session trailer; merging is the user's job and workers must not push, open PRs or merge.",
+        "Entire auto-opens PRs when branches are pushed and linked; stacked branches must be linked with --base parent first, and PR bodies must keep the Entire marker.",
+        "Pages repo tool pages are data in apps/orin-dx/src/data/pages/<tool>.ts with entries in tools.ts, and the renderer [tool].astro fixes section order.",
+        "Callisto 0.16.0 attestation verification expects a signer workflow named callisto-release.yml, so release.yml would need renaming; unverified in source. Artifact product package must be Cargo, not npm (E304).",
+        "The Callisto release failure (run 41469894346) was an E148 snapshot-changed race in the version-pr step; later runs succeeded. No GitHub Releases exist because publish-to lacks github-release.",
+        "Callisto 0.24.0 removes [release] forge-repository (E325) and requires regenerated workflows; Firkin still sets forge-repository and pins 0.23.0, Caliper pins 0.22.0.",
+        "Oracle runs under the sandbox need `node src/oracle.ts` since tsx fails on its IPC socket (EPERM).",
+        "docs/caliper-pages contains an older Enable Entire commit whose .claude/settings.json conflicts with main."
+      ],
+      "code": [
+        {
+          "path": "apps/oracle/src/oracle-compare.ts",
+          "finding": "Function-marker rule is now (kp.optional && !cp.optional) || (kp.rest && !cp.rest), so a tool is only capped when it lost a marker; Caliper's antd and shadcn oracle reports are unchanged."
+        },
+        {
+          "path": "scripts/weekly.py",
+          "line": 7,
+          "finding": "Still repeats the incorrect claim that react-docgen reads each file alone; it actually follows imports via fsImporter."
+        },
+        {
+          "path": "apps/orin-dx/src/data/pages/toolPageStandard.test.ts",
+          "finding": "New test enforces consistent roadmap title, no version numbers in hero copy, hero line length limit, and at least one limit and roadmap item per page."
+        }
+      ],
+      "workflow": null
+    },
+    "friction": [
+      "Brain brief failed on a sandbox write-lock denial under ~/.local/share/entire/.",
+      "Sandbox denied the job tmp dir, requiring $TMPDIR for trail body files.",
+      "The teammate's Callisto report arrived truncated and had to be re-requested.",
+      "The computer went to sleep mid-response twice, interrupting the Callisto page edits.",
+      "Hook rewrites of Bash calls (rtk grep/ls) triggered classifier no-verdict and needed re-issuing.",
+      "A git branch -d failure caused cherry-picks to land on docs/caliper-pages locally, which had to be repaired with branch -f.",
+      "Machine load of 9-15 made perf measurements noisy, so only side-by-side comparisons were valid.",
+      "git fetch was blocked in the sandbox, leaving local refs possibly stale."
+    ],
+    "open_items": [
+      "Trail 154 perf branches miss the 141 ms / 275 MiB baseline (about -6% time, -5% RSS only), and perf/cache-react-augmentations was dropped.",
+      "antd recall reached 92.1%, short of the 95% target; fix/weekly-caliper-key-collisions was skipped because it needs distinct Caliper keys per component.",
+      "oracle/three-tools-report is waiting on PRs #280-#283 merging, and trails 155/156 and 157 have not started.",
+      "Trail 158 release stack is built by a worker but unreviewed and unpushed; user decisions needed on renaming release.yml to callisto-release.yml, an E148 retry, and checking the Homebrew tap tag handling.",
+      "New oracle and weekly rules are unvalidated on Mantine, Chakra and Spectrum; Spectrum's 1.09% wrong-rate is uninvestigated; needs CI weekly run.",
+      "Firkin callisto.toml needs its forge-repository fix before upgrading to Callisto 0.24.0; Caliper pin also needs bumping.",
+      "Readability, scanability and tool-specific consistency changes (Tools index three-state labels, Start here table, glossary by audience) await the user's go; READMEs for Monokl, Wisp, Michi and Lumen need reading first.",
+      "Caliper post-release page update (flip Vite/watch checker lines, roadmap, #562 facts) awaits release and user go.",
+      "Unpushed Caliper docs worktree commit 91a4debe needs a trail plan and user approval.",
+      "Dev server on port 4321 is still running in the background."
+    ]
+  }
+}
