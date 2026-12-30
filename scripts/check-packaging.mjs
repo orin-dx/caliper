@@ -21,13 +21,13 @@ const readJson = (path) => JSON.parse(readFileSync(join(root, path), 'utf8'))
 const problems = []
 
 const loader = readFileSync(join(root, 'packages/napi/index.js'), 'utf8')
-const literalPins = new Set([...loader.matchAll(/bindingPackageVersion !== '([^']+)'/g)].map((m) => m[1]))
+const literalPins = new Set([...loader.matchAll(/bindingPackageVersion\)? !== '([^']+)'/g)].map((m) => m[1]))
 for (const pin of literalPins) {
   problems.push(
     `packages/napi/index.js pins binding version ${pin} as a literal that a version bump leaves stale; run \`pnpm --filter caliper-docgen-napi build:napi\``,
   )
 }
-if (!loader.includes("bindingPackageVersion !== require('./package.json').version")) {
+if (!/bindingPackageVersion\)? !== require\('\.\/package\.json'\)\.version/.test(loader)) {
   problems.push('packages/napi/index.js does not compare the binding version with its own package.json version')
 }
 if (!loader.includes('Unsupported platform for caliper-docgen-napi:') || loader.includes('package-lock.json')) {
