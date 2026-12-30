@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01SybQjaR6qF7yGJshYCtx4Q",
+  "agent_id": "a8693ff0ff57c161b",
+  "subagent_type": "wisp:verifier",
+  "task_description": "Verify PR 578 locally",
+  "token_usage": {
+    "input_tokens": 128,
+    "cache_creation_tokens": 231640,
+    "cache_read_tokens": 6308802,
+    "output_tokens": 24657,
+    "api_call_count": 63
+  },
+  "started_at": "2026-12-30T13:14:00.609948-08:00",
+  "completed_at": "2026-12-30T13:29:30.374924-08:00"
+}

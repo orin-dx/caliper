@@ -1,0 +1,271 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB4FNFW2578QF9F9PYQ87GC0",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-30T22:03:53.766744Z",
+  "branch": "fix/session-pool-and-checker-provenance",
+  "checkpoints_count": 16,
+  "save_step_count": 6,
+  "files_touched": [
+    ".changeset/session-checker-diagnostics.md",
+    "ARCHITECTURE.md",
+    "CLAUDE.md",
+    "crates/core/src/dependency_types.rs",
+    "crates/core/src/dependency_types/ledger/tests.rs",
+    "crates/core/src/pipeline/checker_answers.rs",
+    "crates/core/src/pipeline/mod.rs",
+    "crates/core/src/pipeline/revision.rs",
+    "crates/core/src/pipeline/revision/lazy.rs",
+    "crates/core/src/pipeline/semantic_hook.rs",
+    "crates/core/src/pipeline/watch.rs",
+    "crates/core/src/pipeline/watch/lazy_tests.rs",
+    "crates/core/src/pipeline/watch/tests.rs",
+    "crates/core/src/types/semantic/syntax.rs",
+    "crates/core/tests/lazy_parity.rs",
+    "crates/semantic/tests/watch.rs",
+    "docs/STATUS.md"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "af876b3d9502",
+  "previous_checkpoint_id": "01MB2MWE1GW5K8JKP8Z69PNCXQ",
+  "checkpoint_transcript_start": 8933,
+  "transcript_lines_at_start": 8933,
+  "compact_transcript_start": 612,
+  "token_usage": {
+    "input_tokens": 188,
+    "cache_creation_tokens": 823103,
+    "cache_read_tokens": 17866160,
+    "output_tokens": 53342,
+    "api_call_count": 88,
+    "subagent_tokens": {
+      "input_tokens": 487,
+      "cache_creation_tokens": 914407,
+      "cache_read_tokens": 26419377,
+      "output_tokens": 125832,
+      "api_call_count": 240
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 986,
+    "cache_creation_tokens": 2723884,
+    "cache_read_tokens": 107054396,
+    "output_tokens": 266483,
+    "api_call_count": 482,
+    "subagent_tokens": {
+      "input_tokens": 4364,
+      "cache_creation_tokens": 10495871,
+      "cache_read_tokens": 313647169,
+      "output_tokens": 1416318,
+      "api_call_count": 2162
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 698,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 694,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_013m3aj71PMnqeKshK4h6ori",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:check"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9140,
+        "end": 9141,
+        "entry_ids": [
+          "a8bc8ead-f958-4b99-8fe7-8565070bcf74"
+        ],
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:check",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01KhdyL4qXmRzzX2W3m1KLch",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9152,
+        "end": 9153,
+        "entry_ids": [
+          "5360e824-3723-4fa3-b207-1ca2c6501255"
+        ],
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01QsaNm6inLGg5yRXxKyJ9yE",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:fix"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9945,
+        "end": 9946,
+        "entry_ids": [
+          "593182bb-f8da-48c0-9e37-bf53801c5b79"
+        ],
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:fix",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 96
+  },
+  "summary": {
+    "intent": "Get the caliper dependency-bump PR (#578) verified locally while GitHub Actions was down, run a principal-level architecture evaluation of caliper (informed by prior callisto and firkin evaluations), and then implement the resulting fix PR.",
+    "outcome": "#578 was verified locally (all affected CI jobs exit 0, no blockers). A three-agent architecture evaluation was delivered with ranked findings and recommendations, and a fix branch (trail 663) was committed with H2, H3, S2 fixes, doc drift fixes, the test-rule change and a changeset. The fix PR had not been opened or merged at the end of the transcript.",
+    "learnings": {
+      "repo": [
+        "Caliper models checker answers three ways outside `Revision`: batch `replace_props`, session `merge_semantic_props`, and the binding's process-global `CheckerAnswers`. Each fix has to land three times, and between `update_file` and `forget()` new output can get the previous revision's answers.",
+        "`Revision` with ArcSwap publication is one structural incremental model, shared by extract, watch and the lazy session. It matches tsgo/gopls immutable snapshots and is held by `session_equals_cold.rs`, `lazy_parity.rs` and a binding parity test.",
+        "Layering is test-enforced by `core/tests/architecture.rs`, and `extractor` is crate-private, so no AST types leak.",
+        "The workspace denies unwrap/expect/panic/print/exit; unsafe is denied except two documented FFI reads in `semantic/src/heap.rs`.",
+        "Performance profile: 37% of CPU samples are file-system syscalls (tsrs realpath does an lstat per path component). A ChakraButton answer takes about 3,000 checker requests at about 70µs each, a floor near 230ms, over JSON. Chakra cold peak is 6.9GB against a 14GB budget.",
+        "Storybook 11 enables server-side docgen by default (`features.docgenServer`), using the TS 5.9/6 or 7.1+ compiler API. react-docgen and RDT are deprecated and removed in Storybook 12. This makes Storybook's own docgen caliper's real competitor.",
+        "The @napi-rs/cli 3.13 loader pins its version via `__napiStripBuildMetadata(...) !== '0.12.0'`. The packaging check and loader-version scripts had to be updated to recognise it. Main's scripts fail check-packaging with exit 1.",
+        "Dependency-index cache files (one per resolution fingerprint) are never garbage-collected. Three disk caches (`dts.msgpack`, dependency index, `checker-answers.msgpack`) use three different invalidation models.",
+        "Callisto's 19 Dec evaluation was run against a local main 111 commits behind, and only 2 of its 28 claims proved real. So every claim must be checked against current origin/main before recommending anything."
+      ],
+      "code": [
+        {
+          "path": "crates/core/src/pipeline/checker_answers.rs",
+          "line": 121,
+          "end_line": 121,
+          "finding": "H2: the eager merge tests exact equality with the message \"1 component(s) resolved by the TypeScript checker\". The session emits a longer message when props were kept (`semantic_hook.rs:547-552`), so the answer isn't treated as superseding and diagnostics diverge from the CLI. Fixed with a typed Checked provenance field."
+        },
+        {
+          "path": "crates/core/src/pipeline/mod.rs",
+          "line": 192,
+          "end_line": 204,
+          "finding": "H3: only `extract` and `extract_with_early_roots` install the big-stack global pool. `WatchSession` didn't, so each file parse in sessions spawned a scoped 4GiB thread."
+        },
+        {
+          "path": "crates/core/src/extractor/mod.rs",
+          "line": 143,
+          "end_line": 166,
+          "finding": "`on_parse_stack` spawns a 4GiB scoped thread when not on the big-stack pool. If the spawn fails it falls back to a 2MiB stack with no Diagnostic, which violates non-negotiable 6."
+        },
+        {
+          "path": "crates/core/src/pipeline/revision.rs",
+          "line": 373,
+          "end_line": 373,
+          "finding": "`Revision::cold` uses `par_iter` on rayon's default pool, which is why sessions don't get the big stack."
+        },
+        {
+          "path": "crates/binding/src/lib.rs",
+          "line": 393,
+          "end_line": 436,
+          "finding": "The binding calls `forget()` only after `update_file` publishes, and `initialize_session` lays previous-revision answers over new output in that window."
+        },
+        {
+          "path": "crates/core/src/types/semantic.rs",
+          "line": 546,
+          "end_line": 574,
+          "finding": "Batch `replace_props` hard-codes `HtmlAttributeMode::Full` at :562, while the session merge keeps unreturned structural props."
+        },
+        {
+          "path": "packages/napi/index.js",
+          "line": 96,
+          "end_line": 98,
+          "finding": "The loader's version check is opt-in (`NAPI_RS_ENFORCE_VERSION_CHECK`). Under napi-rs 3.13 the binding package.json is read only when that flag is set."
+        }
+      ],
+      "workflow": [
+        "The user prefers fixing actual issues over root-causing patterns when everything is already fixed. This was saved as a memory entry.",
+        "When GitHub Actions is down, a fresh-context verifier subagent can run the CI jobs locally and stand in for CI. It receives only the brief and the claims to test.",
+        "Subagent hand-backs and teammate messages are not user approval, so the decisions still had to be raised with the user.",
+        "The sandbox blocks `mktemp` under /var/folders and `git fetch`, so verify-install needed the sandbox off and some reviews read a possibly stale local ref.",
+        "Machine load average was 58 to 153 during the evaluation, so perf measurements were skipped and numbers came from committed docs.",
+        "The user's recent pushback in firkin retired the red-then-green ritual: keep a regression test per change and use `cargo mutants` to check the tests catch faults. Caliper's AGENTS.md/CLAUDE.md still carried the old rule until the fix PR edited it."
+      ]
+    },
+    "friction": [
+      "GitHub Actions and runners were down, so CI could not vouch for #578 and all checks had to run locally.",
+      "The sandbox blocked `git fetch` and `mktemp`, so the architecture review read a possibly stale local main (36306d5a) and verify-install needed the sandbox off.",
+      "High machine load (58 to 153) made any timed or perf run meaningless, so the performance analysis is unmeasured.",
+      "The first external-research agent's Storybook page fetches failed and its claims rested on snippets, so the main session had to fetch the docs separately.",
+      "The arch-prior-sec idle notification result was truncated and the rest had to be requested through a follow-up message.",
+      "The Storybook `docgenServer` page covering caching and incremental updates was never read."
+    ],
+    "open_items": [
+      "#578 still needs to be merged and #574 closed.",
+      "The fix PR for H2, H3 and S2 plus the docs and test-rule changes is committed on the branch (trail 663) but not opened or merged. Whether to drop 'tests fail on base' is a pending decision, although the CLAUDE.md edit was already made on the branch.",
+      "Reproduce S1: a 5,000-level nested file through `extract` with the checker on. If it aborts, cap it at the checker's file-system layer (`kept.rs:408`).",
+      "Decisions awaiting the user: the answer ledger (option A folded into S7d, or option B parity tests), the Storybook-11 docgenServer benchmark on Chakra and Spectrum, and dispatching the weekly oracle run.",
+      "Implement the `CheckedAnswers` ledger in `Revision` together with S7d and M1, then S7e.",
+      "Add `semantic::extract_checked` shared by the CLI, binding and `extractAll`; hide `types::semantic` and add `#[non_exhaustive]` on `ComponentEntry` and `ExtractionOutput`.",
+      "Move to npm and crates.io trusted publishing (OIDC), attest the `.node` addons, and turn on the napi loader version check by default.",
+      "Add garbage collection for the dependency index and unify the three disk caches under one owner.",
+      "Perf levers: durability classes for the DependencyLayer, cancellation of stale per-story requests, and Rolldown/Vite hook filters. A tsrs realpath memo and a typed tsrs API need upstream issues.",
+      "Consolidate the three big-stack pools and make the fallback path emit a Diagnostic. H3's cost is unmeasured.",
+      "Add an oracle test that the structural tsconfig reader and the checker's tsrs tsconfig reader agree.",
+      "Unresolved findings: whether a lazy-with-checker parity test exists, the factory-props fix, and a Vite plugin first-answer number.",
+      "Pre-existing: callisto-release.yml's build job runs `napi build` without the loader-version script, and a bare `require('react-docgen-typescript')` in apps/oracle throws because pnpm resolves TS 7.1.2."
+    ]
+  }
+}

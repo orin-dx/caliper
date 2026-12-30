@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01LWCV9jrWssNU8e5emvo3Ur",
+  "agent_id": "a16eb53bc6adfea94",
+  "task_description": "Rebuild #574 bumps on main and diagnose",
+  "token_usage": {
+    "input_tokens": 160,
+    "cache_creation_tokens": 143355,
+    "cache_read_tokens": 7402559,
+    "output_tokens": 27875,
+    "api_call_count": 78
+  },
+  "started_at": "2026-12-29T20:36:34.467561-08:00",
+  "completed_at": "2026-12-29T20:57:20.013314-08:00"
+}

@@ -1,0 +1,67 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "01MB4FNFW2578QF9F9PYQ87GC0",
+  "strategy": "manual-commit",
+  "branch": "fix/session-pool-and-checker-provenance",
+  "checkpoints_count": 16,
+  "files_touched": [
+    ".changeset/session-checker-diagnostics.md",
+    "ARCHITECTURE.md",
+    "CLAUDE.md",
+    "crates/core/src/dependency_types.rs",
+    "crates/core/src/dependency_types/ledger/tests.rs",
+    "crates/core/src/pipeline/checker_answers.rs",
+    "crates/core/src/pipeline/mod.rs",
+    "crates/core/src/pipeline/revision.rs",
+    "crates/core/src/pipeline/revision/lazy.rs",
+    "crates/core/src/pipeline/semantic_hook.rs",
+    "crates/core/src/pipeline/watch.rs",
+    "crates/core/src/pipeline/watch/lazy_tests.rs",
+    "crates/core/src/pipeline/watch/tests.rs",
+    "crates/core/src/types/semantic/syntax.rs",
+    "crates/core/tests/lazy_parity.rs",
+    "crates/semantic/tests/watch.rs",
+    "docs/STATUS.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 188,
+    "cache_creation_tokens": 823103,
+    "cache_read_tokens": 17866160,
+    "output_tokens": 53342,
+    "api_call_count": 88,
+    "subagent_tokens": {
+      "input_tokens": 487,
+      "cache_creation_tokens": 914407,
+      "cache_read_tokens": 26419377,
+      "output_tokens": 125832,
+      "api_call_count": 240
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 698,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 694,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "185391424900c2cf0671079c38a04f5303c972d0"
+  ]
+}
