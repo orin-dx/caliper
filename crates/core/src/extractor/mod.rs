@@ -79,79 +79,263 @@ fn imports_a_value(import: &ImportDeclaration<'_>) -> bool {
 
 // ─── Entry Point ─────────────────────────────────────────────────────────────
 
-/// Maximum bracket-nesting depth a source file may contain before we refuse to parse it.
+/// The deepest [`max_nesting_depth`] a source file may have before we refuse to parse it.
 ///
-/// `oxc_parser`'s recursive-descent grammar has no depth guard for nested parenthesized
-/// types, object type literals, or conditional types — a file with ~6,000+ levels of
-/// nesting deterministically stack-overflows the parser itself (confirmed via a
-/// standalone parser-only harness). 2000 leaves a wide safety margin.
-const MAX_SOURCE_NESTING_DEPTH: usize = 2000;
+/// `oxc_parser` recurses once per level of nesting and has no depth guard, so a hostile file overflows the 2 MiB stack
+/// of a rayon worker, which aborts the process. Measured on that stack, a debug build overflows from about 500 levels
+/// of parentheses and 750 of generics or template interpolations; a release build from about 1,500 to 2,000. Real
+/// source stays under a few dozen levels: of 160,000 `.ts` files in the five corpora and their `node_modules`, the
+/// deepest generated types count 143.
+const MAX_SOURCE_NESTING_DEPTH: usize = 512;
 
 /// Maximum AST recursion depth for `ts_type_to_collected` and its mutually
-/// recursive siblings. `max_bracket_nesting_depth` bounds raw-text bracket
-/// depth as a cheap pre-parse proxy for parser stack safety, but chained
-/// conditional types (`A extends B ? C extends D ? ... : ... : ...`) add one
-/// AST level per `? :` with no brackets at all — the proxy metric undercounts
-/// exactly this shape. This counter guards the extractor's own recursion the
+/// recursive siblings. `max_nesting_depth` bounds the parser's stack before
+/// the parse; this counter guards the extractor's own recursion the
 /// same way the resolver's `depth: u8` / `MAX_DEPTH` already guards
 /// `resolve_collected_type` (see `resolver/mod.rs`), just at a higher ceiling
 /// since this walk is a single in-process AST-to-struct conversion, not
-/// cross-file resolution. `MAX_SOURCE_NESTING_DEPTH` (bracket-based) and this
+/// cross-file resolution. `MAX_SOURCE_NESTING_DEPTH` (text-based) and this
 /// constant (AST-based) are independent knobs and do not need to match.
 const MAX_TYPE_COLLECT_DEPTH: u8 = 200;
 
-/// Cheap linear scan bounding the maximum bracket-nesting depth of `source`.
+/// The stack the parse and the walk over its tree run on: reserved address space that is committed only as it is used.
 ///
-/// Only tracks a running max, not full balance — sufficient to bound recursion depth
-/// before handing the source to the real parser. Comments and string/template
-/// literals are skipped entirely rather than scanned for brackets: real .d.ts
-/// files (TypeScript's own `lib.dom.d.ts` included) ship prose JSDoc with
-/// unmatched brackets — e.g. MDN-scraped artifacts like `MISSING: RFC(5646,
-/// '...')].` — that would otherwise drive `depth` negative and, once negative
-/// enough, wrap on the next legitimate bracket. Doesn't track `${...}`
-/// interpolation inside template literals as real nesting; under-counting a
-/// rare template-literal type's internal depth is an acceptable trade-off for
-/// a crash-prevention heuristic, never causing a false rejection.
-fn max_bracket_nesting_depth(source: &str) -> usize {
-    let bytes = source.as_bytes();
-    let mut depth: usize = 0;
-    let mut max_depth: usize = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'/' if bytes.get(i + 1) == Some(&b'/') => {
-                i += 2;
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                i += 2;
-                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    i += 1;
-                }
-                i = (i + 2).min(bytes.len());
-            }
-            quote @ (b'\'' | b'"' | b'`') => {
-                i += 1;
-                while i < bytes.len() && bytes[i] != quote {
-                    i += if bytes[i] == b'\\' && i + 1 < bytes.len() { 2 } else { 1 };
-                }
-                i = (i + 1).min(bytes.len());
-            }
-            b'(' | b'{' | b'[' => {
-                depth += 1;
-                max_depth = max_depth.max(depth);
-                i += 1;
-            }
-            b')' | b'}' | b']' => {
-                depth = depth.saturating_sub(1);
-                i += 1;
-            }
-            _ => i += 1,
+/// `oxc_parser` and the walk over its tree recurse once per level of nesting, and a chain with no nesting for
+/// [`max_nesting_depth`] to count (`a.b.c.…`, `1 + 1 + …`, `x => x => …`) is as deep as it is long. On the 2 MiB of a
+/// rayon or tokio worker, a release build aborts the process from about 5,000 links of an arrow, a `new` or a JSX tag,
+/// and from about 30,000 of the others. The densest chain a source of `MAX_SOURCE_BYTES` (8 MiB) can hold is two
+/// million links of `x = `, which aborts on 1 GiB and parses on 4 GiB; every kind parses at twice that size
+/// (`guard_tests::every_chain_at_twice_the_size_cap_parses`), so the stack has at least a factor of two to spare, in a
+/// release build. A debug build's frames are several times larger, and it relies on the count's limit.
+#[cfg(target_pointer_width = "64")]
+const PARSE_STACK_BYTES: usize = 4 << 30;
+#[cfg(not(target_pointer_width = "64"))]
+const PARSE_STACK_BYTES: usize = 256 << 20;
+
+thread_local! {
+    /// Set on the threads of a pool built by [`big_stack_pool`]: their stack is [`PARSE_STACK_BYTES`].
+    static ON_BIG_STACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A rayon pool builder whose threads have [`PARSE_STACK_BYTES`] of stack and are known to [`on_parse_stack`].
+pub(crate) fn big_stack_pool() -> rayon::ThreadPoolBuilder {
+    rayon::ThreadPoolBuilder::new().stack_size(PARSE_STACK_BYTES).start_handler(|_| ON_BIG_STACK.set(true))
+}
+
+/// Makes rayon's global pool one of [`big_stack_pool`] if nothing has used it yet, so that a run's own fan-out is the
+/// thread that parses, and [`on_parse_stack`] runs in place on it. A host that set the pool up first keeps its pool,
+/// and the parse then goes to a thread of its own.
+pub(crate) fn use_big_stack_global_pool() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // An error means the pool exists; it is the host's.
+        big_stack_pool().thread_name(|index| format!("caliper-worker-{index}")).build_global().ok();
+    });
+}
+
+/// Runs `work` on a thread with [`PARSE_STACK_BYTES`] of stack, and in place where it already is on one: a pool thread
+/// of [`big_stack_pool`], so the cold run, which fans out inside the parse pool, pays nothing per file. A plain thread
+/// hands `work` to the parse pool and waits (microseconds, and not on the hot path). A thread of another rayon pool
+/// must not wait on a pool, since that wait steals the pool's jobs and can deadlock the lock its own thread holds, so
+/// it gets a thread of its own. Where no such thread can be made (an address-space limit) `work` runs in place, and
+/// the count's limit is the only bound. A panic in `work` is raised again here, for `contain_panic`.
+pub(crate) fn on_parse_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
+    if ON_BIG_STACK.get() {
+        return work();
+    }
+    if rayon::current_thread_index().is_none() {
+        let pool =
+            POOL.get_or_init(|| big_stack_pool().thread_name(|index| format!("caliper-parse-{index}")).build().ok());
+        if let Some(pool) = pool {
+            return pool.install(work);
         }
     }
-    max_depth
+    let work = std::sync::Mutex::new(Some(work));
+    let take = || work.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    let done = std::thread::scope(|scope| {
+        let spawned =
+            std::thread::Builder::new().stack_size(PARSE_STACK_BYTES).spawn_scoped(scope, || take().map(|work| work()));
+        match spawned.map(std::thread::ScopedJoinHandle::join) {
+            Ok(Ok(done)) => done,
+            Ok(Err(panic)) => std::panic::resume_unwind(panic),
+            Err(_) => None,
+        }
+    });
+    match done.or_else(|| take().map(|work| work())) {
+        Some(done) => done,
+        // The work is run by one of the two; this is not reached.
+        None => std::panic::resume_unwind(Box::new("the parse work was taken and not run")),
+    }
+}
+
+/// A linear scan bounding how deep the parser recurses on `source`, stopping once the count passes
+/// [`MAX_SOURCE_NESTING_DEPTH`]: the unclosed `(`, `[` and `{` (a template's `${` counts twice), the `<` of generics
+/// that no `>` has closed, the `?` of conditionals, and a run of unary operators (`!`, `-`, `typeof`, ...), which is
+/// also how a postfix `!` chain reads.
+///
+/// The text of comments, strings and templates is skipped, as is all of a line after an unmatched quote (JSX text,
+/// a regular expression), so minified code held in a string does not add up, while the code of a template's `${}` is
+/// counted. A regular expression that hides a quote or a bracket can still misread the rest of its line; the parse
+/// stack, not this count, is what holds a file that gets past it. Angles end at the `;` of their statement and
+/// conditionals at a `,` or `;`, which keeps the comparisons and optional members of an ordinary file from adding up,
+/// and a closer ends what was opened inside its bracket; stray closers close nothing.
+fn max_nesting_depth(source: &str) -> usize {
+    /// What a bracket's closer restores: the depth before it, and the angles and conditionals of the code around it.
+    struct Open {
+        depth: usize,
+        angles: usize,
+        conds: usize,
+    }
+
+    let bytes = source.as_bytes();
+    let mut open: Vec<Open> = Vec::new();
+    // `open.len()` of each `${` that has not been closed: the `}` that closes it goes back to the template's text.
+    let mut interpolations: Vec<usize> = Vec::new();
+    let mut in_template = false;
+    let (mut depth, mut angles, mut conds, mut unary_run, mut deepest) = (0, 0, 0, 0, 0);
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if in_template {
+            match byte {
+                b'\\' => i += 2,
+                b'`' => {
+                    in_template = false;
+                    i += 1;
+                }
+                b'$' if bytes.get(i + 1) == Some(&b'{') => {
+                    open.push(Open { depth, angles, conds });
+                    interpolations.push(open.len());
+                    depth += 2;
+                    (angles, conds) = (0, 0);
+                    in_template = false;
+                    i += 2;
+                    deepest = deepest.max(depth);
+                }
+                _ => i += 1,
+            }
+            continue;
+        }
+        if byte.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$') {
+                i += 1;
+            }
+            let operator = matches!(
+                &bytes[start..i],
+                b"typeof" | b"void" | b"delete" | b"await" | b"keyof" | b"readonly" | b"unique"
+            );
+            unary_run = if operator { unary_run + 1 } else { 0 };
+        } else {
+            match byte {
+                b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                    while i < bytes.len() && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                    continue;
+                }
+                b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                    i += 2;
+                    while i < bytes.len() && !(bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/')) {
+                        i += 1;
+                    }
+                    i += 2;
+                    continue;
+                }
+                // A string ends at its quote, or at the end of the line: it cannot run on, so a stray apostrophe
+                // (JSX text, a regular expression) costs the rest of its line and no more.
+                b'\'' | b'"' => {
+                    unary_run = 0;
+                    i += 1;
+                    while i < bytes.len() && bytes[i] != byte && bytes[i] != b'\n' {
+                        i += if bytes[i] == b'\\' { 2 } else { 1 };
+                    }
+                    i += 1;
+                    continue;
+                }
+                b'`' => {
+                    unary_run = 0;
+                    in_template = true;
+                    i += 1;
+                    continue;
+                }
+                b'!' | b'~' | b'+' | b'-' => unary_run += 1,
+                b'(' | b'[' | b'{' => {
+                    unary_run = 0;
+                    open.push(Open { depth, angles, conds });
+                    depth += 1;
+                    (angles, conds) = (0, 0);
+                }
+                b')' | b']' | b'}' => {
+                    unary_run = 0;
+                    let closed = open.len();
+                    if let Some(enclosing) = open.pop() {
+                        (depth, angles, conds) = (enclosing.depth, enclosing.angles, enclosing.conds);
+                    }
+                    if byte == b'}' && interpolations.last() == Some(&closed) {
+                        interpolations.pop();
+                        in_template = true;
+                    }
+                    while interpolations.last().is_some_and(|&at| at > open.len()) {
+                        interpolations.pop();
+                    }
+                }
+                b'<' => {
+                    unary_run = 0;
+                    angles += 1;
+                    depth += 1;
+                }
+                // The `>` of an arrow closes nothing.
+                b'>' => {
+                    unary_run = 0;
+                    if angles > 0 && i > 0 && bytes[i - 1] != b'=' {
+                        angles -= 1;
+                        depth -= 1;
+                    }
+                }
+                b';' => {
+                    unary_run = 0;
+                    depth -= angles + conds;
+                    (angles, conds) = (0, 0);
+                }
+                b',' => {
+                    unary_run = 0;
+                    depth -= conds;
+                    conds = 0;
+                }
+                b'?' => {
+                    unary_run = 0;
+                    if opens_conditional(bytes, i) {
+                        conds += 1;
+                        depth += 1;
+                    }
+                }
+                _ => unary_run = 0,
+            }
+            i += 1;
+        }
+        deepest = deepest.max(depth + unary_run);
+        if deepest > MAX_SOURCE_NESTING_DEPTH {
+            break;
+        }
+    }
+    deepest
+}
+
+/// Whether the `?` at `at` is a conditional's, not `??`, `?.`, or the mark of an optional member or parameter (`a?:`,
+/// `a?,`, `(a?)`).
+fn opens_conditional(bytes: &[u8], at: usize) -> bool {
+    let next = bytes.get(at + 1).copied();
+    let marks_optional = matches!(
+        bytes[at + 1..].iter().copied().find(|byte| !byte.is_ascii_whitespace()),
+        Some(b':' | b',' | b')' | b']' | b';' | b'=')
+    );
+    !(at > 0 && bytes[at - 1] == b'?' || matches!(next, Some(b'?' | b'.')) || marks_optional)
 }
 
 /// Whether `path` names a TypeScript source: the one list that source discovery and dependency loading both use.
@@ -168,18 +352,24 @@ pub(crate) fn is_typescript(path: &std::path::Path) -> bool {
 /// are reported via `SourceData::diagnostics` rather than failing silently or
 /// letting the parser overrun the stack.
 pub fn parse_file(path: &Utf8Path, source: &str) -> SourceData {
-    let observed_depth = max_bracket_nesting_depth(source);
-    if observed_depth > MAX_SOURCE_NESTING_DEPTH {
+    on_parse_stack(|| parse_guarded(path, source))
+}
+
+fn parse_guarded(path: &Utf8Path, source: &str) -> SourceData {
+    if max_nesting_depth(source) > MAX_SOURCE_NESTING_DEPTH {
         let mut data = SourceData::default();
         data.diagnostics.push(Diagnostic {
             severity: DiagnosticSeverity::Error,
             message: format!(
-                "File exceeds maximum type nesting depth ({observed_depth} > {MAX_SOURCE_NESTING_DEPTH}), skipped to avoid parser stack overflow"
+                "File nests deeper than {MAX_SOURCE_NESTING_DEPTH} levels, skipped to avoid parser stack overflow"
             ),
             file: Some(path.to_string()),
             line: None,
             column: None,
-            help: Some("Reduce nested parenthesized/object/conditional types in this file.".into()),
+            help: Some(
+                "Reduce the nesting of brackets, generics, conditionals, template literals and operators in this file."
+                    .into(),
+            ),
             code: DiagnosticCode::ExcessiveNesting,
             affects: Vec::new(),
         });
@@ -1556,6 +1746,9 @@ fn line_and_column(source: &str, offset: u32) -> (u32, u32) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod guard_tests;
 
 #[cfg(test)]
 mod scope_tests;

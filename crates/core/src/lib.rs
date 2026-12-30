@@ -7,6 +7,7 @@
 #![deny(missing_docs)]
 #![deny(missing_debug_implementations)]
 
+pub(crate) mod bounded_read;
 pub(crate) mod cache;
 pub mod canonical_path;
 pub(crate) mod dependency_types;

@@ -474,7 +474,10 @@ impl Revision {
         named_types.remove_file(changed);
         file_diagnostics.remove(changed);
 
-        let read = match std::fs::read_to_string(changed) {
+        let read = match crate::bounded_read::read_regular_text(
+            changed.as_std_path(),
+            crate::bounded_read::MAX_SOURCE_BYTES,
+        ) {
             Ok(source) => Some((source, None)),
             // Deleted: its declarations and diagnostics leave with it.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -1040,10 +1043,11 @@ impl DiagnosticSet {
 /// Read and parse one source file, through the parse cache for `.d.ts`.
 fn parse_source_file(path: &Utf8Path, cache: &DtsCache) -> (SourceData, Option<Diagnostic>) {
     let is_dts = path.as_str().ends_with(".d.ts");
-    let (source, io_diag) = match std::fs::read_to_string(path) {
-        Ok(s) => (s, None),
-        Err(e) => (String::new(), Some(Diagnostic::io_read_error(path, &e))),
-    };
+    let (source, io_diag) =
+        match crate::bounded_read::read_regular_text(path.as_std_path(), crate::bounded_read::MAX_SOURCE_BYTES) {
+            Ok(s) => (s, None),
+            Err(e) => (String::new(), Some(Diagnostic::io_read_error(path, &e))),
+        };
     if is_dts && let Some(cached) = cache.get(path, &source) {
         return (cached, io_diag);
     }

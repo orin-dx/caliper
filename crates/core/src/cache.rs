@@ -227,23 +227,17 @@ impl DtsCache {
     fn try_load(dir: &Utf8Path) -> Result<DashMap<CacheKey, SourceData>, LoadFailure> {
         use serde::Deserialize as _;
 
-        // Checked before reading, so a cache file that isn't ours (or a corrupt one) can't make a run allocate it all.
-        let path = dir.join(DATA_FILE);
-        if let Ok(meta) = std::fs::metadata(path.as_std_path())
-            && meta.len() > MAX_CACHE_FILE_BYTES
-        {
-            return Err(LoadFailure::Unreadable(format!(
-                "it is {} bytes, over the {MAX_CACHE_FILE_BYTES}-byte limit",
-                meta.len()
-            )));
-        }
-        let bytes = match std::fs::read(path.as_std_path()) {
-            Ok(bytes) => bytes,
-            Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
-                return Err(LoadFailure::Absent);
-            }
-            Err(error) => return Err(LoadFailure::Unreadable(error.to_string())),
-        };
+        // A file that isn't ours, or a corrupt one, can't make a run allocate it all, and a link to a device is not read.
+        let bytes =
+            match crate::bounded_read::read_regular_file(dir.join(DATA_FILE).as_std_path(), MAX_CACHE_FILE_BYTES) {
+                Ok(bytes) => bytes,
+                Err(error)
+                    if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) =>
+                {
+                    return Err(LoadFailure::Absent);
+                }
+                Err(error) => return Err(LoadFailure::Unreadable(error.to_string())),
+            };
         let mut decoder = rmp_serde::Deserializer::new(bytes.as_slice());
         // A header that doesn't decode is a payload from an older layout; that is a different build too.
         match CacheHeader::deserialize(&mut decoder) {
@@ -363,20 +357,20 @@ impl DtsCache {
     }
 }
 
-/// Write via temp file + rename so readers never see a partial file. The temp name is unique per process and call:
-/// processes sharing a cache dir (CLI + Vite plugin, parallel tests) would otherwise clobber each other's temp file.
+/// Write via a temp file and a rename so readers never see a partial file. The temp file is created exclusively under a
+/// random name, so a link planted at a guessable name is not written through, and processes sharing a cache dir (CLI +
+/// Vite plugin, parallel tests) do not clobber each other's. It is removed on any error.
 fn write_atomic(dir: &Utf8Path, name: &str, bytes: &[u8]) -> Result<(), String> {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp_path = dir.join(format!("{name}.{}.{seq}.tmp", std::process::id()));
-    let final_path = dir.join(name);
+    use std::io::Write as _;
 
-    let result = std::fs::write(tmp_path.as_std_path(), bytes)
-        .and_then(|()| std::fs::rename(tmp_path.as_std_path(), final_path.as_std_path()));
-    if result.is_err() {
-        std::fs::remove_file(tmp_path.as_std_path()).ok();
-    }
-    result.map_err(|e| e.to_string())
+    let mut temp = tempfile::Builder::new()
+        .prefix(&format!(".{name}."))
+        .suffix(".tmp")
+        .tempfile_in(dir.as_std_path())
+        .map_err(|e| e.to_string())?;
+    temp.write_all(bytes).map_err(|e| e.to_string())?;
+    temp.persist(dir.join(name).as_std_path()).map_err(|e| e.error.to_string())?;
+    Ok(())
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -547,6 +541,52 @@ mod tests {
             "{}",
             diagnostic.message
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_file_that_is_a_link_to_a_device_is_reported_without_being_read() {
+        let (cache_dir, file, content) = saved_cache("device");
+        let data = cache_dir.join(DATA_FILE);
+        std::fs::remove_file(data.as_std_path()).unwrap();
+        // `/dev/null` reads as empty; the same link to `/dev/zero` would be read until memory ran out.
+        std::os::unix::fs::symlink("/dev/null", data.as_std_path()).unwrap();
+
+        let cache = DtsCache::load_from_disk(Some(&cache_dir));
+
+        assert!(cache.get(&file, content).is_none());
+        let diagnostic = cache.load_diagnostic().expect("a diagnostic");
+        assert!(diagnostic.message.ends_with("not a regular file"), "{}", diagnostic.message);
+    }
+
+    #[test]
+    fn a_save_that_cannot_replace_its_target_leaves_no_temp_file() {
+        let dir = temp_dir("blocked");
+        // A directory cannot be renamed over.
+        std::fs::create_dir(dir.join(DATA_FILE).as_std_path()).unwrap();
+
+        assert!(write_atomic(&dir, DATA_FILE, b"payload").is_err());
+
+        let names: Vec<_> = std::fs::read_dir(dir.as_std_path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, [std::ffi::OsString::from(DATA_FILE)]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_does_not_write_through_a_link_planted_at_a_guessable_temp_name() {
+        let dir = temp_dir("planted");
+        let victim = dir.join("victim");
+        std::fs::write(victim.as_std_path(), "untouched").unwrap();
+        // The old temp names were `{name}.{pid}.{sequence}.tmp`, with the sequence counting up from 0 in the process.
+        for sequence in 0..256 {
+            let name = format!("{DATA_FILE}.{}.{sequence}.tmp", std::process::id());
+            std::os::unix::fs::symlink(victim.as_std_path(), dir.join(name).as_std_path()).unwrap();
+        }
+
+        write_atomic(&dir, DATA_FILE, b"payload").unwrap();
+
+        assert_eq!(std::fs::read_to_string(victim.as_std_path()).unwrap(), "untouched");
+        assert_eq!(std::fs::read(dir.join(DATA_FILE).as_std_path()).unwrap(), b"payload");
     }
 
     #[test]
