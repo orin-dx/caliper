@@ -20,7 +20,7 @@ pub mod watch;
 
 pub use crate::types::options::{CollapseInheritedProps, HtmlAttributeMode, PipelineOptions};
 pub use checker_answers::{CheckerAnswers, Refined};
-pub use revision::{ComponentAnswer, ComponentLocation};
+pub use revision::{Checked, ComponentAnswer, ComponentLocation};
 pub use semantic_hook::awaits_checker;
 pub use watch::{LazyStats, WatchSession};
 

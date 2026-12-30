@@ -2115,3 +2115,14 @@ fn a_recorded_content_hash_ends_once_the_modification_time_is_old_enough_to_tell
         Some(vec!["c".to_owned()])
     );
 }
+
+/// A session's cold pass fans out on rayon's global pool, as `extract`'s does; that pool must be the big-stack one, or
+/// every file parsed in a Storybook, Vite or watch session spawns a 4 GiB thread of its own. nextest runs each test in
+/// its own process, so no other test has set the global pool up first.
+#[test]
+fn a_session_parses_on_the_big_stack_pool() {
+    let session = WatchSession::new(PipelineOptions::default());
+    let name = rayon::join(|| std::thread::current().name().map(str::to_owned), || ()).0;
+    drop(session);
+    assert!(name.as_deref().is_some_and(|name| name.starts_with("caliper-worker-")), "got {name:?}");
+}

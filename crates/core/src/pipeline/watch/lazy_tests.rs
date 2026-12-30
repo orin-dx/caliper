@@ -106,7 +106,8 @@ fn assert_matches_batch(session: &WatchSession, options: &PipelineOptions) {
             .filter(|d| d.affects.contains(key))
             .map(|d| Diagnostic { affects: vec![key.clone()], ..d.clone() })
             .collect();
-        let expected = ComponentAnswer { key: key.clone(), entry: batch.components[key].clone(), diagnostics };
+        let expected =
+            ComponentAnswer { key: key.clone(), entry: batch.components[key].clone(), diagnostics, checked: None };
         assert_eq!(answer, Some(expected), "{key}");
     }
 }

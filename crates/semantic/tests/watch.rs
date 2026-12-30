@@ -168,7 +168,7 @@ fn session(project: &Project, checker: Arc<OnDemand>) -> WatchSession {
 }
 
 fn by_checker(answer: &ComponentAnswer) -> bool {
-    answer.diagnostics.iter().any(|d| d.message.contains("resolved by the TypeScript checker"))
+    answer.checked.is_some()
 }
 
 /// Through the session a Storybook addon runs: each edit applied with `update_file` reaches the checker, so no answer

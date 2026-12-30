@@ -2194,3 +2194,18 @@ fn a_session_over_files_that_go_unreadable_answers_as_a_fresh_one_over_what_it_c
     }
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
 }
+
+/// A dependency declaration file over the source size cap is refused and reported as unreadable, as a project file
+/// is, rather than read whole into memory.
+#[test]
+fn a_dependency_file_over_the_size_cap_is_reported_not_read() {
+    let (_tmp, root) = project(SOLO);
+    let props = root.join("node_modules/solo-kit/props.d.ts");
+    let over = usize::try_from(crate::bounded_read::MAX_SOURCE_BYTES).unwrap() + 1;
+    std::fs::write(&props, " ".repeat(over)).unwrap();
+    let demands =
+        vec![Demand { from: root.join("src/Card.tsx"), specifier: "solo-kit".into(), name: "SoloProps".into() }];
+
+    let layer = load(demands, &options(&root), None);
+    assert_eq!(reported(&layer), [Some(props.to_string())]);
+}

@@ -765,7 +765,7 @@ impl Loader<'_> {
             *self.reads.entry(PathKey::from(file)).or_default() += 1;
             std::thread::sleep(self.read_pause);
         }
-        let read = std::fs::read_to_string(file);
+        let read = crate::bounded_read::read_regular_text(file.as_std_path(), crate::bounded_read::MAX_SOURCE_BYTES);
         #[cfg(test)]
         let read = match tests::read_fault(file) {
             true => Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),

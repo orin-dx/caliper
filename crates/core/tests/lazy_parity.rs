@@ -100,6 +100,7 @@ fn assert_parity(options: &PipelineOptions, label: &str) {
             key: key.clone(),
             entry: batch.components[key].clone(),
             diagnostics: batch_diagnostics(&batch, key),
+            checked: None,
         };
         assert_same(&format!("{label}: {key}"), answer, expected);
     }
@@ -114,6 +115,7 @@ fn assert_parity(options: &PipelineOptions, label: &str) {
             key: key.clone(),
             entry: batch.components[key].clone(),
             diagnostics: batch_diagnostics(&batch, key),
+            checked: None,
         };
         assert_same(&format!("{label}: {key}, asked one at a time in reverse"), sequential.component(key), expected);
     }
@@ -125,6 +127,7 @@ fn assert_parity(options: &PipelineOptions, label: &str) {
             key: key.clone(),
             entry: batch.components[key].clone(),
             diagnostics: batch_diagnostics(&batch, key),
+            checked: None,
         };
         assert_same(&format!("{label}: {key}, asked one at a time in order"), forward.component(key), expected);
     }

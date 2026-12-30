@@ -112,16 +112,10 @@ impl CheckerAnswers {
         let mut merged = output.clone();
         // A structural diagnostic about how the props' types were read goes once the checker has read them, as the
         // whole-project merge drops it.
-        // Only a component the checker returned supersedes anything: its answer says so in its provenance note.
+        // Only a component the checker resolved supersedes anything, and as its own answer's merge decided.
         let superseding: Vec<Superseding<'_>> = answered
             .iter()
-            .filter(|(_, answer)| {
-                answer.diagnostics.iter().any(|diagnostic| {
-                    diagnostic.code == DiagnosticCode::SemanticBackend
-                        && diagnostic.message == "1 component(s) resolved by the TypeScript checker"
-                })
-            })
-            .map(|(key, answer)| Superseding::new(key, &answer.entry, false))
+            .filter_map(|(key, answer)| Some(Superseding::new(key, &answer.entry, answer.checked?.structural_left)))
             .collect();
         drop_superseded(&mut merged.diagnostics, &superseding);
         // An answer carries the structural diagnostics that name its component, which `output` holds already, grouped
@@ -216,4 +210,71 @@ fn unread_parts(message: &str) -> Option<(usize, String)> {
     let (props, rest) = message.split_once(" prop(s) of ")?;
     let (_, rest) = rest.split_once(" component(s) ")?;
     Some((props.parse().ok()?, rest.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use camino::Utf8PathBuf;
+
+    use super::*;
+    use crate::pipeline::{Checked, PipelineOptions, extract};
+
+    /// A structural output for one component with a structural diagnostic the checker's answer supersedes, and an
+    /// answer for it whose provenance note says the merge kept a structural prop (the session's longer wording).
+    fn answered(checked: Option<Checked>) -> (ExtractionOutput, CheckerAnswers) {
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            tmp.path().join("Button.tsx"),
+            "export function Button(props: { label: string }) { return null; }\n",
+        )
+        .unwrap();
+        let options = PipelineOptions {
+            src_dirs: vec![Utf8PathBuf::from_path_buf(tmp.path().to_owned()).unwrap()],
+            cache_dir: Some(Utf8PathBuf::from_path_buf(tmp.path().join("cache")).unwrap()),
+            ..Default::default()
+        };
+        let mut output = extract(&options);
+        let mut opaque = Diagnostic::new(DiagnosticSeverity::Warning, DiagnosticCode::OpaqueType, "opaque");
+        opaque.affects = vec!["Button".to_owned()];
+        output.diagnostics.push(opaque);
+        let mut provenance = Diagnostic::new(
+            DiagnosticSeverity::Info,
+            DiagnosticCode::SemanticBackend,
+            "1 component(s) resolved by the TypeScript checker; 1 prop(s) it did not report keep their structural type",
+        );
+        provenance.affects = vec!["Button".to_owned()];
+        let answer = ComponentAnswer {
+            key: "Button".to_owned(),
+            entry: output.components["Button"].clone(),
+            diagnostics: vec![provenance],
+            checked,
+        };
+        let answers = CheckerAnswers::default();
+        answers.held().answers.insert("Button".to_owned(), answer);
+        (output, answers)
+    }
+
+    fn opaque_left(output: &ExtractionOutput) -> bool {
+        output.diagnostics.iter().any(|diagnostic| diagnostic.code == DiagnosticCode::OpaqueType)
+    }
+
+    /// The session words its provenance note longer when the merge kept a structural prop; the eager output must
+    /// still drop what the answer supersedes, as the session's own answer does.
+    #[test]
+    fn a_resolved_answer_supersedes_whatever_its_provenance_note_says() {
+        let (output, answers) = answered(Some(Checked { structural_left: false }));
+        assert!(!opaque_left(&answers.over(&output)), "a resolved answer supersedes the structural diagnostic");
+    }
+
+    #[test]
+    fn a_structural_part_left_over_keeps_the_structural_diagnostic() {
+        let (output, answers) = answered(Some(Checked { structural_left: true }));
+        assert!(opaque_left(&answers.over(&output)), "a structural part left over may be what the diagnostic is about");
+    }
+
+    #[test]
+    fn an_answer_the_checker_did_not_resolve_supersedes_nothing() {
+        let (output, answers) = answered(None);
+        assert!(opaque_left(&answers.over(&output)), "only a resolved answer supersedes");
+    }
 }

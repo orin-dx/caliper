@@ -26,7 +26,7 @@ use super::discover::{discover_files, is_source_file, should_skip};
 mod lazy;
 use super::{IncrementalUpdate, collect_public_enums, merge_parsed_dts_file, parse_cached_dts_file, resolve_guarded};
 use crate::types::options::canonicalize_first_src_dir;
-pub use lazy::{ComponentAnswer, ComponentLocation};
+pub use lazy::{Checked, ComponentAnswer, ComponentLocation};
 
 /// `@types/react` indexed on its own, for curated mode's HTML-attribute lookups: a prop that an HTML layer's element
 /// also declares has both types, as in Full mode, while every other name still resolves without React's declarations.

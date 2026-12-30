@@ -496,7 +496,11 @@ impl SemanticHook {
     /// merge layers it; none when the file cannot be read), and that layering.
     fn cache_key_of(answer: &ComponentAnswer, cx: CollapseContext) -> (Option<(String, u64)>, Layering) {
         let layering = Layering::of(&answer.entry, cx);
-        let stamp = std::fs::read(&answer.entry.file_path).map(|bytes| {
+        let stamp = crate::bounded_read::read_regular_file(
+            std::path::Path::new(&answer.entry.file_path),
+            crate::bounded_read::MAX_SOURCE_BYTES,
+        )
+        .map(|bytes| {
             let mut hasher = FxHasher::default();
             bytes.hash(&mut hasher);
             layering.hash(&mut hasher);
@@ -554,6 +558,7 @@ impl SemanticHook {
         );
         provenance.affects = vec![answer.key.clone()];
         answer.diagnostics.push(provenance);
+        answer.checked = Some(crate::pipeline::Checked { structural_left });
         answer.diagnostics.extend(syntax);
         if unread > 0 {
             answer.diagnostics.push(unread_diagnostic(unread, vec![answer.key.clone()]));
