@@ -37,4 +37,4 @@ export const vocabulary = {
   rowVerdicts: ROW_VERDICTS,
 }
 
-export const isAgreement = (verdict: string): boolean => AGREE.some((agreed) => agreed === verdict)
+export const isAgreement = (verdict: string): boolean => (AGREE as readonly string[]).includes(verdict)
