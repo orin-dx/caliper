@@ -125,6 +125,14 @@ export interface JsExtractOptions {
 export declare function resolutionConfigFiles(sessionId: number): Array<string>
 
 /**
+ * Tells the checker that the client no longer shows the components under `keys` (it navigated away, which replaced
+ * what `sessionPrefetch` asked for): a request for one of them that nobody waits for and that the checker has not
+ * started is dropped before it is converted. A request someone waits for, and one already being converted, is
+ * answered and kept. Does nothing without the checker, and for an unknown or closed session.
+ */
+export declare function sessionCancel(sessionId: number, keys: Array<string>): void
+
+/**
  * Waits up to `waitMs` until the checker has no request in flight for any of `keys`, for a host that showed a
  * component's structural props because the checker had not answered in time: once this resolves `true`, a request for
  * those components gets the checker's kept answer, unless a source file changed since. `false` when a request was
@@ -145,17 +153,6 @@ export declare function sessionCheckerSettled(sessionId: number, keys: Array<str
  * now (in parallel). Errors for an unknown or closed session. Runs off the calling thread.
  */
 export declare function sessionComponentAnswers(sessionId: number, keys: Array<string>): Promise<string>
-
-/**
- * Asks the checker for every component of an eager session it has not answered for (all of them at first, and again
- * after every change), waiting up to `semanticWaitMs` for each, and keeps what it answers: `initializeSession`
- * and `sessionDocgenInfo` return it from then on. Returns the change from the output held before to the one held now
- * as the JSON of an `IncrementalUpdate` at the session's revision, for a client holding the structural output; `null`
- * when the checker answered nothing new, for a lazy session (which answers per component), a session with
- * `checker: false`, and an output a newer change has replaced. Errors for an unknown or closed session. Runs off the
- * calling thread.
- */
-export declare function sessionRefine(sessionId: number): Promise<string | null>
 
 /**
  * One component as TOON, the compact text an agent reads (`render_component_slice_toon` in the core crate): its prop table
@@ -185,9 +182,12 @@ export declare function sessionDocgenInfo(sessionId: number, keys: Array<string>
 export declare function sessionPrefetch(sessionId: number, keys: Array<string>): Promise<number>
 
 /**
- * Tells the checker that the client no longer shows the components under `keys` (it navigated away, which replaced
- * what `sessionPrefetch` asked for): a request for one of them that nobody waits for and that the checker has not
- * started is dropped before it is converted. A request someone waits for, and one already being converted, is
- * answered and kept. Does nothing without the checker, and for an unknown or closed session.
+ * Asks the checker for every component of an eager session it has not answered for (all of them at first, and again
+ * after every change), waiting up to `semanticWaitMs` for each, and keeps what it answers: `initializeSession`
+ * and `sessionDocgenInfo` return it from then on. Returns the change from the output held before to the one held now
+ * as the JSON of an `IncrementalUpdate` at the session's revision, for a client holding the structural output; `null`
+ * when the checker answered nothing new, for a lazy session (which answers per component), a session with
+ * `checker: false`, and an output a newer change has replaced. Errors for an unknown or closed session. Runs off the
+ * calling thread.
  */
-export declare function sessionCancel(sessionId: number, keys: Array<string>): void
+export declare function sessionRefine(sessionId: number): Promise<string | null>

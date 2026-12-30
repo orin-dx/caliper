@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Post-processes the generated `packages/napi/index.js` loader after `napi build`:
-// 1. Replaces literal package versions with `require('./package.json').version` so version
-//    bumps never leave stale pins (`scripts/check-packaging.mjs` enforces this).
+// 1. Replaces literal package versions (NAPI-RS 3.13 compares one with `__napiStripBuildMetadata(...)`) with
+//    `require('./package.json').version` so version bumps never leave stale pins (`scripts/check-packaging.mjs`
+//    enforces this).
 // 2. Replaces NAPI-RS's generic lockfile-deletion load error with an explicit unsupported-platform
 //    check (with WSL guidance for Windows and a clear musl/glibc distinction) before optional
 //    dependency troubleshooting on supported platforms.
@@ -57,7 +58,7 @@ const patchedLoadFailure = `if (!nativeBinding) {
 }`
 
 let rewritten = source
-  .replace(/bindingPackageVersion !== '[^']+'/g, `bindingPackageVersion !== ${version}`)
+  .replace(/(bindingPackageVersion\)?) !== '[^']+'/g, `$1 !== ${version}`)
   .replace(
     /expected [^\s$]+ but got \$\{bindingPackageVersion\}/g,
     `expected \${${version}} but got \${bindingPackageVersion}`,
