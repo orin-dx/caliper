@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB6NBRRAVD612NWKEHJBZNV1",
+  "strategy": "manual-commit",
+  "branch": "test/eager-merge-grouping",
+  "checkpoints_count": 6,
+  "files_touched": [
+    "crates/core/src/pipeline/checker_answers.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 90,
+    "cache_creation_tokens": 252321,
+    "cache_read_tokens": 10369881,
+    "output_tokens": 20153,
+    "api_call_count": 45
+  },
+  "redaction": {
+    "replacements": 705,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 701,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "ec19b06df86600ccfd2d5d32559f1151f2a02e7c"
+  ]
+}
