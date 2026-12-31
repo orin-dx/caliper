@@ -42,14 +42,14 @@ let_underscore_must_use = "deny"
 
 [workspace.dependencies]
 # OXC — all main crates move in lockstep; resolver has separate versioning
-oxc_allocator     = "0.164"
-oxc_parser        = "0.164"
-oxc_semantic      = "0.164"
-oxc_ast           = "0.164"
-oxc_ast_visit     = "0.164"
-oxc_span          = "0.164"
-oxc_str           = "0.164"
-oxc_syntax        = "0.164"
+oxc_allocator     = "0.165"
+oxc_parser        = "0.165"
+oxc_semantic      = "0.165"
+oxc_ast           = "0.165"
+oxc_ast_visit     = "0.165"
+oxc_span          = "0.165"
+oxc_str           = "0.165"
+oxc_syntax        = "0.165"
 oxc_resolver      = "11"
 
 # The TypeScript checker the semantic backend links (ADR 0026). Exact pins: a bump is a parity check against the Go
@@ -61,7 +61,7 @@ tsrs_core         = "=0.24.0"
 # Core data
 compact_str       = { version = "0.10", features = ["serde"] }
 rustc-hash        = "2.1"
-dashmap           = "6.1"
+dashmap           = "6.2"
 arc-swap          = "1.9"
 camino            = { version = "1.2", features = ["serde1"] }
 
@@ -77,11 +77,11 @@ miette            = "7.6"
 
 # Parallelism
 rayon             = "1.12"
-mimalloc          = "0.1"
+mimalloc          = "3.7"
 # mimalloc's statistics (`mi_process_info`), for the semantic backend's heap budget.
-libmimalloc-sys   = { version = "0.1", default-features = false, features = ["extended"] }
+libmimalloc-sys   = { version = "3.7", default-features = false }
 libc              = "0.2"
-tokio             = { version = "1.52", features = ["rt-multi-thread", "sync", "macros"] }
+tokio             = { version = "1.55", features = ["rt-multi-thread", "sync", "macros"] }
 
 # File system
 ignore            = "0.4"
@@ -92,8 +92,8 @@ clap_complete     = "4.6"
 indicatif         = "0.18"
 tracing           = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-owo-colors        = "4.3"
-watchexec         = "8.2"
+owo-colors        = "4.4"
+watchexec         = "8.5"
 
 # NAPI (3.x series)
 napi              = { version = "3", features = ["napi4"] }
@@ -101,8 +101,8 @@ napi-derive       = "3"
 
 # Dev
 criterion         = "0.8"
-insta             = { version = "1.48", features = ["json", "redactions"] }
-tempfile          = "3.20"
+insta             = { version = "1.49", features = ["json", "redactions"] }
+tempfile          = "3.27"
 rstest            = "0.29"
 trycmd            = "1.2"
 
