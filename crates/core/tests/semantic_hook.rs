@@ -1164,3 +1164,29 @@ fn an_unresolvable_import_the_checker_cannot_resolve_either_keeps_its_warning_an
     assert_eq!(checked.entry.props["label"].degraded_by, ["unresolvableImport"]);
     assert_eq!(unresolvable(&checked), unresolvable(&structural));
 }
+
+/// An eager host publishes a change structurally and asks the checker again afterwards. A reader that comes between the
+/// change's publish and anything the host does next must get the new output, never the answer asked before the change
+/// laid over it.
+#[test]
+fn an_answer_given_before_a_change_is_never_laid_over_the_output_published_after_it() {
+    let project = project(&[("Button.tsx", BUTTON)]);
+    let options = PipelineOptions { src_dirs: vec![project.root.clone()], ..Default::default() };
+    let session =
+        WatchSession::new(options).with_semantic(Fake::new(Duration::ZERO, finds_size), Duration::from_secs(5));
+    drop(session.initialize());
+    let answers = caliper_docgen_core::pipeline::CheckerAnswers::default();
+    let keys = vec!["Button".to_owned()];
+    assert_eq!(answers.refine(&session, &keys).keys, keys);
+    let names = |output: &caliper_docgen_core::types::ExtractionOutput| {
+        output.components["Button"].props.keys().cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(names(&answers.output(&session)), ["label", "size"]);
+
+    let file = project.root.join("Button.tsx");
+    std::fs::write(&file, "export function Button(props: { text: string }) { return null; }").unwrap();
+    let before = session.revision();
+    assert_ne!(session.update_file(&file).revision, before);
+
+    assert_eq!(names(&answers.output(&session)), ["text"], "the answer asked before the change is not laid over it");
+}

@@ -23,7 +23,7 @@ use crate::types::output::{
     PropType, TRUNCATED_KIND,
 };
 use order::Placed;
-use syntax::SourceSyntax;
+pub(crate) use syntax::SourceSyntax;
 
 /// The type of a name the checker could not resolve (an import that does not resolve, a name declared nowhere), which
 /// the checker answers with its error type: an `any` that is not a written `any`. It is `opaque` with the reason
@@ -539,39 +539,137 @@ impl ResolverFacts {
     }
 }
 
-/// Replaces `entry`'s props and `composes` with the checker's, keeping a description or tags only the structural pass
-/// has, for the whole-project merge. Facts are read as [`merge_semantic_props`] reads them, from `syntax` and as
-/// `resolver` allows. The checker's props are laid out in the layers `cx` decides ([`layer_checker_props`]).
-#[allow(clippy::too_many_arguments)]
-fn apply_props(
+/// What differs between the merges of a checker's answer into a structural entry ([`merge_answer`]): the
+/// whole-project merge ([`MergePolicy::PROJECT`]) and a session's ([`MergePolicy::session`]), which the eager output
+/// regroups as the whole-project merge groups ([`Grouping`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MergePolicy {
+    /// What a structural prop the checker did not return becomes.
+    pub(crate) unanswered: Unanswered,
+    /// The HTML attributes mode the props of `@types/react` are kept under, before
+    /// [`react_attribute_mode`](crate::react_types::react_attribute_mode) narrows it for a collapsed view.
+    pub(crate) html_attributes: crate::types::options::HtmlAttributeMode,
+    /// How the merge's provenance notes are grouped.
+    pub(crate) grouping: Grouping,
+}
+
+impl MergePolicy {
+    /// The whole-project merge: the checker decides which props exist, and its notes name every component at once. It
+    /// reads no `htmlAttributes`, so the expanded view (`collapseInheritedProps: none`) takes every prop of
+    /// `@types/react` the checker finds, also where the structural pass found none (`ReturnType<typeof makeProps>`):
+    /// `full`'s answer.
+    pub(crate) const PROJECT: Self = Self {
+        unanswered: Unanswered::Drop,
+        html_attributes: crate::types::options::HtmlAttributeMode::Full,
+        grouping: Grouping::Project,
+    };
+
+    /// A session's merge of one component under the session's `html_attributes`: the checker's props are merged by
+    /// name, and the notes are the component's own.
+    pub(crate) const fn session(html_attributes: crate::types::options::HtmlAttributeMode) -> Self {
+        Self { unanswered: Unanswered::Keep, html_attributes, grouping: Grouping::Component }
+    }
+}
+
+/// How a merge's provenance notes are grouped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Grouping {
+    /// One note per message naming every component it is said of, as `extract` publishes them.
+    Project,
+    /// One note per component on its own answer, which says how many structural props the merge kept.
+    Component,
+}
+
+impl Grouping {
+    /// The note that the checker resolved the components `affects`, of which the merge kept `kept` structural props
+    /// in all.
+    pub(crate) fn resolved(self, affects: Vec<String>, kept: usize) -> Diagnostic {
+        let message = match (self, kept) {
+            (Grouping::Component, 1..) => format!(
+                "{} component(s) resolved by the TypeScript checker; {kept} prop(s) it did not report keep their \
+                 structural type",
+                affects.len()
+            ),
+            (Grouping::Project | Grouping::Component, _) => {
+                format!("{} component(s) resolved by the TypeScript checker", affects.len())
+            }
+        };
+        let mut provenance = Diagnostic::new(DiagnosticSeverity::Info, DiagnosticCode::SemanticBackend, message);
+        provenance.affects = affects;
+        provenance
+    }
+}
+
+/// What a merge reuses across the components of one run: equal merged props share one copy, and a prop merged once
+/// over the same inputs is not merged again.
+#[derive(Default)]
+pub(crate) struct MergeScratch {
+    shared: FxHashMap<u64, Vec<Arc<ParsedProp>>>,
+    memo: MergeMemo,
+}
+
+/// How [`merge_answer`] went for one component.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct MergedAnswer {
+    pub(crate) props: MergedProps,
+    /// A structural prop the checker did not return still holds a part the structural pass could not read, which a
+    /// structural diagnostic naming the component may be about ([`Superseding`]). Never with [`Unanswered::Drop`].
+    pub(crate) structural_left: bool,
+}
+
+/// Merges the checker's answer `semantic` into the structural `entry` as `policy` says: the one merge of a checker's
+/// answer, for `extract`, a session and the eager output alike. Of `@types/react`'s props it takes those the
+/// structural answer lists (`react_types::checker_prop_kept`): relevance decided them there (ADR 0028), and the rest
+/// are names in the inheritance layers. The checker's props are laid out in the layers `cx` decides
+/// ([`layer_checker_props`]), merged by [`replace_props`] with the facts `syntax` read (read here from the props kept
+/// when `None`) as `resolver` allows, and the merged entry is narrowed as the structural one is.
+pub(crate) fn merge_answer(
     entry: &mut ComponentEntry,
     semantic: &SemanticComponent,
-    shared: &mut FxHashMap<u64, Vec<Arc<ParsedProp>>>,
-    memo: &mut MergeMemo,
-    syntax: &SourceSyntax,
-    resolver: ResolverFacts,
+    policy: MergePolicy,
     cx: CollapseContext,
-) -> MergedProps {
-    // The whole-project merge replaces the props. Of `@types/react`'s it takes those the structural answer lists, as
-    // the session's merge does (`react_types::checker_prop_kept`): relevance decided them there (ADR 0028), and the rest are names
-    // in the inheritance layers. The expanded view (`collapseInheritedProps: none`) takes every one the checker finds,
-    // also where the structural pass found none (`ReturnType<typeof makeProps>`): this merge reads no
-    // `htmlAttributes`, so it is `full`'s answer.
+    (syntax, resolver): (Option<&SourceSyntax>, ResolverFacts),
+    scratch: &mut MergeScratch,
+) -> MergedAnswer {
     let expanded = crate::react_types::expanded(entry, cx.mode);
     let visible = crate::react_types::visible_rows(entry);
-    let mode = crate::react_types::react_attribute_mode(crate::types::options::HtmlAttributeMode::Full, expanded);
+    let mode = crate::react_types::react_attribute_mode(policy.html_attributes, expanded);
     let own: Vec<&Arc<SemanticProp>> = semantic
         .props
         .iter()
         .filter(|prop| crate::react_types::checker_prop_kept(mode, &prop.name, prop.react_declared, &visible))
         .collect();
+    // Read before the layers move a notable member into `props`: only a prop the structural pass listed is left over.
+    let opaque: Vec<String> = match policy.unanswered {
+        Unanswered::Drop => Vec::new(),
+        Unanswered::Keep => {
+            entry.props.iter().filter(|(_, prop)| prop.prop_type.holds_opaque()).map(|(name, _)| name.clone()).collect()
+        }
+    };
+    // The props of a collapsed source are its layer's, not listed again.
     let (own, notable) = layer_checker_props(entry, own, &semantic.whole, cx);
-    let merge = Merge { composes: semantic.composes.as_deref(), unanswered: Unanswered::Drop, syntax, resolver };
-    let merged = replace_props(entry, own.into_iter(), &merge, shared, memo);
+    let structural_left = opaque.iter().any(|name| !own.iter().any(|answered| answered.name == *name));
+    let read_here;
+    let local = syntax.is_none();
+    let syntax = match syntax {
+        Some(syntax) => syntax,
+        None => {
+            let kept: Vec<Arc<SemanticProp>> = own.iter().map(|prop| Arc::clone(prop)).collect();
+            read_here = SourceSyntax::read(std::iter::once((&*entry, kept.as_slice())));
+            &read_here
+        }
+    };
+    let merge = Merge { composes: semantic.composes.as_deref(), unanswered: policy.unanswered, syntax, resolver };
+    let MergeScratch { shared, memo } = scratch;
+    let mut props = replace_props(entry, own.into_iter(), &merge, shared, memo);
+    // A syntax read for the whole run says what it could not read once, for the run.
+    if local {
+        props.diagnostics = syntax.diagnostics.clone();
+    }
     move_notable(entry, &notable);
     listed_props_leave_layers(entry, true);
     crate::relevance::narrow(entry);
-    merged
+    MergedAnswer { props, structural_left }
 }
 
 /// Each prop shown once: a collapsed layer never holds a name `entry` lists (the listed prop wins), and a name only
@@ -1137,7 +1235,7 @@ pub(crate) fn drop_superseded(diagnostics: &mut Vec<Diagnostic>, answered: &[Sup
 
 /// What a merge does with a structural prop the checker did not return.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Unanswered {
+pub(crate) enum Unanswered {
     /// The checker decides which props exist, as in the whole-project merge: the structural prop is dropped.
     Drop,
     /// The checker's props are merged by name, as in a session's merge: the structural prop stays as resolved.
@@ -1350,11 +1448,11 @@ pub fn merge_semantic_in(
     );
     let mut merged_keys = Vec::new();
     let (mut unread_keys, mut unread_props) = (Vec::new(), 0);
-    let mut shared: FxHashMap<u64, Vec<Arc<ParsedProp>>> = FxHashMap::default();
-    let mut memo = MergeMemo::default();
+    let mut scratch = MergeScratch::default();
     for semantic in components {
         let Some(entry) = output.components.get_mut(&semantic.key) else { continue };
-        let unread = apply_props(entry, &semantic, &mut shared, &mut memo, &syntax, resolver, cx).unread;
+        let policy = MergePolicy::PROJECT;
+        let unread = merge_answer(entry, &semantic, policy, cx, (Some(&syntax), resolver), &mut scratch).props.unread;
         if unread > 0 {
             unread_props += unread;
             unread_keys.push(semantic.key.clone());
@@ -1373,13 +1471,7 @@ pub fn merge_semantic_in(
         degrade_unanswered(output, &merged_keys);
     }
     if !merged_keys.is_empty() {
-        let mut provenance = Diagnostic::new(
-            DiagnosticSeverity::Info,
-            DiagnosticCode::SemanticBackend,
-            format!("{} component(s) resolved by the TypeScript checker", merged_keys.len()),
-        );
-        provenance.affects = merged_keys;
-        output.diagnostics.push(provenance);
+        output.diagnostics.push(MergePolicy::PROJECT.grouping.resolved(merged_keys, 0));
     }
     if !unread_keys.is_empty() {
         unread_keys.sort();

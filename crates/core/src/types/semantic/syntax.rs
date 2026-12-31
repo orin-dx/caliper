@@ -58,7 +58,7 @@ impl ComponentSyntax {
 
 /// The syntax of the files one merge needs, read up front.
 #[derive(Debug, Default)]
-pub(super) struct SourceSyntax {
+pub(crate) struct SourceSyntax {
     files: FxHashMap<Utf8PathBuf, FileSyntax>,
     /// A file it could not read, other than one that does not exist on disk (a checker's bundled lib file).
     pub(super) diagnostics: Vec<Diagnostic>,

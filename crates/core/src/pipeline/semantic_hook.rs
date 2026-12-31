@@ -29,9 +29,9 @@ use crate::pipeline::HtmlAttributeMode;
 use crate::types::diagnostic::{Diagnostic, DiagnosticCode, DiagnosticSeverity};
 use crate::types::options::CollapseContext;
 use crate::types::semantic::{
-    Delivery, Layering, MergedProps, Priority, PropInterner, SemanticComponent, SemanticFallback, SemanticOutcome,
-    SemanticProp, SemanticProvider, SemanticTarget, SharedPriority, SourceChange, Superseding, UnavailableScope,
-    drop_superseded, fallback_severity, merge_semantic_props, unread_diagnostic,
+    Delivery, Layering, MergePolicy, MergeScratch, MergedAnswer, MergedProps, Priority, PropInterner, ResolverFacts,
+    SemanticComponent, SemanticFallback, SemanticOutcome, SemanticProvider, SemanticTarget, SharedPriority,
+    SourceChange, Superseding, UnavailableScope, drop_superseded, fallback_severity, merge_answer, unread_diagnostic,
 };
 
 /// What one request of the checker made of a component: the component it found, if any, and what the checker said
@@ -518,46 +518,19 @@ impl SemanticHook {
             answer.diagnostics.extend(diagnostics);
             return;
         };
-        let structural = answer.entry.props.clone();
-        let visible = crate::react_types::visible_rows(&answer.entry);
-        let used: Vec<&Arc<SemanticProp>> = component
-            .props
-            .iter()
-            .filter(|prop| crate::react_types::checker_prop_kept(mode, &prop.name, prop.react_declared, &visible))
-            .collect();
-        // The props of a collapsed source are its layer's, not listed again.
-        let (used, notable) =
-            crate::types::semantic::layer_checker_props(&mut answer.entry, used, &component.whole, cx);
-        // A structural prop the checker did not return keeps its structural type, opaque or not, and a structural
-        // diagnostic naming the component may be about it.
-        let structural_left = structural
-            .iter()
-            .any(|(name, prop)| prop.prop_type.holds_opaque() && !used.iter().any(|answered| answered.name == *name));
-        let MergedProps { kept, unread, diagnostics: syntax } = merge_semantic_props(
+        let merged = merge_answer(
             &mut answer.entry,
-            used.into_iter(),
-            component.composes.as_deref(),
-            &mut FxHashMap::default(),
+            &component,
+            MergePolicy::session(mode),
+            cx,
+            (None, ResolverFacts::Used),
+            &mut MergeScratch::default(),
         );
-        crate::types::semantic::move_notable(&mut answer.entry, &notable);
-        crate::types::semantic::listed_props_leave_layers(&mut answer.entry, true);
-        crate::relevance::narrow(&mut answer.entry);
+        let MergedAnswer { props: MergedProps { kept, unread, diagnostics: syntax }, structural_left } = merged;
         let superseding = Superseding::new(&answer.key, &answer.entry, structural_left);
         drop_superseded(&mut answer.diagnostics, &[superseding]);
         answer.diagnostics.extend(diagnostics);
-        let mut provenance = Diagnostic::new(
-            DiagnosticSeverity::Info,
-            DiagnosticCode::SemanticBackend,
-            match kept {
-                0 => "1 component(s) resolved by the TypeScript checker".to_string(),
-                kept => format!(
-                    "1 component(s) resolved by the TypeScript checker; {kept} prop(s) it did not report keep their \
-                     structural type"
-                ),
-            },
-        );
-        provenance.affects = vec![answer.key.clone()];
-        answer.diagnostics.push(provenance);
+        answer.diagnostics.push(MergePolicy::session(mode).grouping.resolved(vec![answer.key.clone()], kept));
         answer.checked = Some(crate::pipeline::Checked { structural_left });
         answer.diagnostics.extend(syntax);
         if unread > 0 {
@@ -711,6 +684,7 @@ fn read_outcomes(asked: &[&str], outcome: SemanticOutcome) -> Vec<Settled> {
 mod tests {
     use super::*;
     use crate::types::PropType;
+    use crate::types::semantic::SemanticProp;
 
     fn component(key: &str, names: &[&str]) -> Arc<SemanticComponent> {
         let props = names

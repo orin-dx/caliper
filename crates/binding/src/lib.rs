@@ -54,9 +54,6 @@ static SESSIONS: LazyLock<DashMap<u32, Arc<WatchSession>>> = LazyLock::new(DashM
 static CLOSED_SESSIONS: LazyLock<Mutex<ClosedSessions>> = LazyLock::new(Default::default);
 /// The checker's requests in flight for each session with the checker on, by session id.
 static IN_FLIGHT: LazyLock<DashMap<u32, Arc<in_flight::InFlight>>> = LazyLock::new(DashMap::new);
-/// The checker's answers over each eager session with the checker on, by session id (lazy sessions answer per
-/// component instead).
-static CHECKED: LazyLock<DashMap<u32, Arc<CheckerAnswers>>> = LazyLock::new(DashMap::new);
 static NEXT_SESSION_ID: AtomicU32 = AtomicU32::new(1);
 
 /// Src-dir value that trips a simulated panic inside `create_session`'s real
@@ -138,9 +135,10 @@ fn live_session(session_id: u32) -> napi::Result<Arc<WatchSession>> {
     Err(napi::Error::from_reason(format!("Unknown session {session_id}")))
 }
 
-/// The checker's answers over `session`'s structural output, for an eager session with the checker on.
-fn checked_over(session_id: u32, session: &WatchSession) -> Option<Arc<CheckerAnswers>> {
-    (!session.is_lazy() && IN_FLIGHT.contains_key(&session_id)).then(|| CHECKED.entry(session_id).or_default().clone())
+/// The checker's answers over `session`'s structural output, for an eager session with the checker on (a lazy session
+/// answers per component instead). The session holds them for the revision they were asked at.
+fn checked_over(session_id: u32, session: &WatchSession) -> Option<&CheckerAnswers> {
+    (!session.is_lazy() && IN_FLIGHT.contains_key(&session_id)).then(|| session.checker_answers())
 }
 
 /// Returns the live session for `session_id`, creating one if it was never registered.
@@ -387,16 +385,9 @@ pub async fn extract_file_incremental(
                 panic!("simulated extract_file_incremental core-call panic (test-only sentinel)");
             }
 
-            let path = Utf8Path::new(&file_path);
-            let before = session.revision();
-            let update = session.update_file(path);
-            // A change may reach a component's checker program without the structural pass re-resolving it (a global
-            // declaration, a `typeof` of an imported value, a path alias): every answer is asked for again.
-            if update.revision != before
-                && let Some(checked) = checked_over(session_id, &session)
-            {
-                checked.forget();
-            }
+            // A change drops every checker answer the session holds (`WatchSession::checker_answers`): it may reach a
+            // component's checker program without the structural pass re-resolving it.
+            let update = session.update_file(Utf8Path::new(&file_path));
             incremental_update_to_json(&update).map_err(|e| napi::Error::from_reason(e.to_string()))
         }) {
             Ok(result) => result,
@@ -431,7 +422,7 @@ pub async fn initialize_session(session_id: u32, options: JsExtractOptions) -> n
             };
             // The checker's answers so far are over the structural output; `sessionRefine` asks for the rest.
             let output = match checked_over(session_id, &session) {
-                Some(checked) => checked.over(&output).into_owned().into(),
+                Some(checked) => checked.output(&session).into(),
                 None => output,
             };
             caliper_docgen_core::pipeline::extraction_output_to_json(&output)
@@ -499,12 +490,13 @@ pub async fn session_docgen_info(session_id: u32, keys: Vec<String>) -> napi::Re
                         .collect()
                 }
                 session => {
-                    let output = session.current_output();
+                    let published = session.published();
                     let checked = checked_over(session_id, &session);
                     keys.into_iter()
                         .filter_map(|key| {
-                            let structural = output.as_ref()?.components.get(&key)?;
-                            let entry = checked.as_ref().and_then(|checked| checked.entry(&key));
+                            let (revision, output) = published.as_ref()?;
+                            let structural = output.components.get(&key)?;
+                            let entry = checked.and_then(|checked| checked.entry(&key, *revision));
                             Some((
                                 key,
                                 caliper_docgen_core::pipeline::rdt::docgen_info(entry.as_ref().unwrap_or(structural)),
@@ -577,7 +569,7 @@ pub async fn session_refine(session_id: u32) -> napi::Result<Option<String>> {
         match caliper_docgen_core::panic_guard::contain_panic("session_refine", move || {
             let session = live_session(session_id)?;
             let Some(checked) = checked_over(session_id, &session) else { return Ok(None) };
-            match checked::refine(&checked, &session) {
+            match checked::refine(checked, &session) {
                 Some(update) => {
                     incremental_update_to_json(&update).map(Some).map_err(|e| napi::Error::from_reason(e.to_string()))
                 }
@@ -735,7 +727,7 @@ pub fn close_session(session_id: u32) {
 
         let mut closed = CLOSED_SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
         closed.insert(session_id);
-        let removed = (SESSIONS.remove(&session_id), IN_FLIGHT.remove(&session_id), CHECKED.remove(&session_id));
+        let removed = (SESSIONS.remove(&session_id), IN_FLIGHT.remove(&session_id));
         drop(closed);
         // Drop the WatchSession outside the mutex so OnDemand::drop cannot stall concurrent session operations.
         drop(removed);

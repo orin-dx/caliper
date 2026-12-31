@@ -8,18 +8,17 @@ use caliper_docgen_core::pipeline::{CheckerAnswers, IncrementalUpdate, WatchSess
 /// held before to the one held now as the update a client holding the earlier one applies; `None` when nothing was
 /// answered.
 pub(crate) fn refine(answers: &CheckerAnswers, session: &WatchSession) -> Option<IncrementalUpdate> {
-    let before = session.current_output()?;
-    let keys = answers.unanswered(&before);
-    let was = answers.over(&before).into_owned();
-    let revision = session.revision();
+    let (revision, before) = session.published()?;
+    let keys = answers.unanswered(&before, revision);
+    let was = answers.over(&before, revision).into_owned();
     let refined = answers.refine(session, &keys);
     if refined.keys.is_empty() {
         return None;
     }
-    let now = answers.over(&before);
+    let now = answers.over(&before, revision);
     let removed_diagnostics = was.diagnostics.iter().filter(|d| !now.diagnostics.contains(d)).cloned().collect();
     let diagnostics = now.diagnostics.iter().filter(|d| !was.diagnostics.contains(d)).cloned().collect();
-    let updated_components: Vec<_> = refined.keys.iter().filter_map(|key| answers.entry(key)).collect();
+    let updated_components: Vec<_> = refined.keys.iter().filter_map(|key| answers.entry(key, revision)).collect();
     let mut affected_files: Vec<_> = updated_components.iter().map(|entry| entry.file_path.clone()).collect();
     affected_files.sort();
     affected_files.dedup();
