@@ -106,7 +106,7 @@ fn follow_with_checker(
                 print_diagnostics(&refined.diagnostics);
             }
             publish(&checked.output(session), out, exit_code);
-            pending = checked.answers.pending(&pending);
+            pending = checked.answers.pending(&pending, session.revision());
         }
     };
     ask(first);
@@ -115,8 +115,12 @@ fn follow_with_checker(
         return;
     }
     // What a change left held is not asked again: its answer is the checker's for the files as they are.
-    let rest: Vec<String> =
-        checked.answers.pending(&session.component_keys()).into_iter().filter(|key| !first.contains(key)).collect();
+    let rest: Vec<String> = checked
+        .answers
+        .pending(&session.component_keys(), session.revision())
+        .into_iter()
+        .filter(|key| !first.contains(key))
+        .collect();
     ask(&rest);
 }
 
@@ -708,7 +712,7 @@ mod tests {
         let refined = answers.refine(&session, &session.component_keys());
 
         assert_eq!(refined.keys, Vec::<String>::new());
-        assert_eq!(answers.unanswered(&first), ["Other", "Plain", "Widget"]);
+        assert_eq!(answers.unanswered(&first, session.revision()), ["Other", "Plain", "Widget"]);
     }
 
     #[test]
@@ -791,7 +795,7 @@ mod tests {
 
         follow_with_checker(&session, &checked, &[], true, out.to_str(), &AtomicI32::new(0));
 
-        assert_eq!(checked.answers.unanswered(&first), Vec::<String>::new());
+        assert_eq!(checked.answers.unanswered(&first, session.revision()), Vec::<String>::new());
         let (mut written, mut expected): (serde_json::Value, serde_json::Value) =
             (serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap(), cold(&options));
         written.as_object_mut().unwrap().remove("stats");

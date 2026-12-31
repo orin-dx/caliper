@@ -271,6 +271,8 @@ pub struct WatchSession {
     writer: Mutex<Freshness>,
     lazy: bool,
     semantic: Option<super::semantic_hook::SemanticHook>,
+    /// The checker's answers over the published output, for a host that publishes the whole output.
+    checker_answers: super::CheckerAnswers,
 }
 
 /// The options and mode of a session, not its revision: a revision holds every parsed file and resolved component, so
@@ -312,6 +314,7 @@ impl WatchSession {
             writer: Mutex::new(Freshness::cold(SystemTime::UNIX_EPOCH)),
             lazy: false,
             semantic: None,
+            checker_answers: super::CheckerAnswers::default(),
         }
     }
 
@@ -435,6 +438,14 @@ impl WatchSession {
         if let Some(hook) = &self.semantic {
             hook.invalidate(change);
         }
+        self.checker_answers.forget();
+    }
+
+    /// The checker's answers over this session's published output, for a host that publishes the whole output (the
+    /// Vite plugin) rather than one component per request. Each is held for the revision it was asked at, and every
+    /// change drops them.
+    pub fn checker_answers(&self) -> &super::CheckerAnswers {
+        &self.checker_answers
     }
 
     /// The published revision's number: 0 before `initialize`, then one higher for every change that produced a new
@@ -449,6 +460,12 @@ impl WatchSession {
             Some(revision) => (*revision.output).clone(),
             None => empty_output(),
         }
+    }
+
+    /// The published revision's number and its output, read together: the number names exactly that output. `None`
+    /// before `initialize`.
+    pub fn published(&self) -> Option<(u64, Arc<ExtractionOutput>)> {
+        self.current.load_full().map(|revision| (revision.id, revision.output.clone()))
     }
 
     /// The current output, shared rather than copied. `None` before `initialize`.

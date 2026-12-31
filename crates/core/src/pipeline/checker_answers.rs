@@ -5,8 +5,11 @@
 //! [`CheckerAnswers::over`] is the output with its answers in place, the one a cold `extract` with the checker gives
 //! for the same files. An answer describes a component's props as the checker read them, which depends on every file
 //! the checker's program loaded, and the structural pass does not know which those are (a global declaration, a
-//! `typeof` of an imported value, a path mapping only the checker follows). So a host calls
-//! [`CheckerAnswers::forget`] on every change, and asks again for every component, the edited ones first.
+//! `typeof` of an imported value, a path mapping only the checker follows). So the answers are held for the revision
+//! they were asked at and laid over that revision's output only: an answer asked before a change is never laid over the
+//! output published after it, whenever a reader comes. A session drops its own answers
+//! ([`WatchSession::checker_answers`]) on every change, and a host asks again for every component, the edited ones
+//! first.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -28,11 +31,24 @@ pub struct CheckerAnswers {
 /// and every component answered, which `extract` waits for as long as it takes.
 const BATCH_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// The answers, and how many times they were dropped: an answer asked for before a drop is not stored after it.
+/// The answers, the revision they were asked at, and how many times they were dropped: an answer asked for before a
+/// drop is not stored after it.
 #[derive(Debug, Default)]
 struct Held {
     forgotten: u64,
+    revision: u64,
     answers: BTreeMap<String, ComponentAnswer>,
+}
+
+impl Held {
+    /// The answers for the output of `revision`: none when they were asked at another.
+    fn at(&self, revision: u64) -> Option<&BTreeMap<String, ComponentAnswer>> {
+        (self.revision == revision).then_some(&self.answers)
+    }
+
+    fn answered(&self, revision: u64, key: &str) -> bool {
+        self.at(revision).is_some_and(|answers| answers.contains_key(key))
+    }
 }
 
 /// What asking the checker for some components came to.
@@ -56,37 +72,48 @@ impl CheckerAnswers {
         held.forgotten += 1;
     }
 
-    /// The components of `output` the checker has not answered for.
-    pub fn unanswered(&self, output: &ExtractionOutput) -> Vec<String> {
+    /// The components of `output`, the output of `revision`, the checker has not answered for at it.
+    pub fn unanswered(&self, output: &ExtractionOutput, revision: u64) -> Vec<String> {
         let held = self.held();
-        output.components.keys().filter(|key| !held.answers.contains_key(*key)).cloned().collect()
+        output.components.keys().filter(|key| !held.answered(revision, key)).cloned().collect()
     }
 
-    /// The `keys` the checker has not answered for.
-    pub fn pending(&self, keys: &[String]) -> Vec<String> {
+    /// The `keys` the checker has not answered for at `revision`.
+    pub fn pending(&self, keys: &[String], revision: u64) -> Vec<String> {
         let held = self.held();
-        keys.iter().filter(|key| !held.answers.contains_key(*key)).cloned().collect()
+        keys.iter().filter(|key| !held.answered(revision, key)).cloned().collect()
     }
 
-    /// The component under `key` as the checker answered it.
-    pub fn entry(&self, key: &str) -> Option<crate::types::ComponentEntry> {
-        self.held().answers.get(key).map(|answer| answer.entry.clone())
+    /// The component under `key` as the checker answered it at `revision`.
+    pub fn entry(&self, key: &str, revision: u64) -> Option<crate::types::ComponentEntry> {
+        self.held().at(revision)?.get(key).map(|answer| answer.entry.clone())
     }
 
     /// Asks the checker for `keys` and waits for it up to the session's wait. An answer that is the structural one
     /// because the checker was too slow is not held, so the next call asks again; nothing is held when a change was
     /// applied meanwhile.
     pub fn refine(&self, session: &WatchSession, keys: &[String]) -> Refined {
-        if keys.is_empty() {
+        self.refine_at(session, keys, session.revision())
+    }
+
+    /// [`refine`](Self::refine) for `keys` read from the output of `revision`: nothing is asked or held when the
+    /// session has moved past `revision`, so a caller that reads the answers back at `revision` finds every key it is
+    /// told was answered.
+    pub fn refine_at(&self, session: &WatchSession, keys: &[String], revision: u64) -> Refined {
+        if keys.is_empty() || session.revision() != revision {
             return Refined::default();
         }
-        let revision = session.revision();
         let forgotten = self.held().forgotten;
         let answered = session.components_batched(keys, BATCH_WAIT);
         let mut held = self.held();
         // A change applied while the checker answered also dropped the answers, and these were asked before it.
         if session.revision() != revision || held.forgotten != forgotten {
             return Refined::default();
+        }
+        // Answers asked at an earlier revision are never laid over this one's output.
+        if held.revision != revision {
+            held.answers.clear();
+            held.revision = revision;
         }
         let mut refined = Refined::default();
         for (key, answer) in keys.iter().zip(answered) {
@@ -100,12 +127,15 @@ impl CheckerAnswers {
         refined
     }
 
-    /// `output` with each held component in place of the structural one, and the diagnostics those answers replace:
-    /// what a cold `extract` with the checker publishes for the same files.
-    pub fn over<'a>(&self, output: &'a ExtractionOutput) -> Cow<'a, ExtractionOutput> {
+    /// `output`, the output of `revision`, with each component answered at that revision in place of the structural
+    /// one, and the diagnostics those answers replace: what a cold `extract` with the checker publishes for the same
+    /// files. The answers are the session's merges (`MergePolicy::session`), regrouped here as the whole-project
+    /// merge groups its notes (`Grouping::Project`).
+    pub fn over<'a>(&self, output: &'a ExtractionOutput, revision: u64) -> Cow<'a, ExtractionOutput> {
         let held = self.held();
+        let Some(answers) = held.at(revision) else { return Cow::Borrowed(output) };
         let answered: Vec<(&String, &ComponentAnswer)> =
-            held.answers.iter().filter(|(key, _)| output.components.contains_key(*key)).collect();
+            answers.iter().filter(|(key, _)| output.components.contains_key(*key)).collect();
         if answered.is_empty() {
             return Cow::Borrowed(output);
         }
@@ -193,8 +223,8 @@ impl CheckerAnswers {
 
     /// The session's current output with the checker's answers over it; the session's snapshot before its first.
     pub fn output(&self, session: &WatchSession) -> ExtractionOutput {
-        match session.current_output() {
-            Some(output) => self.over(&output).into_owned(),
+        match session.published() {
+            Some((revision, output)) => self.over(&output, revision).into_owned(),
             None => session.snapshot(),
         }
     }
@@ -263,13 +293,16 @@ mod tests {
     #[test]
     fn a_resolved_answer_supersedes_whatever_its_provenance_note_says() {
         let (output, answers) = answered(Some(Checked { structural_left: false }));
-        assert!(!opaque_left(&answers.over(&output)), "a resolved answer supersedes the structural diagnostic");
+        assert!(!opaque_left(&answers.over(&output, 0)), "a resolved answer supersedes the structural diagnostic");
     }
 
     #[test]
     fn a_structural_part_left_over_keeps_the_structural_diagnostic() {
         let (output, answers) = answered(Some(Checked { structural_left: true }));
-        assert!(opaque_left(&answers.over(&output)), "a structural part left over may be what the diagnostic is about");
+        assert!(
+            opaque_left(&answers.over(&output, 0)),
+            "a structural part left over may be what the diagnostic is about"
+        );
     }
 
     /// What the checker added is grouped as the whole-project merge groups it: one diagnostic naming every component it
@@ -322,7 +355,7 @@ mod tests {
             };
             answers.held().answers.insert(key.to_owned(), answer);
         }
-        let merged = answers.over(&output);
+        let merged = answers.over(&output, 0);
         let added: Vec<(DiagnosticSeverity, &str, Option<&str>, Vec<String>)> = merged.diagnostics
             [output.diagnostics.len()..]
             .iter()
@@ -351,6 +384,6 @@ mod tests {
     #[test]
     fn an_answer_the_checker_did_not_resolve_supersedes_nothing() {
         let (output, answers) = answered(None);
-        assert!(opaque_left(&answers.over(&output)), "only a resolved answer supersedes");
+        assert!(opaque_left(&answers.over(&output, 0)), "only a resolved answer supersedes");
     }
 }
