@@ -33,4 +33,4 @@ libc.workspace            = true
 [dev-dependencies]
 insta.workspace           = true
 # The native binding's allocator, so the gate harness measures memory as the addon's process holds it.
-mimalloc                  = { version = "0.1", default-features = false }
+mimalloc                  = { version = "3.7", default-features = false }
