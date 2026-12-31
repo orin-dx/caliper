@@ -55,19 +55,17 @@ publish-to = ["npm"]
 match = "npm/caliper-docgen-storybook"
 publish-to = ["npm"]
 
-# The npm wrapper is meaningless without a matching binding build. The Vite plugin and the
-# Storybook addon depend on the binding at an exact version (`workspace:*` publishes as an
-# exact pin), so a binding release must republish them or their users never receive it.
+# Every package shares one version, so a user can tell which crates and npm packages go together from the number
+# alone, and a crate's public API that takes another crate's types never pairs with a different copy of it.
 [[fixed-group]]
-name = "napi-and-binding"
+name = "caliper"
 members = [
+  "cargo/caliper-docgen-core",
+  "cargo/caliper-docgen-semantic",
+  "cargo/caliper-docgen",
+  "npm/caliper-docgen",
   "cargo/caliper-docgen-napi",
   "npm/caliper-docgen-napi",
   "npm/caliper-docgen-vite-plugin",
   "npm/caliper-docgen-storybook",
 ]
-
-# The npm wrapper redistributes this crate's binaries.
-[[fixed-group]]
-name = "cli-and-npm-wrapper"
-members = ["cargo/caliper-docgen", "npm/caliper-docgen"]
