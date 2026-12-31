@@ -156,7 +156,9 @@ fn content_hash(path: &Utf8Path, is_dir: bool) -> Option<u64> {
         names.sort();
         names.hash(&mut hasher);
     } else {
-        std::fs::read(path).ok()?.hash(&mut hasher);
+        crate::bounded_read::read_regular_file(path.as_std_path(), crate::bounded_read::MAX_SOURCE_BYTES)
+            .ok()?
+            .hash(&mut hasher);
     }
     Some(hasher.finish())
 }
@@ -302,6 +304,8 @@ pub struct LazyStats {
 impl WatchSession {
     /// Create an empty WatchSession (call `initialize()` before first use).
     pub fn new(options: PipelineOptions) -> Self {
+        // A session parses on rayon's global pool as `extract` does, so it needs the same stacks.
+        crate::extractor::use_big_stack_global_pool();
         Self {
             options,
             current: ArcSwapOption::empty(),

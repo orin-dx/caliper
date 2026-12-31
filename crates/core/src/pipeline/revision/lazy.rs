@@ -85,6 +85,16 @@ pub struct ComponentAnswer {
     pub entry: ComponentEntry,
     /// This component's diagnostics only, each with `affects` set to `[key]`.
     pub diagnostics: Vec<Diagnostic>,
+    /// How the checker's props were merged in, when the checker resolved the component; `None` for a structural answer.
+    pub checked: Option<Checked>,
+}
+
+/// How a component the TypeScript checker resolved was merged with its structural answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Checked {
+    /// A structural prop the checker did not return still holds a part the structural pass could not read, so a
+    /// structural diagnostic naming the component may be about it and is not superseded.
+    pub structural_left: bool,
 }
 
 /// Where a component is declared, for a host that finds one by file and name before it asks for the props.
@@ -758,7 +768,7 @@ impl Revision {
             .filter(|diagnostic| diagnostic.affects.iter().any(|affected| affected == key))
             .map(|diagnostic| Diagnostic { affects: vec![key.to_owned()], ..diagnostic.clone() })
             .collect();
-        Some(ComponentAnswer { key: key.to_owned(), entry, diagnostics })
+        Some(ComponentAnswer { key: key.to_owned(), entry, diagnostics, checked: None })
     }
 
     /// How many components this lazy revision indexed, how many it has resolved, and how many dependency declaration
@@ -1406,7 +1416,7 @@ impl Revision {
         if let (Some(lazy), Some(layer)) = (&self.lazy, &engine.layer) {
             diagnostics.extend(lazy.live_warnings(layer).iter().cloned(), None);
         }
-        Some(ComponentAnswer { key: key.to_owned(), entry, diagnostics: diagnostics.finish() })
+        Some(ComponentAnswer { key: key.to_owned(), entry, diagnostics: diagnostics.finish(), checked: None })
     }
 }
 

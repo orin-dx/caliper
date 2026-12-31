@@ -172,8 +172,9 @@ fn too_many_members(path: &Utf8Path, declined: usize) -> Diagnostic {
 }
 
 fn read_file(path: &Utf8Path, wanted: Wanted) -> Result<FileSyntax, Option<Diagnostic>> {
-    let source = std::fs::read_to_string(path).map_err(|error| {
-        (error.kind() != std::io::ErrorKind::NotFound).then(|| {
+    let source = crate::bounded_read::read_regular_text(path.as_std_path(), crate::bounded_read::MAX_SOURCE_BYTES)
+        .map_err(|error| {
+            (error.kind() != std::io::ErrorKind::NotFound).then(|| {
             let mut diagnostic = Diagnostic::new(
                 DiagnosticSeverity::Warning,
                 DiagnosticCode::SemanticBackend,
@@ -184,7 +185,7 @@ fn read_file(path: &Utf8Path, wanted: Wanted) -> Result<FileSyntax, Option<Diagn
             diagnostic.file = Some(path.to_string());
             diagnostic
         })
-    })?;
+        })?;
     let mut file = FileSyntax::default();
     if wanted.defaults {
         file.components = crate::extractor::parse_file(path, &source)
