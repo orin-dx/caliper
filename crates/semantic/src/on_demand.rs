@@ -1410,7 +1410,7 @@ mod tests {
                 match method {
                     "initialize" => Ok("null".to_string()),
                     "parseConfigFile" => Ok(r#"{"options":{"strict":true},"fileNames":[]}"#.to_string()),
-                    "createSnapshot" => Ok(r#"{"snapshot":1,"projects":[{"id":"p1"}]}"#.to_string()),
+                    "createSnapshot" => Ok(r#"{"snapshot":1,"projects":[{"id":"p1","handle":1}]}"#.to_string()),
                     // Block until the test drops the gate sender, simulating a permanently hung tsrs call.
                     _ => {
                         self.gate.lock().unwrap().recv().ok();

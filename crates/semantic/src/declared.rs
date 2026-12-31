@@ -19,7 +19,7 @@ use tokio::sync::OnceCell;
 
 use crate::asked::{BatchAnswers, Mine, Taken, Theirs};
 use crate::convert::declared_in;
-use crate::rpc::{Ask, CallError, CompactSymbol, JsDocTag, Rpc, SymbolInfo, SymbolRef, decode, flag};
+use crate::rpc::{Ask, CallError, CompactSymbol, JsDocTag, Location, Rpc, SymbolInfo, SymbolRef, decode, flag};
 
 /// One prop to look up, and which of its JSDoc to ask for.
 pub(crate) struct Asked<'a> {
@@ -121,7 +121,7 @@ pub(crate) async fn declared(rpc: &Rpc, memo: &Memo, asked: &[Asked<'_>]) -> Res
                     Taken::Kept => {}
                     Taken::Mine(mine) => {
                         declaring.insert(declaration);
-                        requests.push(Ask::SymbolOfDeclaration { location: declaration });
+                        requests.push(Ask::SymbolOfDeclaration { location: Location(declaration) });
                         pending.push(Pending::Symbol(mine));
                     }
                     Taken::Theirs(other) => theirs.push(other),
@@ -357,8 +357,8 @@ mod tests {
 
     #[test]
     fn jsdoc_is_kept_by_the_declarations_so_two_symbols_of_one_declaration_share_it() {
-        let declared = symbol(&["8.173./p/base.ts"], Some(3));
-        let mapped = SymbolInfo { reference: json!({ "id": 99 }).into(), ..symbol(&["8.173./p/base.ts"], None) };
+        let declared = symbol(&["8.172.#1./p/base.ts"], Some(3));
+        let mapped = SymbolInfo { reference: json!({ "id": 99 }).into(), ..symbol(&["8.172.#1./p/base.ts"], None) };
         let synthetic = symbol(&[], None);
 
         assert_eq!(jsdoc_key(&declared), jsdoc_key(&mapped));
@@ -367,9 +367,9 @@ mod tests {
 
     #[test]
     fn only_a_member_with_its_parent_and_one_declaration_skips_asking_for_the_declared_symbol() {
-        assert!(is_own_member(&symbol(&["8.173./p/base.ts"], Some(3))));
-        assert!(!is_own_member(&symbol(&["8.173./p/base.ts"], None)));
-        assert!(!is_own_member(&symbol(&["8.173./p/a.ts", "9.173./p/b.ts"], Some(3))));
+        assert!(is_own_member(&symbol(&["8.172.#1./p/base.ts"], Some(3))));
+        assert!(!is_own_member(&symbol(&["8.172.#1./p/base.ts"], None)));
+        assert!(!is_own_member(&symbol(&["8.172.#1./p/a.ts", "9.172.#1./p/b.ts"], Some(3))));
     }
 
     /// The props of `Omit<Base, "y">` (`x` and nothing else) from a real checker: a mapped type's property names no

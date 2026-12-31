@@ -953,7 +953,7 @@ mod tests {
             }),
         )
         .await?;
-        Ok(json!({ "snapshot": created["snapshot"], "project": created["projects"][0]["id"] }))
+        Ok(json!({ "snapshot": created["snapshot"], "project": created["projects"][0]["handle"] }))
     }
 
     /// A program of `file` as it is on the disk.
@@ -964,7 +964,7 @@ mod tests {
             json!({ "createPrograms": [{ "rootFiles": [file], "compilerOptions": { "strict": true, "noEmit": true } }] }),
         )
         .await?;
-        Ok(json!({ "snapshot": created["snapshot"], "project": created["projects"][0]["id"] }))
+        Ok(json!({ "snapshot": created["snapshot"], "project": created["projects"][0]["handle"] }))
     }
 
     /// `Deep` nested `depth` levels (`{ a: { a: ... string ... } }`), printed in full by the checker.
@@ -1015,7 +1015,7 @@ mod tests {
             other => panic!("expected the panic as an error, got {other:?}"),
         }
         let after = after.unwrap();
-        assert!(after["snapshot"].as_u64().is_some() && after["project"].as_str().is_some(), "{after}");
+        assert!(after["snapshot"].as_u64().is_some() && after["project"].as_u64().is_some(), "{after}");
         assert!(checker.is_alive());
         runtime.block_on(checker.shutdown());
     }

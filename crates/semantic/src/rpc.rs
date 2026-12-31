@@ -151,7 +151,7 @@ asks! {
     "getDocumentationComment" => DocumentationComment { symbol: &'a SymbolRef }
     "getJsDocTags" => JsDocTags { symbol: &'a SymbolRef }
     /// A declaration, by its node handle.
-    "getSymbolOfDeclarationForChecker" => SymbolOfDeclaration { location: &'a str }
+    "getSymbolOfDeclarationForChecker" => SymbolOfDeclaration { location: Location<'a> }
     /// Diagnostics take `files`; the singular `file` is ignored and checks the whole program.
     "getSemanticDiagnostics" => SemanticDiagnostics { files: &'a [&'a str] }
     "getSignaturesOfType" => SignaturesOfType { #[serde(rename = "type")] type_id: u64, kind: u8 }
@@ -176,10 +176,28 @@ asks! {
     "getReturnTypeOfSignature" => ReturnTypeOfSignature { #[serde(rename = "objectId")] object_id: u64 }
 }
 
-/// A question's parameters: the snapshot and project, then the fields of what it asks.
+/// A declaration's node handle as an answer gives it, `"<node index>.<kind>.#<source file id>.<path>"`, sent as a
+/// request names a node, `"<node index>.#<source file id>"` (tsrs `nodeHandleFrom` and `resolveNodeHandle`). A handle
+/// not of that form goes as it came, for the checker to reject.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Location<'a>(pub(crate) &'a str);
+
+impl Serialize for Location<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut parts = self.0.splitn(4, '.');
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(index), Some(_kind), Some(file)) if file.starts_with('#') => {
+                serializer.collect_str(&format_args!("{index}.{file}"))
+            }
+            _ => serializer.serialize_str(self.0),
+        }
+    }
+}
+
+/// A question's parameters: the snapshot and the project's handle, then the fields of what it asks.
 #[derive(Serialize)]
 struct Scoped<'a> {
-    project: &'a str,
+    project: u64,
     snapshot: u64,
     #[serde(flatten)]
     ask: Ask<'a>,
@@ -330,8 +348,8 @@ pub(crate) struct SymbolInfo {
     /// The symbol it is a member of: the interface or type literal that declares a property. Absent for a property a
     /// mapped type or an intersection made (`Omit<Base, "x">`, `A & B`), whose declarations still name the original.
     pub parent: Option<CompactSymbol>,
-    /// What the answer carries besides the flags and declarations that [`Self::settled_readonly`] reads; None for an
-    /// answer without check flags, which settles nothing. Kept raw so that a symbol nobody asks about is not classified.
+    /// What the answer carries besides the flags and declarations that [`Self::settled_readonly`] reads; None settles
+    /// nothing. Kept raw so that a symbol nobody asks about is not classified.
     pub readonly: Option<ReadonlyEvidence>,
 }
 
@@ -367,8 +385,9 @@ struct SymbolWire {
     declarations: Vec<String>,
     #[serde(default)]
     parent: Option<CompactSymbol>,
-    /// Absent from an answer that does not carry it, which settles nothing ([`settled_readonly`]).
-    check_flags: Option<u64>,
+    /// Left out when zero, as Go's `omitzero` does.
+    #[serde(default)]
+    check_flags: u64,
     /// Only its presence is read, so the handle is skipped, not kept.
     #[serde(default)]
     value_declaration: Option<serde::de::IgnoredAny>,
@@ -378,9 +397,10 @@ impl From<SymbolWire> for SymbolInfo {
     fn from(wire: SymbolWire) -> Self {
         let member = internal_member_name(&wire.name);
         let name = unescape_leading_underscores(&wire.name).to_string();
-        let readonly = wire
-            .check_flags
-            .map(|check_flags| ReadonlyEvidence { check_flags, value_declaration: wire.value_declaration.is_some() });
+        let readonly = Some(ReadonlyEvidence {
+            check_flags: wire.check_flags,
+            value_declaration: wire.value_declaration.is_some(),
+        });
         Self {
             reference: wire.reference,
             name,
@@ -429,7 +449,7 @@ fn settled_readonly(flags: u64, check_flags: u64, value_declaration: bool, decla
     declarations_known.then_some(false)
 }
 
-/// The syntax kinds (tsrs_ast 0.24.0 numbering, as node handles carry them) of the declarations that are not an
+/// The syntax kinds (tsrs_ast 7.1.1 numbering, as node handles carry them) of the declarations that are not an
 /// `Object.defineProperty` call: parameter, property signature and declaration, method signature and declaration, get
 /// and set accessor, property assignment, shorthand property assignment. A kind not listed is asked.
 ///
@@ -437,7 +457,7 @@ fn settled_readonly(flags: u64, check_flags: u64, value_declaration: bool, decla
 /// `defineProperty` declaration would then be settled not readonly. So the test
 /// `the_declaration_kinds_are_read_from_the_pinned_tsrs` fails on any tsrs version but the one they were read from,
 /// and `a_settled_readonly_answer_is_the_checkers` pins each to a real declaration.
-const NO_ASSIGNMENT_DECLARATION: [u32; 9] = [171, 173, 174, 175, 176, 179, 180, 304, 305];
+const NO_ASSIGNMENT_DECLARATION: [u32; 9] = [170, 172, 173, 174, 175, 178, 179, 303, 304];
 
 /// The checker keys a property named by a symbol `__@<name>@<symbol id>`; the source writes `[Symbol.iterator]` or
 /// `[brand]`. An ES-private member is `__#<symbol id>@#<name>`; the source writes `#<name>`. The id is the checker's
@@ -612,12 +632,15 @@ struct BatchAnswer {
 #[derive(Debug, Deserialize)]
 struct SnapshotResponse {
     snapshot: u64,
-    projects: Vec<ProjectResponse>,
+    projects: Vec<Project>,
 }
 
-#[derive(Debug, Deserialize)]
-struct ProjectResponse {
+/// A program the checker built: `id` names it to `updateSnapshot`, which may replace it under the same id; `handle`
+/// names this build of it to the questions asked about it.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct Project {
     id: String,
+    handle: u64,
 }
 
 pub(crate) mod flag {
@@ -690,7 +713,7 @@ pub(crate) struct Rpc {
     client: Client,
     deadline: Duration,
     snapshot: u64,
-    project: String,
+    project: Project,
     /// The compiler options the program was built with, for a snapshot that adds files to it ([`Rpc::layered`]).
     options: Value,
     /// Configured ambient declaration files from the tsconfig, included whenever this session opens, re-roots or layers
@@ -745,7 +768,7 @@ impl Rpc {
             client,
             deadline,
             snapshot: 0,
-            project: String::new(),
+            project: Project::default(),
             options: Value::Null,
             ambient_roots: Vec::new(),
             recording: None,
@@ -863,7 +886,7 @@ impl Rpc {
             client,
             deadline: self.deadline,
             snapshot: response.snapshot,
-            project: String::new(),
+            project: Project::default(),
             options: self.options.clone(),
             ambient_roots: self.ambient_roots.clone(),
             recording: self.recording.clone(),
@@ -871,12 +894,12 @@ impl Rpc {
             others: Mutex::default(),
         };
         // The response lists the programs the update made or changed: the one created, not this one's.
-        let Some(project) = response.projects.into_iter().find(|project| project.id != self.project) else {
+        let Some(project) = response.projects.into_iter().find(|project| project.id != self.project.id) else {
             // Nothing will hold this snapshot to release it later.
             rpc.release().await;
             return Err(CallError::Rejected("updateSnapshot created no program".to_string()));
         };
-        Ok(Rpc { project: project.id, ..rpc })
+        Ok(Rpc { project, ..rpc })
     }
 
     /// A snapshot over `root_files` (plus any configured ambient declaration files) in a session [`Rpc::prepare`]
@@ -892,7 +915,7 @@ impl Rpc {
             client,
             deadline,
             snapshot: 0,
-            project: String::new(),
+            project: Project::default(),
             options: config.options.clone(),
             ambient_roots: config.ambient_roots.clone(),
             recording: record.then(Arc::default),
@@ -916,7 +939,7 @@ impl Rpc {
             client,
             deadline,
             snapshot: 0,
-            project: String::new(),
+            project: Project::default(),
             options: options.clone(),
             ambient_roots: Vec::new(),
             recording: None,
@@ -942,7 +965,7 @@ impl Rpc {
     pub(crate) async fn layered(&self, root_files: &[String], files: &[(String, String)]) -> Result<Rpc, CallError> {
         let mut roots = program_roots(root_files, &self.ambient_roots);
         roots.extend(files.iter().map(|(path, _)| path.clone()));
-        let program = Reconfigured { id: &self.project, root_files: &roots, compiler_options: &self.options };
+        let program = Reconfigured { id: &self.project.id, root_files: &roots, compiler_options: &self.options };
         let changes = Changes {
             file_system: Some(in_memory_layer(files)),
             reconfigure_programs: Some([program]),
@@ -952,12 +975,12 @@ impl Rpc {
         let response: SnapshotResponse =
             decode(&self.call(&UpdateSnapshot { snapshot: self.snapshot, changes }).await?)?;
         // The response lists the projects the update replaced: the reconfigured one, which may keep its id.
-        let mut projects = response.projects.into_iter().map(|project| project.id);
+        let mut projects = response.projects.into_iter();
         let project = match projects.len() {
             0 => self.project.clone(),
             1 => projects.next().unwrap_or_default(),
-            _ => match projects.find(|id| *id == self.project) {
-                Some(id) => id,
+            _ => match projects.find(|project| project.id == self.project.id) {
+                Some(project) => project,
                 None => {
                     // Nothing will hold this snapshot to release it later.
                     self.call(&Release { snapshot: response.snapshot }).await.ok();
@@ -1018,7 +1041,7 @@ impl Rpc {
             file_notifications: (!changed.is_empty() || !deleted.is_empty())
                 .then_some(FileNotifications { changed, deleted }),
             reconfigure_programs: roots
-                .map(|root_files| [Reconfigured { id: &self.project, root_files, compiler_options: &self.options }]),
+                .map(|root_files| [Reconfigured { id: &self.project.id, root_files, compiler_options: &self.options }]),
             ensure_programs: true,
             ..Changes::default()
         };
@@ -1027,7 +1050,7 @@ impl Rpc {
         next.snapshot = response.snapshot;
         // The response lists only the projects it replaced; the synthetic program keeps its id.
         if let Some(project) = response.projects.into_iter().next() {
-            next.project = project.id;
+            next.project = project;
         }
         Ok(next)
     }
@@ -1081,7 +1104,7 @@ impl Rpc {
             self.release().await;
             return Err(CallError::Rejected("createSnapshot returned no project".to_string()));
         };
-        self.project = project.id;
+        self.project = project;
         Ok(self)
     }
 
@@ -1164,7 +1187,7 @@ impl Rpc {
     }
 
     fn about<'a>(&'a self, ask: Ask<'a>) -> Scoped<'a> {
-        Scoped { project: &self.project, snapshot: self.snapshot, ask }
+        Scoped { project: self.project.handle, snapshot: self.snapshot, ask }
     }
 
     pub(crate) async fn source_file_symbol(&self, file: &str) -> Result<Option<SymbolInfo>, CallError> {
@@ -1501,44 +1524,44 @@ mod tests {
             Pk.b Pk.g O.b O.g O.[Symbol.iterator] Ro.k1 Ro.k2 Renamed.onB Renamed.onG X.g Y.b Y.m Y.g Y.gs Y.so Y.c \
             Y.quoted-key Y.[Symbol.iterator] U.a U.b U.g Inst.only Tup.0 Tup.1 Tup.length E.A E.B frozen.a frozen.b";
         assert_eq!(partition(Some(true)), readonly, "settled readonly");
-        let not_readonly = "I.m I.gs I.so K.gk K.method P.a P.m P.gs P.so P.c P.quoted-key Mut.a Mut.b Mut.m \
-            Mut.g Mut.gs Mut.so Mut.c Mut.quoted-key Mut.[Symbol.iterator] Pk.a Pk.m O.m O.gs O.so O.c O.quoted-key \
-            Rec.u Rec.v Renamed.onA Renamed.onC Renamed.onGs Renamed.onM Renamed.onQuoted-key Renamed.onSo X.a X.b \
-            X.m X.gs X.so U.m U.gs U.c Inst.gk Inst.method Tup.toString Tup.toLocaleString Tup.concat Tup.join \
-            Tup.slice Tup.indexOf Tup.lastIndexOf Tup.every Tup.some Tup.forEach Tup.map Tup.filter Tup.reduce \
-            Tup.reduceRight Tup.find Tup.findIndex Tup.[Symbol.iterator] Tup.entries Tup.keys Tup.values \
-            Tup.includes Tup.flatMap Tup.flat Tup.at MutTup.toString MutTup.toLocaleString MutTup.pop MutTup.push \
-            MutTup.concat MutTup.join MutTup.reverse MutTup.shift MutTup.slice MutTup.sort MutTup.splice \
-            MutTup.unshift MutTup.indexOf MutTup.lastIndexOf MutTup.every MutTup.some MutTup.forEach MutTup.map \
-            MutTup.filter MutTup.reduce MutTup.reduceRight MutTup.find MutTup.findIndex MutTup.fill \
-            MutTup.copyWithin MutTup.[Symbol.iterator] MutTup.entries MutTup.keys MutTup.values MutTup.includes \
-            MutTup.flatMap MutTup.flat MutTup.at Str.toString Str.charAt Str.charCodeAt Str.concat Str.indexOf \
-            Str.lastIndexOf Str.localeCompare Str.match Str.replace Str.search Str.slice Str.split Str.substring \
-            Str.toLowerCase Str.toLocaleLowerCase Str.toUpperCase Str.toLocaleUpperCase Str.trim Str.substr \
-            Str.valueOf Str.codePointAt Str.includes Str.endsWith Str.normalize Str.repeat Str.startsWith Str.anchor \
-            Str.big Str.blink Str.bold Str.fixed Str.fontcolor Str.fontsize Str.italics Str.link Str.small \
-            Str.strike Str.sub Str.sup Str.[Symbol.iterator] Str.padStart Str.padEnd Str.trimEnd Str.trimStart \
-            Str.trimLeft Str.trimRight Str.matchAll Str.replaceAll Str.at Arr.toString Arr.toLocaleString Arr.concat \
-            Arr.join Arr.slice Arr.indexOf Arr.lastIndexOf Arr.every Arr.some Arr.forEach Arr.map Arr.filter \
-            Arr.reduce Arr.reduceRight Arr.find Arr.findIndex Arr.[Symbol.iterator] Arr.entries Arr.keys Arr.values \
-            Arr.includes Arr.flatMap Arr.flat Arr.at rev.ra rev.rb";
+        let not_readonly = "I.m I.gs I.so K.gk K.method P.a P.m P.gs P.so P.c P.quoted-key Mut.a Mut.b Mut.m Mut.g \
+            Mut.gs Mut.so Mut.c Mut.quoted-key Mut.[Symbol.iterator] Pk.a Pk.m O.m O.gs O.so O.c O.quoted-key Rec.u \
+            Rec.v Renamed.onA Renamed.onC Renamed.onGs Renamed.onM Renamed.onQuoted-key Renamed.onSo X.a X.b X.m X.gs \
+            X.so U.m U.gs U.c Inst.gk Inst.method Tup.toString Tup.toLocaleString Tup.concat Tup.join Tup.slice \
+            Tup.indexOf Tup.lastIndexOf Tup.every Tup.some Tup.forEach Tup.map Tup.filter Tup.reduce Tup.reduceRight \
+            Tup.find Tup.findIndex Tup.entries Tup.keys Tup.values Tup.includes Tup.flatMap Tup.flat Tup.at \
+            Tup.[Symbol.iterator] MutTup.toString MutTup.toLocaleString MutTup.pop MutTup.push MutTup.concat \
+            MutTup.join MutTup.reverse MutTup.shift MutTup.slice MutTup.sort MutTup.splice MutTup.unshift \
+            MutTup.indexOf MutTup.lastIndexOf MutTup.every MutTup.some MutTup.forEach MutTup.map MutTup.filter \
+            MutTup.reduce MutTup.reduceRight MutTup.find MutTup.findIndex MutTup.fill MutTup.copyWithin \
+            MutTup.entries MutTup.keys MutTup.values MutTup.includes MutTup.flatMap MutTup.flat MutTup.at \
+            MutTup.[Symbol.iterator] Str.toString Str.charAt Str.charCodeAt Str.concat Str.indexOf Str.lastIndexOf \
+            Str.localeCompare Str.match Str.replace Str.search Str.slice Str.split Str.substring Str.toLowerCase \
+            Str.toLocaleLowerCase Str.toUpperCase Str.toLocaleUpperCase Str.trim Str.substr Str.valueOf \
+            Str.codePointAt Str.includes Str.endsWith Str.normalize Str.repeat Str.startsWith Str.anchor Str.big \
+            Str.blink Str.bold Str.fixed Str.fontcolor Str.fontsize Str.italics Str.link Str.small Str.strike Str.sub \
+            Str.sup Str.padStart Str.padEnd Str.trimEnd Str.trimStart Str.trimLeft Str.trimRight Str.matchAll \
+            Str.replaceAll Str.at Str.[Symbol.iterator] Arr.toString Arr.toLocaleString Arr.concat Arr.join Arr.slice \
+            Arr.indexOf Arr.lastIndexOf Arr.every Arr.some Arr.forEach Arr.map Arr.filter Arr.reduce Arr.reduceRight \
+            Arr.find Arr.findIndex Arr.entries Arr.keys Arr.values Arr.includes Arr.flatMap Arr.flat Arr.at \
+            Arr.[Symbol.iterator] rev.ra rev.rb";
         assert_eq!(partition(Some(false)), not_readonly, "settled not readonly");
         let unsettled = "I.a I.b I.c I.quoted-key I.[Symbol.iterator] K.x K.y K.z K.p K.#q K.pp K.rp K.s K.t \
             K.prototype X.c X.quoted-key X.[Symbol.iterator] X.extra Y.a Inst.x Inst.y Inst.z Inst.p Inst.#q Inst.pp \
-            Inst.rp Tup.[Symbol.unscopables] MutTup.[Symbol.unscopables] MutTup.0 MutTup.length Str.length \
-            Arr.length Arr.[Symbol.unscopables] ns.lit ns.ro ns.gg ns.ss ns.method ns.short ns.computed ns.spread \
-            fn.attached N.c N.l N.v N.f N.Kn N.En G.gr G.gw Gi.gr Gi.gw fx.dotted fx.bracketed";
+            Inst.rp Tup.[Symbol.unscopables] MutTup.0 MutTup.length MutTup.[Symbol.unscopables] Str.length Arr.length \
+            Arr.[Symbol.unscopables] ns.lit ns.ro ns.gg ns.ss ns.method ns.short ns.computed ns.spread fn.attached \
+            N.c N.l N.v N.f N.Kn N.En G.gr G.gw Gi.gr Gi.gw fx.dotted fx.bracketed";
         assert_eq!(partition(None), unsettled, "asked");
         let pinned = [
-            ("K.pp", 171),
-            ("I.a", 173),
-            ("K.x", 174),
-            ("I.m", 175),
-            ("K.method", 176),
-            ("I.g", 179),
-            ("I.so", 180),
-            ("ns.lit", 304),
-            ("ns.short", 305),
+            ("K.pp", 170),
+            ("I.a", 172),
+            ("K.x", 173),
+            ("I.m", 174),
+            ("K.method", 175),
+            ("I.g", 178),
+            ("I.so", 179),
+            ("ns.lit", 303),
+            ("ns.short", 304),
         ];
         for (at, kind) in pinned {
             assert_eq!(kinds.get(at), Some(&vec![kind]), "{at}: {kinds:#?}");
@@ -1552,17 +1575,17 @@ mod tests {
         }
     }
 
-    /// The kinds (tsrs_ast 0.24.0's `Kind`, the version [`the_declaration_kinds_are_read_from_the_pinned_tsrs`] holds)
+    /// The kinds (tsrs_ast 7.1.1's `Kind`, the version [`the_declaration_kinds_are_read_from_the_pinned_tsrs`] holds)
     /// of the nodes that make a declaration an assignment or `Object.defineProperty` one, after TypeScript's
     /// `getAssignmentDeclarationKind`, and of the JSDoc tags that declare a property.
     const ASSIGNMENT_DECLARATION: [(&str, u32); 7] = [
-        ("PropertyAccessExpression", 213),
-        ("ElementAccessExpression", 214),
-        ("CallExpression", 215),
-        ("BinaryExpression", 228),
-        ("JSDocCallbackTag", 332),
-        ("JSDocTypedefTag", 339),
-        ("JSDocPropertyTag", 341),
+        ("PropertyAccessExpression", 212),
+        ("ElementAccessExpression", 213),
+        ("CallExpression", 214),
+        ("BinaryExpression", 227),
+        ("JSDocCallbackTag", 331),
+        ("JSDocTypedefTag", 338),
+        ("JSDocPropertyTag", 340),
     ];
 
     /// The syntax kind numbers above are tsrs's and change when it renumbers, which no check here can see; this fails
@@ -1599,7 +1622,7 @@ mod tests {
             .collect();
         assert_eq!(
             versions,
-            ["\"0.24.0\""],
+            ["\"7.1.1\""],
             "tsrs_ast moved: re-read NO_ASSIGNMENT_DECLARATION and ASSIGNMENT_DECLARATION from its Kind"
         );
         PinCheck::Checked
@@ -1700,13 +1723,13 @@ mod tests {
     #[test]
     fn the_pin_check_is_skipped_only_without_a_lockfile() {
         assert!(matches!(tsrs_ast_pin(None), PinCheck::Skipped(why) if why.contains("no Cargo.lock")));
-        let lock = "[[package]]\nname = \"tsrs_ast\"\nversion = \"0.24.0\"\n";
+        let lock = "[[package]]\nname = \"tsrs_ast\"\nversion = \"7.1.1\"\n";
         assert!(matches!(tsrs_ast_pin(Some(lock)), PinCheck::Checked));
-        let moved = std::panic::catch_unwind(|| tsrs_ast_pin(Some(&lock.replace("0.24.0", "0.25.0"))));
+        let moved = std::panic::catch_unwind(|| tsrs_ast_pin(Some(&lock.replace("7.1.1", "7.1.2"))));
         assert!(moved.is_err());
     }
 
-    /// The answer settles only what its fields decide; an answer without check flags settles nothing.
+    /// The answer settles only what its fields decide; check flags it leaves out are zero (Go's `omitzero`).
     #[test]
     fn readonly_is_settled_only_from_what_the_answer_carries() {
         let settled = |extra: serde_json::Value| {
@@ -1716,13 +1739,15 @@ mod tests {
             }
             serde_json::from_value::<SymbolInfo>(symbol).unwrap().settled_readonly()
         };
-        let mapped = |check_flags: u64| serde_json::json!({ "flags": 4, "checkFlags": check_flags, "declarations": ["1.173./a.ts"] });
+        let mapped = |check_flags: u64| serde_json::json!({ "flags": 4, "checkFlags": check_flags, "declarations": ["1.172.#1./a.ts"] });
         assert_eq!(settled(mapped(8 | (1 << 21))), Some(true));
         // Mapped, union or intersection (property or method), reverse-mapped: made with no value declaration.
         for made in [1 << 21, 2, 4, 1 << 16, (1 << 21) | 1] {
             assert_eq!(settled(mapped(made)), Some(false), "{made}");
         }
-        assert_eq!(settled(serde_json::json!({ "flags": 4, "declarations": ["1.173./a.ts"] })), None);
+        assert_eq!(settled(serde_json::json!({ "flags": 4, "declarations": ["1.172.#1./a.ts"] })), None);
+        // An enum member, its zero check flags left out.
+        assert_eq!(settled(serde_json::json!({ "flags": 8 })), Some(true));
         // No value declaration, and no check flag that says the checker made it without one: the field may have gone
         // missing from a declared, instantiated, late-bound or index-signature property's answer, so its `readonly`
         // modifier is unread.
@@ -1730,23 +1755,22 @@ mod tests {
             assert_eq!(settled(mapped(unproven)), None, "{unproven}");
         }
         let synthetic_declared = serde_json::json!({
-            "flags": 4, "checkFlags": 2, "declarations": ["1.173./a.ts"], "valueDeclaration": "1.173./a.ts"
+            "flags": 4, "checkFlags": 2, "declarations": ["1.172.#1./a.ts"], "valueDeclaration": "1.172.#1./a.ts"
         });
         assert_eq!(settled(synthetic_declared), None);
         let declared = serde_json::json!({
-            "flags": 4, "checkFlags": 0, "declarations": ["1.173./a.ts"], "valueDeclaration": "1.173./a.ts"
+            "flags": 4, "checkFlags": 0, "declarations": ["1.172.#1./a.ts"], "valueDeclaration": "1.172.#1./a.ts"
         });
         assert_eq!(settled(declared), None);
         assert_eq!(settled(serde_json::json!({ "flags": 2, "checkFlags": 0 })), None);
         assert_eq!(settled(serde_json::json!({ "flags": 32768, "checkFlags": 0 })), Some(true));
         assert_eq!(settled(serde_json::json!({ "flags": 32768 | 65536, "checkFlags": 0 })), Some(false));
         assert_eq!(
-            settled(serde_json::json!({ "flags": 8 | 4, "checkFlags": 0, "valueDeclaration": "1.307./a.ts" })),
+            settled(serde_json::json!({ "flags": 8 | 4, "checkFlags": 0, "valueDeclaration": "1.306.#1./a.ts" })),
             Some(true)
         );
         for (name, kind) in ASSIGNMENT_DECLARATION {
-            let assigned =
-                serde_json::json!({ "flags": 4, "checkFlags": 1 << 21, "declarations": [format!("1.{kind}./a.js")] });
+            let assigned = serde_json::json!({ "flags": 4, "checkFlags": 1 << 21, "declarations": [format!("1.{kind}.#1./a.js")] });
             assert_eq!(settled(assigned), None, "{name}");
         }
         assert_eq!(settled(serde_json::json!({ "flags": 4, "checkFlags": 0, "declarations": ["bad"] })), None);
@@ -1856,7 +1880,7 @@ mod tests {
                 Rpc::open_programs(checker.client(), deadline, Some(tsconfig.as_str()), &files, true, 2).await.unwrap();
             let programs: Vec<Arc<Rpc>> = programs.into_iter().map(Arc::new).collect();
             let lanes: Vec<(u64, String)> =
-                programs.iter().map(|program| (program.snapshot, program.project.clone())).collect();
+                programs.iter().map(|program| (program.snapshot, program.project.id.clone())).collect();
             let outcome = answer_on(&programs, &request, &files).await.unwrap();
             let recording = programs[0].recording().unwrap();
             programs[0].release().await;
@@ -1933,7 +1957,8 @@ mod tests {
                     // As many programs as asked for.
                     let params: Value = serde_json::from_slice(params).unwrap();
                     let count = params["createPrograms"].as_array().map_or(1, Vec::len);
-                    let projects: Vec<Value> = (0..count).map(|n| json!({ "id": format!("p{n}") })).collect();
+                    let projects: Vec<Value> =
+                        (0..count).map(|n| json!({ "id": format!("p{n}"), "handle": n + 1 })).collect();
                     Ok(json!({ "snapshot": 1, "projects": projects }).to_string())
                 }
                 "updateSnapshot" if self.panics => panic!("checker invariant broken"),
@@ -2032,7 +2057,7 @@ mod tests {
     fn a_reference_is_written_back_as_it_arrived() {
         let symbol: SymbolInfo =
             serde_json::from_str(r#"{"reference":{"kind":1,"id":4,"file":"7"},"name":"a","flags":0}"#).unwrap();
-        let scoped = |ask| Scoped { project: "p0", snapshot: 3, ask };
+        let scoped = |ask| Scoped { project: 1, snapshot: 3, ask };
 
         let one = serde_json::to_string(&scoped(Ask::TypeOfSymbol { symbol: &symbol.reference })).unwrap();
         let both = [&symbol.reference, &symbol.reference];
@@ -2045,19 +2070,16 @@ mod tests {
             serde_json::to_string(&BatchRequests { requests: &requests, continuation_token: Some("t") }).unwrap();
 
         assert_eq!(symbol.reference.text(), r#"{"kind":1,"id":4,"file":"7"}"#);
-        assert_eq!(one, r#"{"project":"p0","snapshot":3,"symbol":{"kind":1,"id":4,"file":"7"}}"#);
+        assert_eq!(one, r#"{"project":1,"snapshot":3,"symbol":{"kind":1,"id":4,"file":"7"}}"#);
         assert_eq!(
             many,
-            r#"{"project":"p0","snapshot":3,"symbols":[{"kind":1,"id":4,"file":"7"},{"kind":1,"id":4,"file":"7"}]}"#
+            r#"{"project":1,"snapshot":3,"symbols":[{"kind":1,"id":4,"file":"7"},{"kind":1,"id":4,"file":"7"}]}"#
         );
         assert_eq!(
             page,
-            r#"{"requests":[{"method":"isReadonlySymbol","params":{"project":"p0","snapshot":3,"symbol":{"kind":1,"id":4,"file":"7"}}},{"method":"getTypesOfType","params":{"project":"p0","snapshot":3,"objectId":12}}],"continuationToken":"t"}"#
+            r#"{"requests":[{"method":"isReadonlySymbol","params":{"project":1,"snapshot":3,"symbol":{"kind":1,"id":4,"file":"7"}}},{"method":"getTypesOfType","params":{"project":1,"snapshot":3,"objectId":12}}],"continuationToken":"t"}"#
         );
-        assert_eq!(
-            serde_json::to_string(&scoped(Ask::SourceFileNames {})).unwrap(),
-            r#"{"project":"p0","snapshot":3}"#
-        );
+        assert_eq!(serde_json::to_string(&scoped(Ask::SourceFileNames {})).unwrap(), r#"{"project":1,"snapshot":3}"#);
     }
 
     /// Stands in for a session: answers what a session needs to go on (a snapshot, compiler options, a batch's page),
@@ -2075,7 +2097,7 @@ mod tests {
                 "parseConfigFile" => r#"{"options":{"strict":true}}"#.to_string(),
                 "createSnapshot" | "updateSnapshot" => {
                     let n = self.snapshots.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    json!({ "snapshot": n, "projects": [{ "id": format!("p{n}") }] }).to_string()
+                    json!({ "snapshot": n, "projects": [{ "id": format!("p{n}"), "handle": n }] }).to_string()
                 }
                 "batchRequests" => {
                     let params: Value = serde_json::from_str(&text).unwrap();
@@ -2162,7 +2184,7 @@ mod tests {
             rpc.batch(vec![
                 Ask::DocumentationComment { symbol: &symbol },
                 Ask::JsDocTags { symbol: &symbol },
-                Ask::SymbolOfDeclaration { location: "12.171./p/b.tsx" },
+                Ask::SymbolOfDeclaration { location: Location("12.170.#3./p/b.tsx") },
             ])
             .await
             .ok();
@@ -2198,35 +2220,35 @@ mod tests {
 parseConfigFile {"file":"/p/tsconfig.json"}
 createSnapshot {"createPrograms":[{"rootFiles":["/p/a.ts","/p/b.tsx"],"compilerOptions":{"strict":true}}]}
 updateSnapshot {"snapshot":1,"changes":{"createPrograms":[{"rootFiles":["/p/a.ts","/p/b.tsx"],"compilerOptions":{"strict":true}}],"ensurePrograms":true}}
-getSourceFileNames {"project":"p1","snapshot":1}
-getSymbolOfSourceFile {"project":"p1","snapshot":1,"file":"/p/a.ts"}
-getExportsOfModule {"project":"p1","snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}
-getAliasedSymbol {"project":"p1","snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}
-getTypeOfSymbol {"project":"p1","snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}
-getTypesOfSymbols {"project":"p1","snapshot":1,"symbols":[{"kind":1,"id":4,"file":"7"},{"kind":1,"id":5}]}
-getSignaturesOfType {"project":"p1","snapshot":1,"type":11,"kind":0}
-getSignaturesOfType {"project":"p1","snapshot":1,"type":11,"kind":1}
-getTypeParametersOfSignature {"project":"p1","snapshot":1,"objectId":12}
-getDefaultFromTypeParameter {"project":"p1","snapshot":1,"objectId":13}
-getDeclaredTypeOfSymbol {"project":"p1","snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}
-getSemanticDiagnostics {"project":"p1","snapshot":1,"files":["/p/b.tsx"]}
-getSymbolOfType {"project":"p1","snapshot":1,"objectId":14}
-getBaseTypes {"project":"p1","snapshot":1,"type":15}
-getAliasTypeArgumentsOfType {"project":"p1","snapshot":1,"objectId":16}
-getTargetOfType {"project":"p1","snapshot":1,"objectId":17}
-getParentOfSymbolForChecker {"project":"p1","snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}
-batchRequests {"requests":[{"method":"isReadonlySymbol","params":{"project":"p1","snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}},{"method":"isReadonlySymbol","params":{"project":"p1","snapshot":1,"symbol":{"kind":1,"id":5}}}]}
-batchRequests {"requests":[{"method":"getDocumentationComment","params":{"project":"p1","snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}},{"method":"getJsDocTags","params":{"project":"p1","snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}},{"method":"getSymbolOfDeclarationForChecker","params":{"project":"p1","snapshot":1,"location":"12.171./p/b.tsx"}}]}
-batchRequests {"requests":[{"method":"getParentOfSymbolForChecker","params":{"project":"p1","snapshot":1,"symbol":{"kind":1,"id":5}}}]}
-getParametersOfSignature {"project":"p1","snapshot":1,"objectId":18}
-getReturnTypeOfSignature {"project":"p1","snapshot":1,"objectId":19}
-getPropertiesOfType {"project":"p1","snapshot":1,"type":20}
-getTypesOfType {"project":"p1","snapshot":1,"objectId":21}
-getTypeArguments {"project":"p1","snapshot":1,"type":22}
-batchRequests {"requests":[{"method":"getSignaturesOfType","params":{"project":"p1","snapshot":1,"type":23,"kind":0}},{"method":"getSignaturesOfType","params":{"project":"p1","snapshot":1,"type":23,"kind":1}},{"method":"getPropertiesOfType","params":{"project":"p1","snapshot":1,"type":23}},{"method":"getIndexInfosOfType","params":{"project":"p1","snapshot":1,"type":23}}]}
-getAliasSymbolOfType {"project":"p1","snapshot":1,"objectId":24}
-typeToString {"project":"p1","snapshot":1,"type":25}
-typeToString {"project":"p1","snapshot":1,"type":26,"flags":9453569}
+getSourceFileNames {"project":1,"snapshot":1}
+getSymbolOfSourceFile {"project":1,"snapshot":1,"file":"/p/a.ts"}
+getExportsOfModule {"project":1,"snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}
+getAliasedSymbol {"project":1,"snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}
+getTypeOfSymbol {"project":1,"snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}
+getTypesOfSymbols {"project":1,"snapshot":1,"symbols":[{"kind":1,"id":4,"file":"7"},{"kind":1,"id":5}]}
+getSignaturesOfType {"project":1,"snapshot":1,"type":11,"kind":0}
+getSignaturesOfType {"project":1,"snapshot":1,"type":11,"kind":1}
+getTypeParametersOfSignature {"project":1,"snapshot":1,"objectId":12}
+getDefaultFromTypeParameter {"project":1,"snapshot":1,"objectId":13}
+getDeclaredTypeOfSymbol {"project":1,"snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}
+getSemanticDiagnostics {"project":1,"snapshot":1,"files":["/p/b.tsx"]}
+getSymbolOfType {"project":1,"snapshot":1,"objectId":14}
+getBaseTypes {"project":1,"snapshot":1,"type":15}
+getAliasTypeArgumentsOfType {"project":1,"snapshot":1,"objectId":16}
+getTargetOfType {"project":1,"snapshot":1,"objectId":17}
+getParentOfSymbolForChecker {"project":1,"snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}
+batchRequests {"requests":[{"method":"isReadonlySymbol","params":{"project":1,"snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}},{"method":"isReadonlySymbol","params":{"project":1,"snapshot":1,"symbol":{"kind":1,"id":5}}}]}
+batchRequests {"requests":[{"method":"getDocumentationComment","params":{"project":1,"snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}},{"method":"getJsDocTags","params":{"project":1,"snapshot":1,"symbol":{"kind":1,"id":4,"file":"7"}}},{"method":"getSymbolOfDeclarationForChecker","params":{"project":1,"snapshot":1,"location":"12.#3"}}]}
+batchRequests {"requests":[{"method":"getParentOfSymbolForChecker","params":{"project":1,"snapshot":1,"symbol":{"kind":1,"id":5}}}]}
+getParametersOfSignature {"project":1,"snapshot":1,"objectId":18}
+getReturnTypeOfSignature {"project":1,"snapshot":1,"objectId":19}
+getPropertiesOfType {"project":1,"snapshot":1,"type":20}
+getTypesOfType {"project":1,"snapshot":1,"objectId":21}
+getTypeArguments {"project":1,"snapshot":1,"type":22}
+batchRequests {"requests":[{"method":"getSignaturesOfType","params":{"project":1,"snapshot":1,"type":23,"kind":0}},{"method":"getSignaturesOfType","params":{"project":1,"snapshot":1,"type":23,"kind":1}},{"method":"getPropertiesOfType","params":{"project":1,"snapshot":1,"type":23}},{"method":"getIndexInfosOfType","params":{"project":1,"snapshot":1,"type":23}}]}
+getAliasSymbolOfType {"project":1,"snapshot":1,"objectId":24}
+typeToString {"project":1,"snapshot":1,"type":25}
+typeToString {"project":1,"snapshot":1,"type":26,"flags":9453569}
 updateSnapshot {"snapshot":1,"changes":{"fileSystem":{"kind":"layer","files":{"/p/probe.ts":"export {};"}},"reconfigurePrograms":[{"id":"p1","rootFiles":["/p/a.ts","/p/b.tsx","/p/probe.ts"],"compilerOptions":{"strict":true}}],"ensurePrograms":true}}
 release {"snapshot":3}
 createSnapshot {"fileSystem":{"kind":"layer","files":{"/p/probe.ts":"export {};"}},"createPrograms":[{"rootFiles":["/p/probe.ts"],"compilerOptions":{"strict":true}}]}
@@ -2252,10 +2274,10 @@ release {"snapshot":1}
     /// What tsrs reads of each request's parameters, and of the objects nested in them: the name, the keys a request
     /// must send for its answer to be the one asked, and the keys it may leave out. tsrs reads a missing key as its
     /// zero value and ignores one it does not know, so neither a misspelled key nor a missing one fails a request.
-    /// This table is a copy, so it guards our types against what tsrs 0.24 read; the guard against tsrs changing is
+    /// This table is a copy, so it guards our types against what tsrs 7.1.1 reads; the guard against tsrs changing is
     /// `each_parameter_that_chooses_the_answer_changes_it`, which asks a real checker and fails when a key is ignored.
     ///
-    /// Copied from `params_fields` in `tsrs_api` 0.24.0 (`src/paramfields.rs`, `pub(crate)`, so not importable): each
+    /// Copied from `params_fields` in `tsrs_api` 7.1.1 (`src/paramfields.rs`, `pub(crate)`, so not importable): each
     /// method's arm, then the nested structs by Go name. `getSymbolOfDeclarationForChecker` and
     /// `getParentOfSymbolForChecker` have no arm; their keys are what their handlers read (`src/checker/dispatch.rs`
     /// names them, `handlers_symbols.rs` reads `location` or `symbol` and, in `setup`, `snapshot` and `project`). To
@@ -2676,8 +2698,8 @@ release {"snapshot":1}
                     case(
                         "location",
                         [
-                            Ask::SymbolOfDeclaration { location: alpha_declaration },
-                            Ask::SymbolOfDeclaration { location: beta_declaration },
+                            Ask::SymbolOfDeclaration { location: Location(alpha_declaration) },
+                            Ask::SymbolOfDeclaration { location: Location(beta_declaration) },
                         ],
                         ["Alpha", "Beta"],
                     ),

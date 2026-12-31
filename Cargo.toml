@@ -54,9 +54,9 @@ oxc_resolver      = "11"
 
 # The TypeScript checker the semantic backend links (ADR 0026). Exact pins: a bump is a parity check against the Go
 # checker, never a lockfile refresh.
-tsrs_api          = "=0.24.0"
-tsrs_vfs          = "=0.24.0"
-tsrs_core         = "=0.24.0"
+tsrs_api          = "=7.1.1"
+tsrs_vfs          = "=7.1.1"
+tsrs_core         = "=7.1.1"
 
 # Core data
 compact_str       = { version = "0.10", features = ["serde"] }

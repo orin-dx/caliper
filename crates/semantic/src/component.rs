@@ -302,16 +302,18 @@ mod tests {
     #[test]
     fn the_declaring_path_is_what_follows_the_node_id_and_position() {
         assert_eq!(
-            declared_in("48.264./proj/node_modules/@types/react/index.d.ts"),
+            declared_in("48.263.#1./proj/node_modules/@types/react/index.d.ts"),
             "/proj/node_modules/@types/react/index.d.ts"
         );
         assert_eq!(declared_in("garbage"), "");
+        // The handle tsrs 0.24 wrote, without the source file id: no path is read off it.
+        assert_eq!(declared_in("48.264./proj/node_modules/@types/react/index.d.ts"), "");
     }
 
     #[test]
     fn only_properties_declared_in_types_react_are_excluded() {
-        assert!(is_react_declared(&property("1.2./p/node_modules/@types/react/index.d.ts")));
-        assert!(!is_react_declared(&property("1.2./p/src/button.tsx")));
-        assert!(!is_react_declared(&property("1.2./p/node_modules/@chakra-ui/react/dist/index.d.ts")));
+        assert!(is_react_declared(&property("1.2.#1./p/node_modules/@types/react/index.d.ts")));
+        assert!(!is_react_declared(&property("1.2.#1./p/src/button.tsx")));
+        assert!(!is_react_declared(&property("1.2.#1./p/node_modules/@chakra-ui/react/dist/index.d.ts")));
     }
 }

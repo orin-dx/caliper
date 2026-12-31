@@ -978,7 +978,8 @@ mod tests {
                 "createSnapshot" => {
                     let params: serde_json::Value = serde_json::from_slice(params).unwrap();
                     let count = params["createPrograms"].as_array().map_or(1, Vec::len);
-                    let projects: Vec<_> = (0..count).map(|n| serde_json::json!({ "id": format!("p{n}") })).collect();
+                    let projects: Vec<_> =
+                        (0..count).map(|n| serde_json::json!({ "id": format!("p{n}"), "handle": n + 1 })).collect();
                     Ok(serde_json::json!({ "snapshot": 1, "projects": projects }).to_string())
                 }
                 _ => {
@@ -1046,7 +1047,8 @@ mod tests {
                 "createSnapshot" => {
                     let params: serde_json::Value = serde_json::from_slice(params).unwrap();
                     let count = params["createPrograms"].as_array().map_or(1, Vec::len);
-                    let projects: Vec<_> = (0..count).map(|n| serde_json::json!({ "id": format!("p{n}") })).collect();
+                    let projects: Vec<_> =
+                        (0..count).map(|n| serde_json::json!({ "id": format!("p{n}"), "handle": n + 1 })).collect();
                     Ok(serde_json::json!({ "snapshot": 1, "projects": projects }).to_string())
                 }
                 _ => Err(checker::Failure { message: "refused".to_string(), panicked: false }),
@@ -1437,8 +1439,9 @@ mod tests {
                     made.push(snapshot);
                     let alive = made.len() - self.released.lock().unwrap().len();
                     self.peak.fetch_max(alive as u64, Ordering::Relaxed);
-                    let projects: Vec<_> =
-                        (0..count).map(|n| serde_json::json!({ "id": format!("p{snapshot}-{n}") })).collect();
+                    let projects: Vec<_> = (0..count)
+                        .map(|n| serde_json::json!({ "id": format!("p{snapshot}-{n}"), "handle": n + 1 }))
+                        .collect();
                     Ok(serde_json::json!({ "snapshot": snapshot, "projects": projects }).to_string())
                 }
                 _ => Err(checker::Failure { message: "refused".to_string(), panicked: false }),
