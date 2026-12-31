@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01KX8ZPKvnwb4Wy5om4TCxBM",
+  "agent_id": "a969f2e55f170a0e2",
+  "task_description": "Adopt tsrs 7.1.1",
+  "token_usage": {
+    "input_tokens": 300,
+    "cache_creation_tokens": 832382,
+    "cache_read_tokens": 27103022,
+    "output_tokens": 61032,
+    "api_call_count": 148
+  },
+  "started_at": "2026-12-31T11:48:24.674962-08:00",
+  "completed_at": "2026-12-31T12:16:07.880978-08:00"
+}
