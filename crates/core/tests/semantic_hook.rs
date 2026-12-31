@@ -1190,3 +1190,27 @@ fn an_answer_given_before_a_change_is_never_laid_over_the_output_published_after
 
     assert_eq!(names(&answers.output(&session)), ["text"], "the answer asked before the change is not laid over it");
 }
+
+/// A refinement asked for the output of a revision the session has moved past answers nothing and holds nothing, so
+/// a caller reading the answers back at that revision never gets keys without their components.
+#[test]
+fn a_refinement_for_a_revision_the_session_has_moved_past_answers_nothing() {
+    let project = project(&[("Button.tsx", BUTTON)]);
+    let options = PipelineOptions { src_dirs: vec![project.root.clone()], ..Default::default() };
+    let session =
+        WatchSession::new(options).with_semantic(Fake::new(Duration::ZERO, finds_size), Duration::from_secs(5));
+    drop(session.initialize());
+    let answers = caliper_docgen_core::pipeline::CheckerAnswers::default();
+    let keys = vec!["Button".to_owned()];
+    let read_at = session.revision();
+
+    let file = project.root.join("Button.tsx");
+    std::fs::write(&file, "export function Button(props: { text: string }) { return null; }").unwrap();
+    let now = session.update_file(&file).revision;
+    assert_ne!(now, read_at);
+
+    assert_eq!(answers.refine_at(&session, &keys, read_at).keys, Vec::<String>::new());
+    assert_eq!(answers.entry("Button", read_at).map(|entry| entry.display_name), None);
+    assert_eq!(answers.entry("Button", now).map(|entry| entry.display_name), None);
+    assert_eq!(answers.refine_at(&session, &keys, now).keys, keys);
+}

@@ -93,10 +93,16 @@ impl CheckerAnswers {
     /// because the checker was too slow is not held, so the next call asks again; nothing is held when a change was
     /// applied meanwhile.
     pub fn refine(&self, session: &WatchSession, keys: &[String]) -> Refined {
-        if keys.is_empty() {
+        self.refine_at(session, keys, session.revision())
+    }
+
+    /// [`refine`](Self::refine) for `keys` read from the output of `revision`: nothing is asked or held when the
+    /// session has moved past `revision`, so a caller that reads the answers back at `revision` finds every key it is
+    /// told was answered.
+    pub fn refine_at(&self, session: &WatchSession, keys: &[String], revision: u64) -> Refined {
+        if keys.is_empty() || session.revision() != revision {
             return Refined::default();
         }
-        let revision = session.revision();
         let forgotten = self.held().forgotten;
         let answered = session.components_batched(keys, BATCH_WAIT);
         let mut held = self.held();
