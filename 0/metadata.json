@@ -1,0 +1,212 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB6QJCM0Q41DRDSZK7KS450S",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-31T19:00:15.21594Z",
+  "branch": "ci/one-version-for-every-package",
+  "checkpoints_count": 4,
+  "save_step_count": 6,
+  "files_touched": [
+    ".changeset/one-version-for-every-package.md",
+    ".changeset/semantic-follows-core-0-13.md",
+    "callisto.toml"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "73aa86cc2261",
+  "previous_checkpoint_id": "01MB6NBRRAVD612NWKEHJBZNV1",
+  "checkpoint_transcript_start": 11411,
+  "transcript_lines_at_start": 11411,
+  "compact_transcript_start": 810,
+  "token_usage": {
+    "input_tokens": 70,
+    "cache_creation_tokens": 37775,
+    "cache_read_tokens": 9817356,
+    "output_tokens": 18704,
+    "api_call_count": 35,
+    "subagent_tokens": {
+      "input_tokens": 339,
+      "cache_creation_tokens": 364338,
+      "cache_read_tokens": 23638349,
+      "output_tokens": 71789,
+      "api_call_count": 172
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1146,
+    "cache_creation_tokens": 3013980,
+    "cache_read_tokens": 127241633,
+    "output_tokens": 305340,
+    "api_call_count": 562,
+    "subagent_tokens": {
+      "input_tokens": 4703,
+      "cache_creation_tokens": 10860209,
+      "cache_read_tokens": 337285518,
+      "output_tokens": 1488107,
+      "api_call_count": 2334
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 751,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 747,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_013m3aj71PMnqeKshK4h6ori",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:check"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9140,
+        "end": 9141,
+        "entry_ids": [
+          "a8bc8ead-f958-4b99-8fe7-8565070bcf74"
+        ],
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:check",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01KhdyL4qXmRzzX2W3m1KLch",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9152,
+        "end": 9153,
+        "entry_ids": [
+          "5360e824-3723-4fa3-b207-1ca2c6501255"
+        ],
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01QsaNm6inLGg5yRXxKyJ9yE",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:fix"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9945,
+        "end": 9946,
+        "entry_ids": [
+          "593182bb-f8da-48c0-9e37-bf53801c5b79"
+        ],
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:fix",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 106
+  },
+  "summary": {
+    "intent": "Continue the caliper roadmap after merging the eager-merge-grouping PR: land the test PR, run the dependency update, start S7d with the answer ledger, decide on the next release, and unify package versioning.",
+    "outcome": "Pushed test PR #580 with lint passing, closed #574 as superseded, and ruled out S1 (no crash at up to 100,000 nesting levels). Started the dependency-update worker and the S7d design pass, recommended releasing 0.13 via #570 now, and pushed a branch putting all 8 packages in one fixed Callisto version group (semantic goes 0.6.0 to 0.13.0).",
+    "learnings": {
+      "repo": [
+        "Callisto (release tool) is at 0.24, found under proto; it keeps release PR #570 updated and a dry run shows planned versions per package.",
+        "Lint recipe runs `pnpm install` internally, so a lockfile change on main (e.g. from #578) can fail lint for environmental reasons; reinstall deps and rerun.",
+        "Caliper refuses over-nested files with EXCESSIVE_NESTING (extract exits 2). The checker reports UNRESOLVABLE_IMPORT for types it cannot resolve, and the prop falls back to its written name.",
+        "tsrs parses or declines extremely deep nesting (parens, Array<>, conditional chains, arrow chains up to 100,000 levels) without aborting; the checker lane already tests printing a type 10,000 deep.",
+        "Dependency-update constraints: move tsrs and oxc only together, keep the `typescript-6` alias for react-docgen-typescript, keep minimum Rust version 1.100.",
+        "`cargo mutants` was used to judge test strength of #579 code; before the new test 5 injected faults went unnoticed, afterward 1 does and it cannot change output.",
+        "Changesets live in .changeset/; callisto.toml defines version groups. Semantic was previously versioned separately from core."
+      ],
+      "code": [
+        {
+          "path": "callisto.toml",
+          "finding": "Changed to put all 8 packages in one fixed group so they share one version; the dry run gives 0.13.0 for all."
+        },
+        {
+          "path": ".changeset/semantic-follows-core-0-13.md",
+          "finding": "Rewritten from promising semantic 0.7 to reflect semantic following core at 0.13."
+        }
+      ],
+      "workflow": [
+        "Chaining a push after a lint gate pushes the branch even if lint fails; gate the push on lint success.",
+        "Dry-running the version plan before committing a grouping change shows each package's resulting version.",
+        "For risky structural changes (S7d), run a read-only design pass first and plan 2-4 PRs, each with its own gate.",
+        "Ship risky changes in their own release so they can be reverted alone."
+      ]
+    },
+    "friction": [
+      "Lint failed due to a lockfile change from #578 and the push had already gone out because it was chained after lint.",
+      "Reading the lint failure output took several attempts, including from the unsandboxed temp dir.",
+      "Locating a local Callisto binary took several attempts before finding 0.24 under proto.",
+      "The user did not answer the paid-run questions (weekly with oracle, Storybook benchmark), so those stayed blocked.",
+      "The S1 result was verified only through CLI extract, not Vite or Storybook sessions."
+    ],
+    "open_items": [
+      "Dependency update (trail 673, branch deps/latest-2026-12-31) worker has not reported; PR body with old to new list pending.",
+      "S7d design pass result pending; then implement one PR at a time, followed by S7e (delete the structural resolver).",
+      "Decision pending on a paid weekly run with the oracle plus the Storybook-11 docgenServer benchmark on Chakra and Spectrum.",
+      "Merge release PR #570 for 0.13 (recheck its diff after #579 and #580); watch the first release workflow on Callisto 0.24.",
+      "The one-version-for-every-package branch was pushed with a trail but still needs a PR and review.",
+      "#580 CI not verified.",
+      "Later: trusted publishing and attestations for npm packages and crates, a shared `extract_checked` function, narrowing the public API, cleaning up old dependency-index cache files."
+    ]
+  }
+}
