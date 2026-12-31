@@ -370,9 +370,14 @@ fn is_own(property: &SymbolInfo) -> bool {
     })
 }
 
-/// `declarations` entries read `"<node index>.<kind>.<path>"`: the path is lower-cased, as the checker keys files.
+/// `declarations` entries read `"<node index>.<kind>.#<source file id>.<path>"`: the path is lower-cased, as the checker
+/// keys files.
 pub(crate) fn declared_in(declaration: &str) -> &str {
-    declaration.splitn(3, '.').nth(2).unwrap_or("")
+    let mut parts = declaration.splitn(4, '.');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(_index), Some(_kind), Some(file), Some(path)) if file.starts_with('#') => path,
+        _ => "",
+    }
 }
 
 /// Whether `converted` holds more than `budget` types, itself and every type inside it counted. Counted on the tree,
@@ -2252,7 +2257,7 @@ mod tests {
             "reference": { "kind": 1, "id": 40, "snapshot": 2 },
             "name": "size",
             "flags": 0,
-            "declarations": ["12.171./p/a.ts"],
+            "declarations": ["12.170.#1./p/a.ts"],
             "parent": { "id": 9, "file": "3" },
         });
         if let (Some(symbol), serde_json::Value::Object(fields)) = (symbol.as_object_mut(), fields) {
@@ -2421,7 +2426,7 @@ mod tests {
         let differing = [
             property(serde_json::json!({ "name": "tone" })),
             property(serde_json::json!({ "flags": flag::SYMBOL_OPTIONAL })),
-            property(serde_json::json!({ "declarations": ["12.171./p/b.ts"] })),
+            property(serde_json::json!({ "declarations": ["12.170.#1./p/b.ts"] })),
             property(serde_json::json!({ "parent": { "id": 10, "file": "3" } })),
             property(serde_json::json!({ "parent": null })),
         ];
@@ -2489,7 +2494,7 @@ mod tests {
     }
 
     fn members(properties: &[&str], extra: serde_json::Value) -> ObjectMembers {
-        let property = |file: &str| serde_json::json!({ "reference": {}, "name": "k", "flags": 4, "declarations": [format!("8.173.{file}")] });
+        let property = |file: &str| serde_json::json!({ "reference": {}, "name": "k", "flags": 4, "declarations": [format!("8.172.#1.{file}")] });
         let mut listed = serde_json::json!({
             "calls": [],
             "constructs": [],
