@@ -272,6 +272,82 @@ mod tests {
         assert!(opaque_left(&answers.over(&output)), "a structural part left over may be what the diagnostic is about");
     }
 
+    /// What the checker added is grouped as the whole-project merge groups it: one diagnostic naming every component it
+    /// is said of, one "N prop(s) of M component(s)" note per message with the counts summed, and a note keeps the
+    /// severity it was said at.
+    #[test]
+    fn what_the_checker_added_is_grouped_across_components_with_its_severity() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        for name in ["Button", "Card"] {
+            std::fs::write(
+                tmp.path().join(format!("{name}.tsx")),
+                format!("export function {name}(props: {{ label: string }}) {{ return null; }}\n"),
+            )
+            .unwrap();
+        }
+        let options = PipelineOptions {
+            src_dirs: vec![Utf8PathBuf::from_path_buf(tmp.path().to_owned()).unwrap()],
+            cache_dir: Some(Utf8PathBuf::from_path_buf(tmp.path().join("cache")).unwrap()),
+            ..Default::default()
+        };
+        let output = extract(&options);
+        let said = |key: &str, severity, code, message: &str| {
+            let mut diagnostic = Diagnostic::new(severity, code, message);
+            diagnostic.affects = vec![key.to_owned()];
+            diagnostic.help = Some("look".to_owned());
+            diagnostic
+        };
+        let answers = CheckerAnswers::default();
+        for (key, props) in [("Button", 2), ("Card", 3)] {
+            let answer = ComponentAnswer {
+                key: key.to_owned(),
+                entry: output.components[key].clone(),
+                diagnostics: vec![
+                    said(key, DiagnosticSeverity::Warning, DiagnosticCode::OpaqueType, "checker says"),
+                    said(
+                        key,
+                        DiagnosticSeverity::Warning,
+                        DiagnosticCode::SemanticBackend,
+                        &format!("{props} prop(s) of 1 component(s) were not read"),
+                    ),
+                    said(key, DiagnosticSeverity::Warning, DiagnosticCode::SemanticBackend, "1 component(s) timed out"),
+                    said(
+                        key,
+                        DiagnosticSeverity::Info,
+                        DiagnosticCode::SemanticBackend,
+                        "1 component(s) resolved by the TypeScript checker",
+                    ),
+                ],
+                checked: None,
+            };
+            answers.held().answers.insert(key.to_owned(), answer);
+        }
+        let merged = answers.over(&output);
+        let added: Vec<(DiagnosticSeverity, &str, Option<&str>, Vec<String>)> = merged.diagnostics
+            [output.diagnostics.len()..]
+            .iter()
+            .map(|diagnostic| {
+                let help = diagnostic.help.as_deref();
+                (diagnostic.severity.clone(), diagnostic.message.as_str(), help, diagnostic.affects.clone())
+            })
+            .collect();
+        let both = vec!["Button".to_owned(), "Card".to_owned()];
+        assert_eq!(
+            added,
+            [
+                (DiagnosticSeverity::Warning, "checker says", Some("look"), both.clone()),
+                (
+                    DiagnosticSeverity::Info,
+                    "2 component(s) resolved by the TypeScript checker",
+                    Some("look"),
+                    both.clone()
+                ),
+                (DiagnosticSeverity::Warning, "5 prop(s) of 2 component(s) were not read", Some("look"), both.clone()),
+                (DiagnosticSeverity::Warning, "2 component(s) timed out", Some("look"), both),
+            ]
+        );
+    }
+
     #[test]
     fn an_answer_the_checker_did_not_resolve_supersedes_nothing() {
         let (output, answers) = answered(None);
