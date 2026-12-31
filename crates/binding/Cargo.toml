@@ -21,7 +21,10 @@ camino.workspace       = true
 compact_str.workspace  = true
 tokio.workspace        = true
 serde_json.workspace   = true
-mimalloc               = { version = "3.7", default-features = false }
+# Node dlopens the addon. mimalloc's default initial-exec TLS marks the whole library DF_STATIC_TLS, so glibc must fit
+# all of its thread-locals into the small static TLS surplus, and "cannot allocate memory in static TLS block" once
+# they outgrow it. Local-dynamic TLS lets glibc allocate them per thread on demand. No effect on macOS or Windows.
+mimalloc               = { version = "3.7", default-features = false, features = ["local_dynamic_tls"] }
 
 [build-dependencies]
 napi-build = "2"
