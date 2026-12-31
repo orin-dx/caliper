@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB6TMHFRMSRD1MNXFEGQ67BZ",
+  "strategy": "manual-commit",
+  "branch": "lead/s7d-ledger",
+  "checkpoints_count": 3,
+  "files_touched": [
+    ".changeset/checker-answers-follow-the-revision.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 129929,
+    "cache_read_tokens": 5695780,
+    "output_tokens": 12384,
+    "api_call_count": 23,
+    "subagent_tokens": {
+      "input_tokens": 116,
+      "cache_creation_tokens": 136319,
+      "cache_read_tokens": 6610466,
+      "output_tokens": 23893,
+      "api_call_count": 57
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 799,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 793,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "98ff86556434f07e49e1c4fe65374c9961b52571"
+  ]
+}
