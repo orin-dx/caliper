@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01Ug9aS3iAHjbkUZDUFMA8uM",
+  "agent_id": "abcecf788f63bfc48",
+  "task_description": "Update all deps to latest",
+  "token_usage": {
+    "input_tokens": 260,
+    "cache_creation_tokens": 225626,
+    "cache_read_tokens": 19479353,
+    "output_tokens": 57252,
+    "api_call_count": 130
+  },
+  "started_at": "2026-12-31T10:23:44.063418-08:00",
+  "completed_at": "2026-12-31T11:01:50.393726-08:00"
+}
