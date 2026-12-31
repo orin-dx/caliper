@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB6VNXXQ29GXD2TDBH21GA8N",
+  "strategy": "manual-commit",
+  "branch": "deps/tsrs-7-1-1",
+  "checkpoints_count": 1,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 8,
+    "cache_creation_tokens": 3226,
+    "cache_read_tokens": 529593,
+    "output_tokens": 1758,
+    "api_call_count": 4,
+    "subagent_tokens": {
+      "input_tokens": 112,
+      "cache_creation_tokens": 97700,
+      "cache_read_tokens": 9309789,
+      "output_tokens": 26066,
+      "api_call_count": 54
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 815,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 809,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "caa2c88114b94a9413af035ad9c25db912f50193"
+  ]
+}
