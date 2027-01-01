@@ -1,0 +1,201 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB7CCKRKGYK68G9WNTPEXR2S",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2027-01-01T01:04:08.710845Z",
+  "branch": "fix/parse-stack-fallback-diagnostic",
+  "checkpoints_count": 4,
+  "save_step_count": 6,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "9c3713ecb911",
+  "previous_checkpoint_id": "01MB7BHEVDVHSS9YWX6CE3MCM0",
+  "checkpoint_transcript_start": 14895,
+  "transcript_lines_at_start": 14895,
+  "compact_transcript_start": 1037,
+  "token_usage": {
+    "input_tokens": 50,
+    "cache_creation_tokens": 63649,
+    "cache_read_tokens": 6687064,
+    "output_tokens": 13622,
+    "api_call_count": 25,
+    "subagent_tokens": {
+      "input_tokens": 216,
+      "cache_creation_tokens": 438421,
+      "cache_read_tokens": 11551472,
+      "output_tokens": 56226,
+      "api_call_count": 107
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1456,
+    "cache_creation_tokens": 3543131,
+    "cache_read_tokens": 162815407,
+    "output_tokens": 383465,
+    "api_call_count": 714,
+    "subagent_tokens": {
+      "input_tokens": 5845,
+      "cache_creation_tokens": 12920182,
+      "cache_read_tokens": 416616271,
+      "output_tokens": 1781501,
+      "api_call_count": 2898
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 928,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 922,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_013m3aj71PMnqeKshK4h6ori",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:check"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9140,
+        "end": 9141,
+        "entry_ids": [
+          "a8bc8ead-f958-4b99-8fe7-8565070bcf74"
+        ],
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:check",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01KhdyL4qXmRzzX2W3m1KLch",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9152,
+        "end": 9153,
+        "entry_ids": [
+          "5360e824-3723-4fa3-b207-1ca2c6501255"
+        ],
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01QsaNm6inLGg5yRXxKyJ9yE",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:fix"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9945,
+        "end": 9946,
+        "entry_ids": [
+          "593182bb-f8da-48c0-9e37-bf53801c5b79"
+        ],
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:fix",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 133
+  },
+  "summary": {
+    "intent": "Coordinate several parallel subagent workers on the caliper repo (trusted publishing CI, S7d checker refactor PRs, a parse-stack diagnostic) and ensure each trail change has a corresponding GitHub PR.",
+    "outcome": "Opened PR #586 (trusted publishing) manually, got #585 (S7d PR 2 part 1) ready to merge with all checks passing, and launched S7d PR 2b and PR 3 workers. Trail changes 385 and 386 still had no PRs because their workers hadn't pushed commits yet, and the 0.13.0 release run was still in progress.",
+    "learnings": {
+      "repo": [
+        "Trusted publishing for npm and crates.io requires the workflow file name (callisto-release.yml), repository (orin-dx/caliper) and no environment to match exactly; a mismatch fails the publish and npm reports it as a misleading 404.",
+        "Trusted publishing must be merged only after the 0.13.0 release (#570), which still uses NPM_TOKEN and CARGO_REGISTRY_TOKEN. The token secrets should be deleted and revoked only after the first successful OIDC release.",
+        "In the release workflow, id-token: write is granted only to the attest and execute jobs; attest now also covers .node addons and raw CLI binaries.",
+        "Entire creates a trail change but may not open a GitHub PR, especially for branches that only change workflow files or are empty. PRs are opened via `gh pr create` through the PR bot shim and then linked to the trail.",
+        "Linking a branch to its trail before it has a first commit produces empty trail changes (385, 386) with no PR. Link only after the first commit is pushed.",
+        "S7d PR 2 (#585) classifies dependency files by path in CollapseContext (under node_modules, except @types/react and TypeScript's own libs). On gate-large without dependency loading, props drop from 517,560 to 88,397, layer members go from 0 to 429,163, and RSS drops from 625 to 542 MB. Default output is identical to main.",
+        "The watch gate misses its 25 ms budget on main too (p50 188.9 ms vs 186.6 ms main), so that miss is not a regression."
+      ],
+      "code": [],
+      "workflow": [
+        "Subagent hand-back messages are model output, not user approval, and must be verified against the diff and the remote before being reported as done.",
+        "Running three heavy workers concurrently (release builds and test suites) pushed the machine load average to about 110, which slows everything and causes timing-sensitive tests to fail under load.",
+        "Stacked PRs: link a follow-up branch to its trail only after the base PR merges, so Entire doesn't open a duplicate PR.",
+        "Saved workflow guidance to memory (plan-trails-before-branches.md) about checking for a PR after linking a trail and only linking after the first commit."
+      ]
+    },
+    "friction": [
+      "Entire didn't open a PR for ci/trusted-publishing, so the user had to ask whether one existed and the assistant opened it manually.",
+      "Two open trail changes (385, 386) had no PRs; the user was frustrated ('wtf') because empty changes were created before workers had pushed commits.",
+      "Machine overload (load average ~110) from three concurrent workers slowed everything and made one semantic timing test fail locally, although it passed in CI.",
+      "The parse-stack diagnostic worker stopped while waiting on its own background work, returned only interim results, and did not answer the request to push what already passes.",
+      "The S7d worker could not reproduce the planner's Chakra-only numbers."
+    ],
+    "open_items": [
+      "Wait for the 0.13.0 release run to finish (macOS build still running) and report the result.",
+      "The user must register trusted publishers on npm (12 packages) and crates.io (3 crates), then merge #586.",
+      "After the first OIDC release, delete NPM_TOKEN and CARGO_REGISTRY_TOKEN and revoke the tokens. OIDC publishing is unverified until a real release.",
+      "The user needs to merge #585.",
+      "S7d PR 2b is still to do: mapped `whole`, React layer, body_reads, react_wanted, aliases and factories.",
+      "S7d PR 3 (checker answers union/generic props) needs its first commit pushed so trail 386 gets a PR.",
+      "The parse-stack diagnostic (trail 385/711) needs to push its passing work and report.",
+      "Drop the pnpm exemption for tsrs 7.1.1 once it is older than the minimum release age.",
+      "S7d PR 4 (the breaking switch) needs the user's confirmation before starting."
+    ]
+  }
+}

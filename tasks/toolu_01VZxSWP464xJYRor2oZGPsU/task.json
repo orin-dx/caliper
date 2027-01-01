@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01VZxSWP464xJYRor2oZGPsU",
+  "agent_id": "a8b19ab7ec773d893",
+  "task_description": "Trusted publishing and attestations",
+  "token_usage": {
+    "input_tokens": 48,
+    "cache_creation_tokens": 123212,
+    "cache_read_tokens": 2090268,
+    "output_tokens": 18352,
+    "api_call_count": 24
+  },
+  "started_at": "2026-12-31T16:41:39.216474-08:00",
+  "completed_at": "2026-12-31T16:49:53.200901-08:00"
+}

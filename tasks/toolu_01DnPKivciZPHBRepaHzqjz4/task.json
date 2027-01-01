@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01DnPKivciZPHBRepaHzqjz4",
+  "agent_id": "a4d44b9273de9f31f",
+  "task_description": "S7d PR 2: request and collapse facts",
+  "token_usage": {
+    "input_tokens": 238,
+    "cache_creation_tokens": 241396,
+    "cache_read_tokens": 18194177,
+    "output_tokens": 52724,
+    "api_call_count": 117
+  },
+  "started_at": "2026-12-31T16:14:44.683121-08:00",
+  "completed_at": "2026-12-31T16:54:14.491197-08:00"
+}
