@@ -935,14 +935,18 @@ fn a_run_that_loads_no_dependency_lists_the_props_a_loading_run_lists() {
             })
             .collect()
     };
-    let differ: Vec<_> = ["Provider", "Textarea", "LegendLike"]
+    // React's `children` of a provider is in no element layer, so a run that loads no dependency lists it
+    // ([`a_run_that_loads_no_dependency_shows_the_attributes_a_loading_run_shows`]).
+    let children = ("children".to_string(), r#"{"kind":"reactNode"}"#.to_string(), Some("ProviderProps".to_string()));
+    assert_eq!(listed(&thin, "Provider"), [vec![children], listed(&loaded, "Provider")].concat());
+    let differ: Vec<_> = ["Textarea", "LegendLike"]
         .into_iter()
         .filter(|key| listed(&thin, key) != listed(&loaded, key))
         .map(|key| (key, listed(&thin, key), listed(&loaded, key)))
         .collect();
     assert_eq!(differ, [], "thin, then loaded");
     let names = |key: &str| listed(&thin, key).into_iter().map(|(name, ..)| name).collect::<Vec<_>>();
-    assert_eq!(names("Provider"), ["value"]);
+    assert_eq!(names("Provider"), ["children", "value"]);
     assert_eq!(names("Textarea"), ["minRows", "ref"]);
     assert_eq!(names("LegendLike"), ["className", "hideIcon", "onAbort", "onClick", "payload"]);
 }
@@ -973,7 +977,8 @@ fn visible(output: &ExtractionOutput, key: &str) -> BTreeSet<(String, String)> {
 /// `StandardProps` omits keys through a distributive conditional, a table cell takes two element layers, and a
 /// component over `ComponentPropsWithRef<'button'>` takes `ref` with the attributes. An element type that names several
 /// elements (`HTMLHeadingElement`) or none (`HTMLElement`) still gives the attributes a layer, and so does each member
-/// of a union props type (MUI's `TextField`).
+/// of a union props type, and the attributes every member has where an `Omit` applies to a union (MUI's `TextField`).
+/// A provider's `children`, in no element layer, is listed; a forwarded `ref` beside a layer without `ref` is not.
 #[test]
 fn a_run_that_loads_no_dependency_shows_the_attributes_a_loading_run_shows() {
     let package = "import type * as React from 'react';\n\
@@ -1002,22 +1007,35 @@ fn a_run_that_loads_no_dependency_shows_the_attributes_a_loading_run_shows() {
          { label?: string }\n\
          export interface OutlinedField extends FieldBase { variant?: 'outlined' }\n\
          export interface FilledField extends FieldBase { variant: 'filled'; hiddenLabel?: boolean }\n\
-         export declare function Field(props: OutlinedField | FilledField): React.JSX.Element;\n";
+         export declare function Field(props: OutlinedField | FilledField): React.JSX.Element;\n\
+         export type FieldProps<V extends 'outlined' | 'filled' = 'outlined' | 'filled'> = V extends 'filled' \
+         ? FilledField : OutlinedField;\n\
+         export declare function TextField<V extends 'outlined' | 'filled'>(props: { variant?: V } \
+         & Omit<FieldProps, 'variant'>): React.JSX.Element;\n\
+         export interface IconProps { size?: number }\n\
+         export declare const IconPropsProvider: React.Provider<IconProps>;\n\
+         export interface GroupProps extends React.ComponentPropsWithoutRef<'div'> { max?: number }\n\
+         export declare const Group: React.ForwardRefExoticComponent<GroupProps & React.RefAttributes<HTMLDivElement>>;\n";
     let text = "import type { ComponentProps } from 'react';\n\
-         import { Fade, Pagination, Cell, Base, Heading, Mark, Field } from 'pkg';\n\
+         import { Fade, Pagination, Cell, Base, Heading, Mark, Field, TextField, IconPropsProvider, Group } from 'pkg';\n\
          export function MyFade(props: ComponentProps<typeof Fade>) { return null; }\n\
          export function MyPagination(props: ComponentProps<typeof Pagination>) { return null; }\n\
          export function MyCell(props: ComponentProps<typeof Cell>) { return null; }\n\
          export function MyBase(props: ComponentProps<typeof Base>) { return null; }\n\
          export function MyHeading(props: ComponentProps<typeof Heading>) { return null; }\n\
          export function MyMark(props: ComponentProps<typeof Mark>) { return null; }\n\
-         export function MyField(props: ComponentProps<typeof Field>) { return null; }\n"
+         export function MyField(props: ComponentProps<typeof Field>) { return null; }\n\
+         export function MyTextField(props: ComponentProps<typeof TextField>) { return null; }\n\
+         export function MyProvider(props: ComponentProps<typeof IconPropsProvider>) { return null; }\n\
+         export function MyGroup(props: ComponentProps<typeof Group>) { return null; }\n"
         .to_string();
     let (_dir, _, loaded) = both_lanes(package, &[("Components.tsx", text.clone())]);
     let (_dir, _, thin) = both_lanes_loading(package, &[("Components.tsx", text)], false);
     // Each name shown, and the same type wherever both list it; a package's own `className` and `style` over React's
     // are the package's API, listed with its type where the loading run leaves them to React's layer (ADR 0028 A2).
-    let differ: Vec<_> = ["MyFade", "MyPagination", "MyCell", "MyBase", "MyHeading", "MyMark", "MyField"]
+    let keys = ["MyFade", "MyPagination", "MyCell", "MyBase", "MyHeading", "MyMark", "MyField", "MyTextField"];
+    let differ: Vec<_> = [&keys[..], &["MyProvider", "MyGroup"]]
+        .concat()
         .into_iter()
         .map(|key| {
             let (thin, loaded) = (visible(&thin, key), visible(&loaded, key));
@@ -1051,6 +1069,9 @@ fn a_run_that_loads_no_dependency_shows_the_attributes_a_loading_run_shows() {
             // The union of the members' `variant` is in the checker's order: the order the package writes needs its
             // source text, which a run that loads no dependency does not read.
             ("MyField", vec![], vec![], vec!["variant".to_string()], own()),
+            ("MyTextField", vec![], vec![], vec![], own()),
+            // No element layer holds React's `children` of a provider, so it is listed.
+            ("MyProvider", vec![], vec![], vec![], vec!["children".to_string()]),
         ],
         "(component, shown only when loading, only thin, typed otherwise, listed only thin)"
     );

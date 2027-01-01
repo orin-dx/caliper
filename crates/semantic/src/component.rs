@@ -16,7 +16,7 @@ use caliper_docgen_core::types::{
 use rustc_hash::FxHashMap;
 
 use crate::Target;
-use crate::convert::{Converter, PropKey, declared_in, union_of, without_undefined};
+use crate::convert::{Composed, Converter, PropKey, declared_in, union_of, without_undefined};
 use crate::declared::Asked;
 use crate::instantiate::{self, Instantiation};
 use crate::rpc::{CallError, Rpc, SignatureKind, SymbolInfo, TypeInfo, flag};
@@ -72,6 +72,28 @@ fn is_react_owned(property: &SymbolInfo, checker_layers: bool) -> bool {
                     .declarations
                     .iter()
                     .any(|declaration| declaration_origin(declared_in(declaration)) != Origin::React)))
+}
+
+/// Whether a run that lays out the React layers from the answer lists the props type's React properties, as the
+/// component's API, for want of a layer to hold them: the props type is made of React types that are no element's
+/// attributes, and the checker proves no element layer ([`Composed::react`]), as of a provider's `ProviderProps` (its
+/// `children`). `key` and `ref` stay React's ([`is_react_listed`]).
+fn lists_react_names(composed: &Composed) -> bool {
+    let attributes = |type_name: &String| {
+        let bare = type_name.strip_prefix("React.").unwrap_or(type_name);
+        bare.ends_with("Attributes")
+            || bare.ends_with("HTMLProps")
+            || bare.starts_with("ComponentProps")
+            || bare == "SVGProps"
+    };
+    composed.react.is_empty()
+        && composed.names.as_ref().is_some_and(|names| !names.is_empty() && !names.iter().any(attributes))
+}
+
+/// Whether React's property `property` is listed where [`lists_react_names`] holds: all but `key` and `ref`, which
+/// no element layer here lists either.
+fn is_react_listed(property: &SymbolInfo) -> bool {
+    !matches!(property.name.as_str(), "key" | "ref")
 }
 
 fn fallback(reason: &str) -> Result<Answer, CallError> {
@@ -209,10 +231,15 @@ pub(crate) async fn props_of_type(
     }
 
     let properties = rpc.properties(props_type.id).await?;
-    // Every `@types/react` property, asked for or not: a run that lays out the React layers from the answer holds them
-    // there (`ReactFacts::names`).
     let checker_layers = target.layering.as_ref().is_some_and(|layering| layering.cx.checker_layers());
-    let react_owned = |property: &SymbolInfo| is_react_owned(property, checker_layers);
+    // Only a source the props type reaches whole can be left to a layer the answer adds (`Layering::kept` is asked with
+    // them), so they are read before what is left to a layer.
+    let composed = converter.composes(props_type, checker_layers).await?;
+    // Every `@types/react` property, asked for or not: a run that lays out the React layers from the answer holds them
+    // there (`ReactFacts::names`), unless no layer can hold it there ([`react_holds`]).
+    let lists_react = checker_layers && lists_react_names(&composed);
+    let react_owned =
+        |property: &SymbolInfo| is_react_owned(property, checker_layers) && !(lists_react && is_react_listed(property));
     let react_names: Vec<String> =
         properties.iter().filter(|property| react_owned(property)).map(|property| property.name.clone()).collect();
     let own: Vec<SymbolInfo> = properties
@@ -221,9 +248,6 @@ pub(crate) async fn props_of_type(
             !react_owned(property) || target.react_wanted.as_ref().is_none_or(|wanted| wanted.contains(&property.name))
         })
         .collect();
-    // Only a source the props type reaches whole can be left to a layer the answer adds (`Layering::kept` is asked with
-    // them), so they are read before what is left to a layer.
-    let composed = converter.composes(props_type).await?;
     let (composes, whole, generated) = (composed.names, composed.whole, composed.generated);
     let omits = omits_of(converter, composed.omits).await?;
     let whole = converter.as_parents(whole).await?;
@@ -232,7 +256,7 @@ pub(crate) async fn props_of_type(
         true => react_facts(converter, composed.react, react_names).await?,
         false => ReactFacts::default(),
     };
-    let (own, layered) = leave_to_layers(converter, interner, own, (&whole, &generated), target).await?;
+    let (own, layered) = leave_to_layers(converter, interner, own, (&whole, &generated), target, &react_owned).await?;
     let references: Vec<_> = own.iter().map(|property| &property.reference).collect();
     let types = if references.is_empty() { Vec::new() } else { converter.types_of_symbols(&references).await? };
 
@@ -469,14 +493,12 @@ async fn leave_to_layers(
     own: Vec<SymbolInfo>,
     sources: (&[PropParent], &[PropParent]),
     target: &Target,
+    react_owned: &(dyn Fn(&SymbolInfo) -> bool + Sync),
 ) -> Result<(Vec<SymbolInfo>, Vec<Option<Arc<SemanticProp>>>), CallError> {
     // The merge leaves to a layer only a prop the structural answer does not list: when it lists every prop, where
     // they are declared is not asked first.
     let Some(layering) = target.layering.as_ref().filter(|layering| {
-        layering.may_layer()
-            && own.iter().any(|property| {
-                !is_react_owned(property, layering.cx.checker_layers()) && !layering.lists(&property.name)
-            })
+        layering.may_layer() && own.iter().any(|property| !react_owned(property) && !layering.lists(&property.name))
     }) else {
         let slots = vec![None; own.len()];
         return Ok((own, slots));
@@ -488,12 +510,7 @@ async fn leave_to_layers(
         .iter()
         .zip(&declared)
         .map(|(property, declared)| {
-            (
-                property.name.as_str(),
-                declared.parent.as_ref(),
-                declared.declarations.as_slice(),
-                is_react_owned(property, layering.cx.checker_layers()),
-            )
+            (property.name.as_str(), declared.parent.as_ref(), declared.declarations.as_slice(), react_owned(property))
         })
         .collect();
     let kept = layering.kept(&answer, sources);
