@@ -67,3 +67,30 @@ export function Reffed(props: RefDiv & { size?: number }) {
 export function OmittingOne(props: Omit<HTMLAttributes<HTMLDivElement>, 'id'> & { size?: number }) {
   return null
 }
+
+interface Styles {
+  a?: string
+  b?: string
+  c?: string
+  d?: string
+}
+
+export function Nested(props: Omit<Omit<Styles, 'b'>, 'c' | 'a'> & { own?: number }) {
+  return null
+}
+
+export function Selected(props: Omit<Pick<Styles, 'a' | 'b'>, 'b'> & { own?: number }) {
+  return null
+}
+
+export function Twice(props: HTMLAttributes<HTMLDivElement> & Omit<HTMLAttributes<HTMLDivElement>, 'id'>) {
+  return null
+}
+
+interface Other {
+  o?: string
+}
+
+export function Selecting(props: Omit<Styles, 'b'> & Pick<Styles, 'a'> & Other) {
+  return null
+}

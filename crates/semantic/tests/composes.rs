@@ -53,11 +53,15 @@ fn an_instantiated_generic_interface_composes_what_its_generic_type_extends() {
             ("Chained", &names(&["HTMLAttributes", "RefAttributes"])),
             ("Direct", &names(&["HTMLAttributes"])),
             ("Mixed", &names(&["HTMLAttributes"])),
+            ("Nested", &names(&[])),
             ("Omitting", &names(&["HTMLAttributes"])),
             ("OmittingOne", &names(&["HTMLAttributes"])),
             ("Picking", &names(&["HTMLAttributes"])),
             ("Plainly", &names(&["HTMLAttributes"])),
             ("Reffed", &names(&["HTMLAttributes"])),
+            ("Selected", &names(&[])),
+            ("Selecting", &names(&[])),
+            ("Twice", &names(&["HTMLAttributes"])),
             ("Unreffed", &names(&["HTMLAttributes"])),
         ])
     );
@@ -72,11 +76,15 @@ fn an_instantiated_generic_interface_composes_what_its_generic_type_extends() {
             ("Chained", &["HTMLAttributes".to_string(), "RefAttributes".to_string()][..]),
             ("Direct", &["HTMLAttributes".to_string()][..]),
             ("Mixed", &["HTMLAttributes".to_string()][..]),
+            ("Nested", &[][..]),
             ("Omitting", &["HTMLAttributes".to_string()][..]),
             ("OmittingOne", &["HTMLAttributes".to_string()][..]),
             ("Picking", &["HTMLAttributes".to_string()][..]),
             ("Plainly", &["HTMLAttributes".to_string()][..]),
             ("Reffed", &["HTMLAttributes".to_string()][..]),
+            ("Selected", &[][..]),
+            ("Selecting", &[][..]),
+            ("Twice", &["HTMLAttributes".to_string()][..]),
             ("Unreffed", &["HTMLAttributes".to_string()][..]),
         ])
     );
@@ -129,6 +137,11 @@ fn a_run_that_loads_no_dependency_gets_the_react_layers_of_the_props_type_from_t
     assert_eq!(layer("Unreffed"), ("HTMLAttributes".to_string(), "div".to_string(), Vec::new(), true));
     assert_eq!(layer("Reffed"), ("HTMLAttributes".to_string(), "div".to_string(), Vec::new(), false));
 
+    // An element the props type names twice is one layer, the first path's (its keys are the ones removed on that path).
+    let twice = react(&thin, "Twice");
+    assert_eq!(twice.layers.len(), 1);
+    assert_eq!(twice.layers[0].html_element, "div");
+
     // A `Pick` selects members: the element's layer is not the props type's, and the name is the one picked.
     let picking = react(&thin, "Picking");
     assert_eq!((picking.layers.len(), picking.names), (0, vec!["id".to_string()]));
@@ -136,4 +149,35 @@ fn a_run_that_loads_no_dependency_gets_the_react_layers_of_the_props_type_from_t
     // A run that loads dependencies lays out the layers from the structural answer and asks the checker for none.
     let loaded = run(false);
     assert!(loaded.components.iter().all(|component| component.react == Default::default()));
+}
+
+#[test]
+fn the_keys_omitted_on_the_way_to_a_source_the_props_type_reaches_whole_are_the_answers_for_that_source() {
+    let (outcome, _) = composed();
+    let omits = |key: &str| {
+        let component = outcome.components.iter().find(|component| component.key == key).unwrap();
+        component.omits.iter().map(|omits| (omits.source.name.clone(), omits.keys.clone())).collect::<Vec<_>>()
+    };
+
+    // The inner `Omit` removes `b`, the outer `a` and `c`: the structural resolver records the inner one's keys first.
+    // The order of one union's keys is the checker's (ids in the order its literals were made), so the pair is compared
+    // as a set.
+    let nested = omits("Nested");
+    assert_eq!(nested.len(), 1);
+    assert_eq!(nested[0].0, "Styles");
+    assert_eq!(nested[0].1[0], "b");
+    let mut outer = nested[0].1[1..].to_vec();
+    outer.sort();
+    assert_eq!(outer, vec!["a".to_string(), "c".to_string()]);
+
+    // An `Omit` over a `Pick` does not reach the interface whole: no layer is added for it, so no keys are recorded.
+    assert_eq!(omits("Selected"), Vec::<(String, Vec<String>)>::new());
+    // An interface reached whole on one path and selected from on another is not whole, so it records no keys (its
+    // `Omit` on the first path does not outlive it), whatever else the same file declares that is reached whole.
+    let selecting = outcome.components.iter().find(|component| component.key == "Selecting").unwrap();
+    assert_eq!(selecting.whole.iter().map(|source| source.name.as_str()).collect::<Vec<_>>(), ["Other"]);
+    assert_eq!(omits("Selecting"), Vec::<(String, Vec<String>)>::new());
+    // No `Omit` on the way, or one over element attributes (a React layer's, in `ReactFacts`), records none.
+    assert_eq!(omits("Direct"), Vec::<(String, Vec<String>)>::new());
+    assert_eq!(omits("Omitting"), Vec::<(String, Vec<String>)>::new());
 }

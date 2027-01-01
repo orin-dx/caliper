@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::types::diagnostic::{DiagnosticCode, DiagnosticSeverity};
-use crate::types::semantic::ReactLayerFact;
+use crate::types::semantic::{ReactLayerFact, SourceOmits};
 
 /// One of every kind of type, nested where a kind holds others.
 fn every_type() -> PropType {
@@ -127,6 +127,10 @@ fn an_outcome_reads_back_equal_with_its_props_shared_as_they_were() {
                 composes: Some(vec!["RefAttributes".into()]),
                 whole: vec![PropParent { name: "Base".into(), file_name: "/p/base.ts".into() }],
                 generated: vec![PropParent { name: "Keys".into(), file_name: "/p/keys.ts".into() }],
+                omits: vec![SourceOmits {
+                    source: PropParent { name: "Base".into(), file_name: "/p/base.ts".into() },
+                    keys: vec!["asChild".into(), "variant".into()],
+                }],
                 react: ReactFacts {
                     layers: vec![ReactLayerFact {
                         type_name: "HTMLAttributes".into(),
@@ -144,6 +148,7 @@ fn an_outcome_reads_back_equal_with_its_props_shared_as_they_were() {
                 composes: None,
                 whole: Vec::new(),
                 generated: Vec::new(),
+                omits: Vec::new(),
                 react: Default::default(),
             },
         ],

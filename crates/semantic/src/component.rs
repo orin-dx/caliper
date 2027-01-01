@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use caliper_docgen_core::types::semantic::{
-    KeptProp, PropInterner, ReactFacts, ReactLayerFact, SemanticProp, unconverted_type,
+    KeptProp, PropInterner, ReactFacts, ReactLayerFact, SemanticProp, SourceOmits, unconverted_type,
 };
 use caliper_docgen_core::types::{
     ComponentExport, Diagnostic, DiagnosticCode, DiagnosticSeverity, PropParent, PropType,
@@ -36,6 +36,8 @@ pub(crate) struct Props {
     pub(crate) whole: Vec<PropParent>,
     /// See [`caliper_docgen_core::types::semantic::SemanticComponent::generated`].
     pub(crate) generated: Vec<PropParent>,
+    /// See [`caliper_docgen_core::types::semantic::SemanticComponent::omits`].
+    pub(crate) omits: Vec<SourceOmits>,
     /// See [`caliper_docgen_core::types::semantic::SemanticComponent::react`].
     pub(crate) react: ReactFacts,
     /// What the answer says about itself: that its props type holds no props to read (`any`, `unknown`).
@@ -206,6 +208,7 @@ pub(crate) async fn props_of_type(
     // them), so they are read before what is left to a layer.
     let composed = converter.composes(props_type).await?;
     let (composes, whole, generated) = (composed.names, composed.whole, composed.generated);
+    let omits = omits_of(converter, composed.omits).await?;
     let whole = converter.as_parents(whole).await?;
     let generated = converter.as_parents(generated).await?;
     let react = match target.layering.as_ref().is_some_and(|layering| layering.cx.checker_layers()) {
@@ -270,7 +273,17 @@ pub(crate) async fn props_of_type(
     let mut converted = props.into_iter();
     let props: Vec<Arc<SemanticProp>> =
         layered.into_iter().filter_map(|slot| slot.or_else(|| converted.next().flatten())).collect();
-    Ok(Ok(Props { props, composes, whole, generated, react, diagnostic: None }))
+    Ok(Ok(Props { props, composes, whole, generated, omits, react, diagnostic: None }))
+}
+
+/// The keys removed on the way to each source a props type reaches whole, each source named as a prop's `parent` names it.
+async fn omits_of(
+    converter: &Converter,
+    omits: Vec<(String, String, Arc<[String]>)>,
+) -> Result<Vec<SourceOmits>, CallError> {
+    let sources = omits.iter().map(|(name, file, _)| (name.clone(), file.clone())).collect();
+    let parents = converter.as_parents(sources).await?;
+    Ok(parents.into_iter().zip(omits).map(|(source, (.., keys))| SourceOmits { source, keys: keys.to_vec() }).collect())
 }
 
 /// The React layers of a props type as [`ReactFacts`] holds them, each file named as a prop's `parent` names it.
@@ -310,6 +323,7 @@ fn no_props(props_type: &TypeInfo, target: &Target) -> Props {
         composes: Some(Vec::new()),
         whole: Vec::new(),
         generated: Vec::new(),
+        omits: Vec::new(),
         react: Default::default(),
         diagnostic: Some(diagnostic),
     }
@@ -389,7 +403,15 @@ fn merge_variants(interner: &PropInterner, variants: Vec<Props>) -> Props {
             interner.share(SemanticProp { prop_type: union_of(types), required, ..SemanticProp::clone(&first) })
         })
         .collect();
-    Props { props, composes, whole: Vec::new(), generated: Vec::new(), react: ReactFacts::default(), diagnostic: None }
+    Props {
+        props,
+        composes,
+        whole: Vec::new(),
+        generated: Vec::new(),
+        omits: Vec::new(),
+        react: ReactFacts::default(),
+        diagnostic: None,
+    }
 }
 
 /// Of a component's props `own`, in order, those to convert, and a slot per prop of `own`: `Some` for one the merge

@@ -158,6 +158,16 @@ impl CollapseContext {
         self.generated_keys
     }
 
+    /// Whether the layer the answer adds for a source in `file` records the keys of the `Omit`s on the way to it
+    /// (`SemanticComponent::omits`), as the structural resolver records them in a layer it makes (`generated_keys`: a
+    /// run that loads dependencies keeps the layers it had). Only a source of the project's own: the structural
+    /// resolver reads those in every run, but a dependency's only where it follows the type to it, and the layer the
+    /// checker's answer adds for a dependency's source (Chakra under `node_modules`) has none in a run that loads
+    /// dependencies either.
+    pub(crate) fn records_omitted(self, file: &str) -> bool {
+        self.generated_keys && !in_node_modules(file)
+    }
+
     /// Whether the merge drops an imported-member alias or factory result that has nothing to show once the checker
     /// has answered (`undecided`).
     pub(crate) fn settles_aliases(self) -> bool {

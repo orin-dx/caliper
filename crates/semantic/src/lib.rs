@@ -851,13 +851,14 @@ async fn answer_file(
         };
         match answered {
             Ok(Answer::Props(answered)) => {
-                let component::Props { props, composes, whole, generated, react, diagnostic } = *answered;
+                let component::Props { props, composes, whole, generated, omits, react, diagnostic } = *answered;
                 outcome.components.push(SemanticComponent {
                     key: target.key.clone(),
                     props,
                     composes,
                     whole,
                     generated,
+                    omits,
                     react,
                 });
                 outcome.diagnostics.extend(diagnostic);
