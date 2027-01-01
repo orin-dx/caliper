@@ -19,6 +19,7 @@ use crate::named_type_index::NamedTypeIndex;
 use crate::resolver::relevance_inputs::{self, ProjectSites};
 use crate::resolver::{Dependencies, ResolutionContext};
 use crate::types::output::severity_rank;
+use crate::types::semantic::nothing_to_show;
 use crate::types::*;
 
 use super::discover::{discover_files, is_source_file, should_skip};
@@ -568,7 +569,7 @@ impl Revision {
     pub(crate) fn cold(options: &PipelineOptions, id: u64) -> Revision {
         let mut revision = Revision::resolve_cold(options, id, None);
         revision.tsconfig_files = Arc::new(super::watch::resolved_tsconfig_files(options).into_iter().collect());
-        let (output, keys) = revision.assemble(options, |id| {
+        let (output, keys) = revision.assemble(options, false, |id| {
             revision.resolved.get(id).map(|r| (r.answer(&revision.sites), r.diagnostics.clone()))
         });
         revision.output = Arc::new(output);
@@ -578,19 +579,24 @@ impl Revision {
 
     /// The output of a cold run that is never updated, so each entry moves into it instead of being copied.
     pub(crate) fn cold_output(options: &PipelineOptions) -> ExtractionOutput {
-        Revision::cold_output_early(options, None)
+        Revision::cold_output_early(options, None, false)
     }
 
     /// [`Revision::cold_output`], handing `on_roots` the checker program's root files as the parse has them, as soon as
     /// the project is parsed and merged and before the rest of the pass ([`predicted_root_files`]).
+    ///
+    /// With `undecided`, an alias or factory result with nothing to show is kept for the checker to answer
+    /// ([`super::keeps_undecided`]).
     pub(crate) fn cold_output_early(
         options: &PipelineOptions,
         on_roots: Option<Box<dyn FnOnce(Vec<Utf8PathBuf>) + '_>>,
+        undecided: bool,
     ) -> ExtractionOutput {
         let mut revision = Revision::resolve_cold(options, 0, on_roots);
         let mut resolved = std::mem::take(&mut revision.resolved);
         let sites = revision.sites.clone();
-        let (output, _) = revision.assemble(options, |id| resolved.remove(id).map(|r| Resolved::into_parts(r, &sites)));
+        let (output, _) =
+            revision.assemble(options, undecided, |id| resolved.remove(id).map(|r| Resolved::into_parts(r, &sites)));
         free_in_background(revision);
         output
     }
@@ -756,8 +762,9 @@ impl Revision {
             keys: FxHashMap::default(),
             lazy: None,
         };
-        let (output, keys) =
-            next.assemble(options, |id| next.resolved.get(id).map(|r| (r.answer(&next.sites), r.diagnostics.clone())));
+        let (output, keys) = next.assemble(options, false, |id| {
+            next.resolved.get(id).map(|r| (r.answer(&next.sites), r.diagnostics.clone()))
+        });
         next.output = Arc::new(output);
         next.keys = keys;
 
@@ -832,6 +839,7 @@ impl Revision {
     fn assemble(
         &self,
         options: &PipelineOptions,
+        undecided: bool,
         mut take: impl FnMut(&ComponentId) -> Option<(ComponentEntry, ResolvedDiagnostics)>,
     ) -> (ExtractionOutput, FxHashMap<ComponentId, String>) {
         let mut diagnostics = DiagnosticSet::default();
@@ -857,11 +865,7 @@ impl Revision {
             // has nothing to document.
             // The thin fallback keeps a factory result whose props it declined, naming the callee in `composes`.
             let declined = options.thin_fallback && !entry.composes.is_empty();
-            if matches!(entry.detected_by, DetectionRule::ImportedMemberAlias | DetectionRule::FactoryResult)
-                && entry.props.is_empty()
-                && entry.inheritance.is_empty()
-                && !declined
-            {
+            if nothing_to_show(&entry) && !declined && !undecided {
                 continue;
             }
             let base_name = entry.display_name.clone();

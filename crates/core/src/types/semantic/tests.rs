@@ -837,8 +837,11 @@ fn the_checker_lane_leaves_a_structurally_collapsed_layers_props_and_notable_one
     assert!(out.components["Button"].notable_inherited.contains_key("disabled"));
 }
 
-const LOADED: CollapseContext =
-    CollapseContext { mode: crate::types::options::CollapseInheritedProps::Dependencies, generated_keys: false };
+const LOADED: CollapseContext = CollapseContext {
+    mode: crate::types::options::CollapseInheritedProps::Dependencies,
+    generated_keys: false,
+    undecided: false,
+};
 
 /// [`LOADED`] for a run that does not load dependencies: a generated key set collapses.
 const THIN: CollapseContext = CollapseContext { generated_keys: true, ..LOADED };
@@ -1342,4 +1345,85 @@ fn a_run_that_loads_no_dependency_lays_out_the_react_layer_from_the_checkers_ans
             ("DetailedHTMLProps".to_string(), Vec::new(), Some("a".to_string()), 0, Vec::new()),
         ]
     );
+}
+
+/// [`THIN`] for a run that kept the aliases and factory results the structural pass could not read for the checker.
+const UNDECIDED: CollapseContext = CollapseContext { undecided: true, ..THIN };
+
+/// `output()` with three components the structural pass read nothing of: two aliases and a factory result.
+fn with_undecided() -> ExtractionOutput {
+    let mut out = output();
+    let card = out.components["Card"].clone();
+    for (name, rule) in [
+        ("Hidden", DetectionRule::ImportedMemberAlias),
+        ("Quiet", DetectionRule::ImportedMemberAlias),
+        ("Made", DetectionRule::FactoryResult),
+    ] {
+        let entry = ComponentEntry { display_name: name.to_string(), detected_by: rule, ..card.clone() };
+        out.components.insert(name.to_string(), entry);
+    }
+    // An alias of the project's own `Card`, which the checker answers with `Card`'s props: one component, not two.
+    let twin = ComponentEntry { detected_by: DetectionRule::ImportedMemberAlias, ..card };
+    out.components.insert("Card (/src/index.tsx)".to_string(), twin);
+    out.diagnostics = vec![
+        affecting(DiagnosticSeverity::Info, DiagnosticCode::ComponentKeyCollision, "both", &["Hidden", "Quiet"]),
+        affecting(DiagnosticSeverity::Info, DiagnosticCode::ComponentKeyCollision, "quiet", &["Quiet"]),
+        affecting(DiagnosticSeverity::Info, DiagnosticCode::ComponentKeyCollision, "global", &[]),
+    ];
+    out
+}
+
+fn settled(cx: CollapseContext) -> ExtractionOutput {
+    let mut out = with_undecided();
+    let answer = |key: &str, props| SemanticComponent { key: key.to_string(), ..button(props) };
+    let outcome = SemanticOutcome {
+        components: vec![
+            answer("Hidden", vec![semantic_prop("label", "", false)]),
+            // Answered with no props: nothing to show, as for the alias the checker does not know.
+            answer("Made", vec![]),
+            answer("Card (/src/index.tsx)", vec![semantic_prop("label", "", false)]),
+        ],
+        fallbacks: vec![
+            SemanticFallback { key: "Quiet".to_string(), reason: "no such export".to_string(), transient: false },
+            SemanticFallback { key: "Card".to_string(), reason: "no such export".to_string(), transient: false },
+        ],
+        ..Default::default()
+    };
+    merge_semantic_in(&mut out, outcome, ResolverFacts::Used, cx);
+    out
+}
+
+#[test]
+fn an_alias_or_factory_result_the_checker_leaves_with_nothing_to_show_is_not_published() {
+    let out = settled(UNDECIDED);
+    // `Hidden` has the checker's props; `Quiet` (no answer) and `Made` (an answer with no props) are gone, as the
+    // structural pass drops them, as it drops the alias of `Card` the checker gave `Card`'s props; `Card` is no alias,
+    // so it stays empty.
+    assert_eq!(out.components.keys().map(String::as_str).collect::<Vec<_>>(), ["Button", "Card", "Hidden"]);
+    assert_eq!(out.components["Hidden"].props.keys().map(String::as_str).collect::<Vec<_>>(), ["label"]);
+    // No diagnostic names a component that is not published, and the fallback's count is of the ones that are.
+    let affected: Vec<(&str, Vec<&str>)> =
+        out.diagnostics.iter().map(|d| (d.message.as_str(), d.affects.iter().map(String::as_str).collect())).collect();
+    assert_eq!(
+        affected,
+        [
+            ("both", vec!["Hidden"]),
+            ("global", vec![]),
+            ("1 component(s) resolved by the TypeScript checker", vec!["Hidden"]),
+            ("1 component(s) kept their structural result: no such export", vec!["Card"]),
+        ]
+    );
+}
+
+#[test]
+fn a_run_that_did_not_keep_them_for_the_checker_leaves_every_component_in_place() {
+    // A run that loads dependencies, or the thin fallback (which keeps the factory results that name their callee):
+    // the merge drops nothing.
+    for cx in [LOADED, THIN] {
+        let out = settled(cx);
+        assert_eq!(
+            out.components.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["Button", "Card", "Card (/src/index.tsx)", "Hidden", "Made", "Quiet"]
+        );
+    }
 }

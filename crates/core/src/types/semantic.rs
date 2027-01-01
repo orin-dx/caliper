@@ -1575,6 +1575,13 @@ pub fn merge_semantic_in(
             .iter()
             .filter_map(|semantic| Some((output.components.get(&semantic.key)?, semantic.props.as_slice()))),
     );
+    // What the run kept for the checker to answer ([`crate::pipeline::keeps_undecided`]), before its answer is merged.
+    let undecided: Vec<String> = match cx.settles_aliases() {
+        true => {
+            output.components.iter().filter(|(_, entry)| nothing_to_show(entry)).map(|(key, _)| key.clone()).collect()
+        }
+        false => Vec::new(),
+    };
     let mut merged_keys = Vec::new();
     let (mut unread_keys, mut unread_props) = (Vec::new(), 0);
     let mut scratch = MergeScratch::default();
@@ -1587,6 +1594,12 @@ pub fn merge_semantic_in(
             unread_keys.push(semantic.key.clone());
         }
         merged_keys.push(semantic.key);
+    }
+    let mut diagnostics = diagnostics;
+    if !undecided.is_empty() {
+        let gone = settle_aliases(output, &undecided);
+        merged_keys.retain(|key| !gone.contains(key));
+        forget_keys(&mut diagnostics, &gone);
     }
     // The whole-project merge drops every structural prop the checker did not return, so none is left over.
     let answered: Vec<Superseding<'_>> =
@@ -1626,6 +1639,61 @@ pub fn merge_semantic_in(
         diagnostic.affects = keys;
         output.diagnostics.push(diagnostic);
     }
+}
+
+/// Whether `entry` is an imported-member alias or a factory's result with no props and no layer: a component whose
+/// package the structural pass cannot read has nothing to document, and a run publishes it only once the checker
+/// has given it props ([`settle_aliases`]).
+pub(crate) fn nothing_to_show(entry: &ComponentEntry) -> bool {
+    matches!(
+        entry.detected_by,
+        crate::types::collected::DetectionRule::ImportedMemberAlias
+            | crate::types::collected::DetectionRule::FactoryResult
+    ) && entry.props.is_empty()
+        && entry.inheritance.is_empty()
+}
+
+/// Removes from `output` the `undecided` components the run kept for the checker and it left with nothing to show, as
+/// the structural pass does for the ones it reads nothing of ([`crate::pipeline::keeps_undecided`]), and those that
+/// name another component the project declares (`export const Alert = InternalAlert`, which is that component and not
+/// a second one, though the checker gives it the same props). Returns the keys it removed.
+fn settle_aliases(output: &mut ExtractionOutput, undecided: &[String]) -> Vec<String> {
+    let declared: Vec<&str> = output
+        .components
+        .iter()
+        .filter(|(key, _)| !undecided.contains(key))
+        .map(|(_, entry)| entry.display_name.as_str())
+        .collect();
+    let gone: Vec<String> = undecided
+        .iter()
+        .filter(|key| {
+            output
+                .components
+                .get(*key)
+                .is_some_and(|entry| nothing_to_show(entry) || declared.contains(&entry.display_name.as_str()))
+        })
+        .cloned()
+        .collect();
+    for key in &gone {
+        output.components.remove(key);
+    }
+    if !gone.is_empty() {
+        output.stats.components_extracted = u32::try_from(output.components.len()).unwrap_or(u32::MAX);
+        forget_keys(&mut output.diagnostics, &gone);
+    }
+    gone
+}
+
+/// Takes the components `gone` out of what `diagnostics` affect, and drops a diagnostic that was about them alone.
+fn forget_keys(diagnostics: &mut Vec<Diagnostic>, gone: &[String]) {
+    if gone.is_empty() {
+        return;
+    }
+    diagnostics.retain_mut(|diagnostic| {
+        let before = diagnostic.affects.len();
+        diagnostic.affects.retain(|key| !gone.contains(key));
+        before == 0 || !diagnostic.affects.is_empty()
+    });
 }
 
 #[cfg(test)]

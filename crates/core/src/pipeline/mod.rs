@@ -202,7 +202,16 @@ pub fn extract_with_early_roots(
     on_roots: impl FnOnce(Vec<Utf8PathBuf>),
 ) -> ExtractionOutput {
     crate::extractor::use_big_stack_global_pool();
-    revision::Revision::cold_output_early(options, Some(Box::new(on_roots)))
+    revision::Revision::cold_output_early(options, Some(Box::new(on_roots)), keeps_undecided(options))
+}
+
+/// Whether [`extract_with_early_roots`] keeps an imported-member alias or factory result that has nothing to show
+/// structurally, for the checker to answer: a run with the checker that loads no dependency (where the structural pass
+/// cannot read the imported component's props, and the checker can) and is not the thin fallback. The merge
+/// ([`crate::types::semantic::merge_semantic_in`], with a [`CollapseContext`] of the run) drops the ones the checker
+/// leaves empty, so the caller must merge the checker's answer over the output.
+pub fn keeps_undecided(options: &PipelineOptions) -> bool {
+    options.checker && CollapseContext::of(options).undecided
 }
 
 // ─── Helper functions ─────────────────────────────────────────────────────────
