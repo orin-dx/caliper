@@ -99,7 +99,8 @@ fn place(
     } else {
         Vec::new()
     };
-    entry.relevance = Some(std::sync::Arc::new(Placement { left, used, narrows }));
+    let reads = inputs.body.as_ref().map(|body| body.reads.iter().cloned().collect()).unwrap_or_default();
+    entry.relevance = Some(std::sync::Arc::new(Placement { left, used, narrows, reads }));
     narrow_with(entry, attributes);
 }
 
@@ -203,9 +204,24 @@ pub struct Placement {
     /// Whether the listing follows the decision ([`Inputs::narrows`]); off in the expanded view and for a `Pick` whose
     /// keys are not proven.
     narrows: bool,
+    /// The props the component's body reads, destructures or passes by name ([`Body::reads`]): what a collapsed source
+    /// the checker alone read keeps typed, as the structural resolver keeps its collapsed source's members the body
+    /// reads ([`Placement::reads`]).
+    reads: BTreeSet<String>,
 }
 
 impl Placement {
+    /// A placement that leaves nothing out and whose component's body reads `names`.
+    #[cfg(test)]
+    pub(crate) fn reading(names: &[&str]) -> Self {
+        Self { reads: names.iter().map(|name| (*name).to_owned()).collect(), ..Self::default() }
+    }
+
+    /// The names of the props the component's body reads, in name order.
+    pub(crate) fn reads(&self) -> impl Iterator<Item = &str> {
+        self.reads.iter().map(String::as_str)
+    }
+
     /// Whether the answer lists every resolved prop: the expanded view (`collapseInheritedProps: none`), or a `Pick`
     /// whose keys are not proven (what it selects is deliberate). A checker merge then takes every `@types/react` prop
     /// the checker finds.
@@ -958,7 +974,8 @@ mod tests {
                 (("HTMLAttributes".to_owned(), REACT.to_owned()), names(&["title"])),
             ]
         );
-        let placement = Placement { left, used: BTreeSet::from(["title".to_owned()]), narrows: true };
+        let placement =
+            Placement { left, used: BTreeSet::from(["title".to_owned()]), narrows: true, ..Default::default() };
         assert!(placement.leaves("onClick", &parent("DOMAttributes", REACT)));
         assert!(!placement.leaves("onClick", &parent("HTMLAttributes", REACT)), "a name of another source");
         assert!(!placement.leaves("onFocus", &parent("DOMAttributes", REACT)), "a name the decision did not leave");

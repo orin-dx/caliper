@@ -806,6 +806,9 @@ pub struct LayerFacts {
     members: Vec<SourceMembers>,
     /// The notable members of its collapsed layers it does not list, with their source ([`layer_notable`]).
     notable: Vec<(String, PropParent)>,
+    /// The props the component's body reads, in name order ([`Placement::reads`](crate::relevance::Placement)): a
+    /// member of a collapsed source the checker alone read that the body reads stays a typed row.
+    reads: Vec<String>,
 }
 
 /// The notable members of `entry`'s collapsed layers that it does not list itself, each with its layer's source: the
@@ -869,6 +872,11 @@ impl LayerFacts {
             sources: entry.inheritance.iter().map(|layer| (layer.type_name.clone(), layer.file_name.clone())).collect(),
             members: layer_members(entry),
             notable: layer_notable(entry),
+            reads: entry
+                .relevance
+                .as_ref()
+                .map(|placement| placement.reads().map(str::to_owned).collect())
+                .unwrap_or_default(),
         }
     }
 }
@@ -952,6 +960,9 @@ pub fn unconverted_type() -> PropType {
 trait Structural {
     /// Whether it read `source`: a prop it lists names it as `parent`, or one of its layers is it.
     fn reads(&self, source: &PropParent) -> bool;
+
+    /// Whether the component's body reads the prop `name`.
+    fn reads_body(&self, name: &str) -> bool;
 }
 
 impl Structural for ComponentEntry {
@@ -962,6 +973,10 @@ impl Structural for ComponentEntry {
                 .iter()
                 .any(|layer| layer.type_name == source.name && layer.file_name == source.file_name)
     }
+
+    fn reads_body(&self, name: &str) -> bool {
+        self.relevance.as_ref().is_some_and(|placement| placement.reads().any(|read| read == name))
+    }
 }
 
 impl Structural for LayerFacts {
@@ -971,6 +986,10 @@ impl Structural for LayerFacts {
                 .sources
                 .iter()
                 .any(|(type_name, file_name)| *type_name == source.name && *file_name == source.file_name)
+    }
+
+    fn reads_body(&self, name: &str) -> bool {
+        self.reads.binary_search_by(|read| read.as_str().cmp(name)).is_ok()
     }
 }
 
@@ -1015,7 +1034,9 @@ fn checker_sources<'p>(
         notable.extend(
             members
                 .iter()
-                .filter(|name| notable_names.contains(&name.as_str()))
+                .filter(|name| {
+                    notable_names.contains(&name.as_str()) || cx.keeps_body_reads() && structural.reads_body(name)
+                })
                 .map(|name| (name.clone(), source.clone())),
         );
         layers.push(InheritedLayer {
