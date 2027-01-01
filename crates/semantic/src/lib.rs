@@ -726,6 +726,7 @@ async fn session(
             Ok(mut instantiated) => {
                 outcome.components.append(&mut instantiated.components);
                 outcome.fallbacks.append(&mut instantiated.fallbacks);
+                outcome.diagnostics.append(&mut instantiated.diagnostics);
             }
             Err(error) => return Err(error),
         }
@@ -849,8 +850,9 @@ async fn answer_file(
             other => other,
         };
         match answered {
-            Ok(Answer::Props(component::Props { props, composes, whole })) => {
+            Ok(Answer::Props(component::Props { props, composes, whole, diagnostic })) => {
                 outcome.components.push(SemanticComponent { key: target.key.clone(), props, composes, whole });
+                outcome.diagnostics.extend(diagnostic);
             }
             Ok(Answer::Fallback(reason)) => outcome.fallbacks.push(fallback_of(target, &reason)),
             Ok(Answer::Instantiate(instantiation)) => generic.push((target.clone(), instantiation)),

@@ -96,18 +96,26 @@ fn probe_line(index: usize, file: &Utf8Path, instantiation: &Instantiation) -> S
         .enumerate()
         .map(|(position, argument)| format!(" export type CaliperArgument{index}_{position} = {argument};"))
         .collect();
+    // Without arguments the signature stays generic, and `Parameters` reads it at its constraints.
+    let arguments = if instantiation.arguments.is_empty() {
+        String::new()
+    } else {
+        format!("<{}>", instantiation.arguments.join(", "))
+    };
     format!(
         "import type {{ {export} as CaliperComponent{index} }} from {file}; export type CaliperProbe{index} = \
-         Parameters<typeof CaliperComponent{index}<{arguments}>>[0]; export type CaliperSignature{index} = typeof \
+         Parameters<typeof CaliperComponent{index}{arguments}>[0]; export type CaliperSignature{index} = typeof \
          CaliperComponent{index};{declared}",
         export = quoted(&instantiation.export),
         file = quoted(file.as_str()),
-        arguments = instantiation.arguments.join(", "),
     )
 }
 
 /// The written form of an instantiation, for a reason: `Poly<"div">`.
 fn written(target: &Target, instantiation: &Instantiation) -> String {
+    if instantiation.arguments.is_empty() {
+        return format!("{} at its type parameters' constraints", target.display_name);
+    }
     format!("{}<{}>", target.display_name, instantiation.arguments.join(", "))
 }
 
@@ -220,8 +228,9 @@ async fn answer_layered(
             }
         };
         match read {
-            Ok(component::Props { props, composes, whole }) => {
+            Ok(component::Props { props, composes, whole, diagnostic }) => {
                 outcome.components.push(SemanticComponent { key: target.key.clone(), props, composes, whole });
+                outcome.diagnostics.extend(diagnostic);
             }
             Err(fallback) => outcome.fallbacks.push(fallback),
         }
@@ -243,6 +252,19 @@ async fn read_probe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_probe_line_without_arguments_leaves_the_signature_generic() {
+        let instantiation = Instantiation { export: "Row".to_string(), arguments: Vec::new() };
+
+        let line = probe_line(0, Utf8Path::new("/p/src/Row.tsx"), &instantiation);
+
+        assert_eq!(
+            line,
+            "import type { \"Row\" as CaliperComponent0 } from \"/p/src/Row.tsx\"; export type CaliperProbe0 = \
+             Parameters<typeof CaliperComponent0>[0]; export type CaliperSignature0 = typeof CaliperComponent0;"
+        );
+    }
 
     #[test]
     fn a_probe_line_imports_the_export_by_its_quoted_name_and_instantiates_it() {

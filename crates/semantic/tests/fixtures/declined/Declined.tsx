@@ -1,0 +1,44 @@
+import type * as React from "react";
+
+interface ButtonProps {
+  kind: "button";
+  /** The text. */
+  label: string;
+  onPress?: () => void;
+}
+
+interface LinkProps {
+  kind: "link";
+  label: string;
+  href: string;
+}
+
+/** A union of two props interfaces: every prop of either, optional unless both require it. */
+export function Action(props: ButtonProps | LinkProps) {
+  return null;
+}
+
+/** A union with a member that has no props, which says nothing about which props are required. */
+export function Maybe(props: LinkProps | undefined) {
+  return null;
+}
+
+/** Its props are a type parameter with a constraint and no default: `<Toned />` instantiates it at the constraint. */
+export function Toned<P extends { tone: "quiet" | "loud"; dense?: boolean }>(props: P) {
+  return null;
+}
+
+/** An unconstrained type parameter: `<Open />` instantiates it at `unknown`. */
+export function Open<P>(props: P) {
+  return null;
+}
+
+/** Props that are `any` once the checker reads them: those of a component typed `FC<any>`. */
+export function Anything(props: React.ComponentProps<React.FC<any>>) {
+  return null;
+}
+
+/** Props that are `unknown` once the checker reads them. */
+export function Unknowing(props: React.ComponentProps<React.FC<unknown>>) {
+  return null;
+}
