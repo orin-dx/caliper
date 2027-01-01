@@ -824,8 +824,7 @@ fn the_checker_lane_leaves_a_structurally_collapsed_layers_props_and_notable_one
     assert!(out.components["Button"].notable_inherited.contains_key("disabled"));
 }
 
-const LOADED: CollapseContext =
-    CollapseContext { mode: crate::types::options::CollapseInheritedProps::Dependencies, load_dependencies: true };
+const LOADED: CollapseContext = CollapseContext { mode: crate::types::options::CollapseInheritedProps::Dependencies };
 
 #[test]
 fn a_source_only_the_checker_read_collapses_by_the_members_that_reach_and_only_when_asked() {
@@ -850,8 +849,10 @@ fn a_source_only_the_checker_read_collapses_by_the_members_that_reach_and_only_w
     // A `Pick` of 2 of 700, or an `Omit` that leaves 30: listed.
     assert_eq!(run(LOADED, 2), (3, vec![]));
     assert_eq!(run(LOADED, 30), (31, vec![]));
-    // Not loaded: a source in `node_modules` the run does not load is never collapsed, as in the structural pass.
-    assert_eq!(run(CollapseContext { load_dependencies: false, ..LOADED }, 31), (32, vec![]));
+    // A dependency's source is one by its path, so a run that loads no dependency (`--thin-fallback`) lays the
+    // checker's answer out as one that does.
+    let unloaded = crate::types::options::PipelineOptions { load_dependencies: false, ..Default::default() };
+    assert_eq!(run(CollapseContext::of(&unloaded), 31), (1, vec![(31, 31)]));
     // `merge_semantic` and `merge_semantic_with` take no options and collapse nothing the structural answer did not.
     assert_eq!(run(CollapseContext::OFF, 31), (32, vec![]));
 }
