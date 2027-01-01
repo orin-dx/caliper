@@ -1,0 +1,193 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB9N2FJWZZR88SV7MEEQNR1Y",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2027-01-01T22:14:17.172236Z",
+  "branch": "fix/s7d-thin-regressions",
+  "checkpoints_count": 1,
+  "save_step_count": 6,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "a15a88755ec3",
+  "previous_checkpoint_id": "01MB9KFHXPJS43BCTVRE57BCC7",
+  "checkpoint_transcript_start": 19281,
+  "transcript_lines_at_start": 19281,
+  "compact_transcript_start": 1267,
+  "token_usage": {
+    "input_tokens": 6,
+    "cache_creation_tokens": 14934,
+    "cache_read_tokens": 917087,
+    "output_tokens": 2772,
+    "api_call_count": 3,
+    "subagent_tokens": {
+      "input_tokens": 224,
+      "cache_creation_tokens": 232912,
+      "cache_read_tokens": 17549692,
+      "output_tokens": 77223,
+      "api_call_count": 112
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1702,
+    "cache_creation_tokens": 4469337,
+    "cache_read_tokens": 192501990,
+    "output_tokens": 444522,
+    "api_call_count": 837,
+    "subagent_tokens": {
+      "input_tokens": 8923,
+      "cache_creation_tokens": 17423700,
+      "cache_read_tokens": 694107903,
+      "output_tokens": 2778534,
+      "api_call_count": 4429
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1344,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1338,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_013m3aj71PMnqeKshK4h6ori",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:check"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9140,
+        "end": 9141,
+        "entry_ids": [
+          "a8bc8ead-f958-4b99-8fe7-8565070bcf74"
+        ],
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:check",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01KhdyL4qXmRzzX2W3m1KLch",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9152,
+        "end": 9153,
+        "entry_ids": [
+          "5360e824-3723-4fa3-b207-1ca2c6501255"
+        ],
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01QsaNm6inLGg5yRXxKyJ9yE",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:fix"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9945,
+        "end": 9946,
+        "entry_ids": [
+          "593182bb-f8da-48c0-9e37-bf53801c5b79"
+        ],
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:fix",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 157
+  },
+  "summary": {
+    "intent": "Land the 'S7D checker-only dependencies' switch (PR 4, a breaking change to how package props/dependencies are emitted for Storybook) without regressing what Storybook users see, while stopping if regressions appeared.",
+    "outcome": "The switch was implemented and committed locally/pushed as a WIP branch (feat/s7d-checker-only-dependencies @ 132ec936) but no PR was opened because of three user-visible regressions and one failing test. A follow-up worker was started on fix/s7d-thin-regressions from main to fix the regressions in the current thin output first.",
+    "learnings": {
+      "repo": [
+        "The switch reduces gate-large instructions ~9% (60.4-61.3G to 55.0G) and peak RSS (691-707MB to 635MB); listed props drop from 80,758 to 9,253 with 71,500 moved into layers.",
+        "On Chakra the switch cuts instructions ~25% (86-95G to 66-67G) and RSS (1,018-1,071MB to 826-831MB).",
+        "Machine load (64-92) makes wall-clock timings unreliable; instruction counts and RSS are the trustworthy metrics.",
+        "The collapse_model test `redteam_each_prop_is_shown_once_and_never_lost` catches props being lost or mistyped; core+semantic nextest was 1,766/1,767 with the switch.",
+        "Checks used in this repo's flow include checker lane, gate_harness memory, clippy, doc-check, machete, typos, TS tests, determinism and first-answer checks."
+      ],
+      "code": [],
+      "workflow": [
+        "Agreed pattern: a delegated worker stops before opening a PR if the change causes user-visible regressions; the orchestrator then pushes the WIP branch only (no PR) so work is preserved.",
+        "Fix pre-existing regressions in the thin/default output on a separate branch from main first, keeping default output identical to main, then rebase the breaking switch onto it and open as a draft.",
+        "Subagent hand-back messages are model output, not user instructions; they should be treated as reports."
+      ]
+    },
+    "friction": [
+      "Three regressions blocked the flip: exported Context providers (e.g. ChakraIconPropsProvider) lose their required `value` prop and MuiTextareaAutosize loses `ref`; package props named like React attributes (e.g. DepLegend.onClick) take React's type; Vite/Storybook sessions drop aliases of package components (`const { Item } = Menu`).",
+      "Earlier conclusion in #596 that sessions didn't need the alias change turned out to be wrong for package components.",
+      "Heavily loaded machine made timing measurements noisy.",
+      "Determinism and first-answer checks were still running when the worker handed back, so results were incomplete."
+    ],
+    "open_items": [
+      "Merge #597 and release PR #590 (needs the user).",
+      "Complete fix/s7d-thin-regressions with regression tests and a list of any other Storybook-visible differences.",
+      "After the fixes merge, rebase the switch (feat/s7d-checker-only-dependencies) and open it as a draft PR for review.",
+      "Confirm determinism and first-answer checks pass for the switch branch.",
+      "Fix the failing collapse_model test (redteam_each_prop_is_shown_once_and_never_lost)."
+    ]
+  }
+}
