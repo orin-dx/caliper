@@ -202,7 +202,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "caliper-docgen"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "caliper-docgen-core",
  "caliper-docgen-semantic",
@@ -232,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "caliper-docgen-core"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "arc-swap",
  "camino",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "caliper-docgen-napi"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "caliper-docgen-core",
  "caliper-docgen-semantic",
@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "caliper-docgen-semantic"
-version = "0.6.0"
+version = "0.13.0"
 dependencies = [
  "caliper-docgen-core",
  "camino",

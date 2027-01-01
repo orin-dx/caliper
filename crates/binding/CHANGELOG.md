@@ -1,5 +1,57 @@
 # cargo/caliper-docgen-napi
 
+## 0.13.0
+
+_2026-12-31_
+
+### Minor Changes
+
+- **The Vite plugin and `caliper-docgen watch` now ask the built-in TypeScript checker by default, as `extract` and the Storybook addon already do.** The props they publish are the ones `extract` gives for the same files: the checker's types, not the structural resolver's guess. ([#562](https://github.com/orin-dx/caliper/pull/562))
+
+  - Why it matters: a prop whose type only the checker evaluates (`ReturnType<typeof make>`, `Omit` through an alias, a factory's props) was kept as written in the virtual module and in `watch --out`.
+  - Structural first: every change is applied and published structurally as before; the checker's props follow as a second output once it has answered, so an edit is never held up by it. In `watch`, `--out` is rewritten twice per change and a `checker` line lists the components it answered. The plugin sends a second `caliper-docgen:update` at the same revision, which a client applies like any other.
+  - Builds: `vite build` waits for the checker, so the module a build serves is its answer. If the checker cannot answer, the build keeps the structural props and warns.
+  - Memory: the checker holds the project's program in memory next to the dev server or `watch`.
+  - First answer: the checker answers the whole project in one request, as `extract` does, so a project's first complete output costs about what `extract` does (Chakra, 629 components: 3.3 s, `extract` 2.4 s) and not a request per component.
+  - Cost: after an edit the checker is asked again for every component, the edited ones first, because the structural pass cannot say which components an edit reaches (a global declaration, a path alias, a bare import). On Chakra (629 components) the edited component's props follow after about 1 s and every component's after about 4 s. `--no-checker` or `checker: false` avoids it.
+  - Limits: the checker adds about 1 GiB over the structural session (Chakra: 1.9 GiB against 1.1 GiB for `extract`).
+
+  **Action:** to keep the structural resolver alone (faster, and it misses what only the checker evaluates), pass `--no-checker` to `watch`, or `checker: false` to `caliperDocgen({ ... })` or in `docgen.config.ts`. Nothing else changes: `checker` is the same option `extract` and the Storybook addon use.
+
+  **Scripting:** `caliper-docgen-napi` gains `sessionRefine(sessionId)`, which asks the checker for the components of an eager session it has not answered for and returns the update from the structural output to the one with them. `initializeSession` and `sessionDocgenInfo` return the checker's answers once it has given them.
+- Joined the `caliper` group at this version.
+
+### Patch Changes
+
+- **A Storybook or Vite session that runs for hours keeps one checker answer per component, however many times you edit it.** Before, each version of a file you edited left its answers behind until the next change to the project. ([#564](https://github.com/orin-dx/caliper/pull/564))
+
+  - Why it matters: memory in a long session grows with the size of the project, not with the number of edits.
+  - What you see: nothing changes in the answers, and a second pass over every component still asks the checker nothing.
+- **The Vite plugin and the session API never show the checker's props from before a save on the output after it.** Right after a file changed, a read could briefly get the previous revision's checker answers laid over the new output; answers are now tied to the revision they were given for. ([#583](https://github.com/orin-dx/caliper/pull/583))
+
+  **Rust API:** `CheckerAnswers::over`, `unanswered`, `pending` and `entry` take the revision the answers belong to, and `WatchSession::published()` returns the revision with its output.
+- **Hostile or broken source files are refused with a diagnostic instead of crashing or hanging a run.** A file that would overflow the parser's stack, or that is not a bounded regular file, no longer takes the build, Vite or Storybook process down with it. ([#563](https://github.com/orin-dx/caliper/pull/563))
+
+  - A file nested more than 512 levels deep is refused with an `EXCESSIVE_NESTING` error. Deep generics, `?:` chains, template `${...}` interpolations and runs of `!`, `-` or `typeof` count, not only brackets; the text of comments, strings and templates does not, so minified code held in a string is not refused. Before, deep nesting overflowed the stack and aborted the process. The limit was 2,000 levels of brackets only, and none of 160,000 `.ts` files in the five corpora and their `node_modules` counts over 512.
+  - A project source file over 8 MiB, or one that is not a regular file (a symlink to a device such as `/dev/zero`), is not read: it gets an `IO_ERROR` diagnostic and declares nothing. The files of dependencies under `node_modules` are not covered yet.
+  - The parse and the walk over its tree run on a pool of threads with a 4 GiB stack (address space, committed only as used) instead of the 2 MiB of a rayon or tokio worker. A whole cold run runs inside that pool, so a file costs nothing extra; a single-file call from another thread is handed to the pool. Chains with no nesting to count (`a.b.c.…`, `1 + 1 + …`, `x => x => …`, `new new …`, nested JSX) used to abort the process from about 5,000 to 30,000 links; every kind now parses at twice the size cap. A hostile file near the cap can commit gigabytes of stack while it parses. Where the pool cannot be built (an address-space limit) the parse runs in place, with the nesting limit as its only bound.
+  - A component attached to another along many paths (`A.x = B; A.y = B; B.x = C; B.y = C; …`) keeps its first 32 export paths and an info diagnostic says how many components were cut. Forty such levels never finished.
+  - The `.d.ts` parse cache is written through a randomly named temporary file, so a symlink planted at a predictable name is not written through, and it is read only if it is a regular file under its size limit. The cache file is now readable by its owner only.
+
+  **Limits:** the nesting count reads the code, not a lexer's view of it: a regular expression that hides a quote or a bracket can misread the rest of its line, and a string of closers can lower it. Conditionals and generics end at a `;` or `,`, so a file written without semicolons needs fewer than 512 of them in one block. A `?(` optional method counts as a conditional, and a run of 512 dashes or `!` in code is refused. The parse stack, not the count, is what holds a file that gets past it, in a release build.
+- **Watch and the Vite plugin report the same diagnostics as `extract`.** When the checker answered a component but some structural props were kept, a structural warning it had superseded (an opaque or unresolved type) stayed in the watch and Vite output. It now goes, as it does in `extract`. ([#579](https://github.com/orin-dx/caliper/pull/579))
+
+  - Storybook, Vite and watch sessions now parse on the same large-stack thread pool as `extract`, instead of starting a thread for every file they parse.
+  - A declaration file in `node_modules` over 8 MiB is now refused with a warning, as a project file is, instead of being read whole.
+  - `caliper-docgen-core`: `ComponentAnswer` gains a `checked: Option<Checked>` field that says whether the checker resolved the component. Code that builds a `ComponentAnswer` literal needs `checked: None`.
+- **The built-in type checker is tsrs 7.1.1, and answers after an edit come back sooner.** On a large MUI and Chakra project, an edit and its next answer take about 12% less time and the session's peak memory is about 9% lower; the props and types it reports are the same. ([#584](https://github.com/orin-dx/caliper/pull/584))
+
+  - Why it matters: Storybook and Vite sessions answer the first story and each edit faster.
+  - Limits: a one-off `extract` of a whole project runs about as fast as before.
+- Dependency updates
+  - `caliper-docgen-core` → `0.13.0`
+  - `caliper-docgen-semantic` → `0.13.0`
+
 ## 0.12.0
 
 _2026-12-28_

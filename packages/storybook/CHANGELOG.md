@@ -1,5 +1,21 @@
 # caliper-docgen-storybook
 
+## 0.13.0
+
+_2026-12-31 · [compare](https://github.com/orin-dx/caliper/compare/caliper-docgen-storybook@0.12.0...caliper-docgen-storybook@0.13.0)_
+
+### Minor Changes
+
+- Released together with the `caliper` fixed group.
+
+### Patch Changes
+
+- **Works with Storybook 11.0.8.** Storybook 11.0.8 asks docgen providers for several components in one call; the addon now answers those calls, so argTypes and Controls come from caliper-docgen again instead of failing to find the story file. ([#571](https://github.com/orin-dx/caliper/pull/571))
+
+  - How to adopt: upgrade the addon. Storybook 11.0.0 to 11.0.7 keep working with it; the peer range is still `^11.0.0`.
+- Dependency updates
+  - `npm/caliper-docgen-napi` → `0.13.0`
+
 ## 0.12.0
 
 _2026-12-28 · [compare](https://github.com/orin-dx/caliper/compare/caliper-docgen-storybook@0.11.0...caliper-docgen-storybook@0.12.0)_
