@@ -1054,6 +1054,32 @@ fn a_member_of_a_source_only_the_checker_read_that_the_body_reads_stays_a_typed_
 }
 
 #[test]
+fn a_run_that_loads_dependencies_leaves_the_body_reads_to_the_layer_of_a_source_only_the_checker_read() {
+    // The default's output does not change until the flip (S7d PR 4): `GlobalDOMEvents` collapses in both runs, and only
+    // the run that loads no dependency keeps `on3`, which the body reads, a typed row.
+    let events = PropParent { name: "GlobalDOMEvents".to_string(), file_name: DOM.to_string() };
+    let run = |cx: CollapseContext| {
+        let mut out = output();
+        out.components.get_mut("Button").unwrap().relevance =
+            Some(Arc::new(crate::relevance::Placement::reading(&["on3"])));
+        let mut props = vec![semantic_prop("label", "", false)];
+        props.extend(from_source("on", 31, "GlobalDOMEvents", DOM));
+        let component = SemanticComponent { whole: vec![events.clone()], ..button(props) };
+        merge_semantic_in(
+            &mut out,
+            SemanticOutcome { components: vec![component], ..Default::default() },
+            ResolverFacts::Used,
+            cx,
+        );
+        let entry = out.components.remove("Button").unwrap();
+        let notable: Vec<_> = entry.notable_inherited.keys().cloned().collect();
+        (entry.props.keys().cloned().collect::<Vec<_>>(), notable, entry.inheritance[0].members.len())
+    };
+    assert_eq!(run(THIN), (vec!["label".to_string()], vec!["on3".to_string()], 31));
+    assert_eq!(run(LOADED), (vec!["label".to_string()], Vec::new(), 31));
+}
+
+#[test]
 fn the_pre_filter_keeps_a_member_of_a_collapsed_source_the_body_reads() {
     // `Layering::kept` must agree with the merge ([`a_member_of_a_source_only_the_checker_read_that_the_body_reads_...`]):
     // the member the body reads is converted, and every other of the 130 is left to the layer.
