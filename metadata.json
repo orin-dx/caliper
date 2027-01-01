@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB7E6M2QSN3CBTR55VBXV6D9",
+  "strategy": "manual-commit",
+  "branch": "refactor/s7d-checker-facts-2",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "crates/core/src/types/semantic.rs",
+    "crates/core/src/types/semantic/tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 4592,
+    "cache_read_tokens": 1643008,
+    "output_tokens": 1937,
+    "api_call_count": 5,
+    "subagent_tokens": {
+      "input_tokens": 34,
+      "cache_creation_tokens": 12455,
+      "cache_read_tokens": 3313846,
+      "output_tokens": 6757,
+      "api_call_count": 17
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 963,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 957,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "195269b33bcbdca600eb31f1fc77b1220517f492"
+  ]
+}
