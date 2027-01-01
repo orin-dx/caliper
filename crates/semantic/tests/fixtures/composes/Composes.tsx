@@ -43,3 +43,11 @@ export interface Fixed extends HTMLAttributes<HTMLSpanElement> {
 export function Plainly(props: Fixed) {
   return null
 }
+
+export function Omitting(props: Omit<HTMLAttributes<HTMLDivElement>, 'id' | 'title'> & { size?: number }) {
+  return null
+}
+
+export function Picking(props: Pick<HTMLAttributes<HTMLDivElement>, 'id'>) {
+  return null
+}

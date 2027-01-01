@@ -143,6 +143,13 @@ impl CollapseContext {
         self.generated_keys
     }
 
+    /// Whether the checker's answer lays out the React layers (`SemanticComponent::react`): a run that loads no
+    /// dependency (`generated_keys`), where the structural answer reads React's declarations for some forms only and
+    /// names a library's alias of them (`HTMLChakraProps`) rather than what it omits.
+    pub fn checker_layers(self) -> bool {
+        self.generated_keys
+    }
+
     /// Whether a source only the checker read, of which the props type copies its members as a generated key set
     /// (`SemanticComponent::generated`), collapses when the run asks for it (`generated_keys`) and under any mode but
     /// `none`, whatever its size, as relevance leaves a

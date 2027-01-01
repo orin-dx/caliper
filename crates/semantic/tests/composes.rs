@@ -15,8 +15,9 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use caliper_docgen_core::pipeline::{PipelineOptions, extract};
+use caliper_docgen_core::types::CollapseContext;
 use caliper_docgen_core::types::semantic::{SemanticOutcome, merge_semantic};
-use caliper_docgen_semantic::{SemanticRequest, resolve, targets_of};
+use caliper_docgen_semantic::{SemanticRequest, resolve, targets_collapsing, targets_of};
 use camino::Utf8PathBuf;
 
 mod support;
@@ -52,6 +53,8 @@ fn an_instantiated_generic_interface_composes_what_its_generic_type_extends() {
             ("Chained", &names(&["HTMLAttributes", "RefAttributes"])),
             ("Direct", &names(&["HTMLAttributes"])),
             ("Mixed", &names(&["HTMLAttributes"])),
+            ("Omitting", &names(&["HTMLAttributes"])),
+            ("Picking", &names(&["HTMLAttributes"])),
             ("Plainly", &names(&["HTMLAttributes"])),
         ])
     );
@@ -66,7 +69,51 @@ fn an_instantiated_generic_interface_composes_what_its_generic_type_extends() {
             ("Chained", &["HTMLAttributes".to_string(), "RefAttributes".to_string()][..]),
             ("Direct", &["HTMLAttributes".to_string()][..]),
             ("Mixed", &["HTMLAttributes".to_string()][..]),
+            ("Omitting", &["HTMLAttributes".to_string()][..]),
+            ("Picking", &["HTMLAttributes".to_string()][..]),
             ("Plainly", &["HTMLAttributes".to_string()][..]),
         ])
     );
+}
+
+#[test]
+fn a_run_that_loads_no_dependency_gets_the_react_layers_of_the_props_type_from_the_checker() {
+    let dir = tempfile::Builder::new().prefix("ReactLayers").tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    copy_fixture(&Utf8PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/composes"), &root);
+    let output = extract(&PipelineOptions { src_dirs: vec![root.clone()], ..PipelineOptions::default() });
+    let run = |generated_keys: bool| {
+        let cx = CollapseContext { generated_keys, ..CollapseContext::of(&PipelineOptions::default()) };
+        let mut request = SemanticRequest::new(root.clone(), targets_collapsing(&output, cx));
+        request.request_timeout = Duration::from_secs(60);
+        resolve(request)
+    };
+    let react = |outcome: &SemanticOutcome, key: &str| {
+        outcome.components.iter().find(|component| component.key == key).unwrap().react.clone()
+    };
+
+    let thin = run(true);
+    let direct = react(&thin, "Direct");
+    let layers: Vec<_> =
+        direct.layers.iter().map(|l| (l.type_name.as_str(), l.html_element.as_str(), &l.omitted)).collect();
+    assert_eq!(layers, vec![("HTMLAttributes", "div", &Vec::<String>::new())]);
+    assert!(direct.layers[0].file_name.ends_with("/@types/react/index.d.ts"), "{}", direct.layers[0].file_name);
+    assert!(direct.names.iter().all(|name| name != "value"), "a prop the project declares is no React name");
+
+    // An `Omit` on the way to the element's attributes names the keys it removes, and the attributes it keeps are the rest.
+    let omitting = react(&thin, "Omitting");
+    assert_eq!(omitting.layers.len(), 1);
+    let mut omitted = omitting.layers[0].omitted.clone();
+    omitted.sort();
+    assert_eq!(omitted, vec!["id".to_string(), "title".to_string()]);
+    assert_eq!(omitting.names.len() + 2, direct.names.len());
+    assert!(omitting.names.iter().all(|name| name != "id" && name != "title"));
+
+    // A `Pick` selects members: the element's layer is not the props type's, and the name is the one picked.
+    let picking = react(&thin, "Picking");
+    assert_eq!((picking.layers.len(), picking.names), (0, vec!["id".to_string()]));
+
+    // A run that loads dependencies lays out the layers from the structural answer and asks the checker for none.
+    let loaded = run(false);
+    assert!(loaded.components.iter().all(|component| component.react == Default::default()));
 }

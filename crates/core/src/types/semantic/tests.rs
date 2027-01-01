@@ -72,7 +72,14 @@ fn button(props: Vec<Arc<SemanticProp>>) -> SemanticComponent {
             whole.push(parent);
         }
     }
-    SemanticComponent { key: "Button".to_string(), props, composes: Some(Vec::new()), whole, generated: Vec::new() }
+    SemanticComponent {
+        key: "Button".to_string(),
+        props,
+        composes: Some(Vec::new()),
+        whole,
+        generated: Vec::new(),
+        react: Default::default(),
+    }
 }
 
 #[test]
@@ -551,6 +558,7 @@ fn merged_props_that_come_out_equal_are_one_allocation() {
         composes: Some(Vec::new()),
         whole: Vec::new(),
         generated: Vec::new(),
+        react: Default::default(),
     };
     let tone_on_button = button(vec![semantic_prop("tone", "", true)]);
 
@@ -575,6 +583,7 @@ fn an_answer_merges_into_the_entry_its_key_names_not_the_first_with_the_same_fil
         composes: Some(Vec::new()),
         whole: Vec::new(),
         generated: Vec::new(),
+        react: Default::default(),
     };
     let fallback = SemanticFallback { key: "Card".to_string(), reason: "why".to_string(), transient: false };
     merge_semantic(
@@ -665,6 +674,7 @@ fn one_checker_prop_over_different_structural_props_merges_into_each_its_own() {
         composes: None,
         whole: Vec::new(),
         generated: Vec::new(),
+        react: Default::default(),
     };
     let outcome = SemanticOutcome {
         components: vec![button(vec![label.clone()]), answer("Card"), answer("First"), answer("Second")],
@@ -1217,4 +1227,119 @@ fn layer_facts_hold_each_source_once_with_the_names_of_all_its_layers() {
     );
     entry.inheritance = vec![dom_layer("Events", &["a", "b", "c"]), dom_layer("Aria", &["x"])];
     assert_eq!(LayerFacts::of(entry).members, facts.members);
+}
+
+const REACT: &str = "/p/node_modules/@types/react/index.d.ts";
+
+fn element_layer(type_name: &str, omitted: &[&str], members: &[&str]) -> InheritedLayer {
+    InheritedLayer {
+        type_name: type_name.to_string(),
+        file_name: REACT.to_string(),
+        omitted: omitted.iter().map(|name| name.to_string()).collect(),
+        html_element: Some("div".to_string()),
+        total_props: u32::try_from(members.len()).unwrap(),
+        members: members.iter().map(|name| name.to_string()).collect(),
+        used: Vec::new(),
+    }
+}
+
+fn react_fact(omitted: &[&str]) -> ReactLayerFact {
+    ReactLayerFact {
+        type_name: "DetailedHTMLProps".to_string(),
+        file_name: REACT.to_string(),
+        html_element: "div".to_string(),
+        omitted: omitted.iter().map(|name| name.to_string()).collect(),
+    }
+}
+
+#[test]
+fn a_run_that_loads_no_dependency_lays_out_the_react_layer_from_the_checkers_answer() {
+    // The structural pass names a library's alias (`HTMLChakraProps`, by a shortcut) with nothing omitted and every
+    // attribute of the element; the checker says which keys the props type omits and which attributes it keeps.
+    let run = |entry_layers: Vec<InheritedLayer>, react: ReactFacts, cx: CollapseContext| {
+        let mut out = output();
+        out.components.get_mut("Button").unwrap().inheritance = entry_layers;
+        let component = SemanticComponent { react, ..button(vec![semantic_prop("label", "", false)]) };
+        merge_semantic_in(
+            &mut out,
+            SemanticOutcome { components: vec![component], ..Default::default() },
+            ResolverFacts::Used,
+            cx,
+        );
+        let entry = out.components.remove("Button").unwrap();
+        entry
+            .inheritance
+            .into_iter()
+            .map(|layer| (layer.type_name, layer.omitted, layer.html_element, layer.total_props, layer.members))
+            .collect::<Vec<_>>()
+    };
+    let structural = || vec![element_layer("HTMLChakraProps", &[], &["color", "id", "key", "title"])];
+    let facts = ReactFacts {
+        layers: vec![react_fact(&["color"])],
+        names: vec!["title".into(), "key".into(), "ref".into(), "id".into()],
+    };
+    let strings = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+
+    // A layer the entry has for the element keeps its name and takes the omitted keys and the checker's attributes.
+    assert_eq!(
+        run(structural(), facts.clone(), THIN),
+        vec![(
+            "HTMLChakraProps".to_string(),
+            strings(&["color"]),
+            Some("div".to_string()),
+            2,
+            strings(&["id", "title"])
+        )]
+    );
+    // One the entry lacks (a form the structural pass declines) is added, named as the checker names the type.
+    assert_eq!(
+        run(Vec::new(), facts.clone(), THIN),
+        vec![(
+            "DetailedHTMLProps".to_string(),
+            strings(&["color"]),
+            Some("div".to_string()),
+            2,
+            strings(&["id", "title"])
+        )]
+    );
+    // `ref` is held only by the types that include `ClassAttributes`.
+    assert_eq!(
+        run(vec![element_layer("ComponentPropsWithRef", &[], &[])], facts.clone(), THIN),
+        vec![(
+            "ComponentPropsWithRef".to_string(),
+            strings(&["color"]),
+            Some("div".to_string()),
+            3,
+            strings(&["id", "ref", "title"])
+        )]
+    );
+    // A run that loads dependencies keeps the structural layers: the default's output does not change until the flip.
+    assert_eq!(
+        run(structural(), facts.clone(), LOADED),
+        vec![(
+            "HTMLChakraProps".to_string(),
+            Vec::new(),
+            Some("div".to_string()),
+            4,
+            strings(&["color", "id", "key", "title"])
+        )]
+    );
+    // Two element layers: each keeps the members the structural answer gave it, and takes its omitted keys.
+    let two = ReactFacts {
+        layers: vec![react_fact(&["color"]), ReactLayerFact { html_element: "a".into(), ..react_fact(&[]) }],
+        ..facts
+    };
+    assert_eq!(
+        run(structural(), two, THIN),
+        vec![
+            (
+                "HTMLChakraProps".to_string(),
+                strings(&["color"]),
+                Some("div".to_string()),
+                4,
+                strings(&["color", "id", "key", "title"])
+            ),
+            ("DetailedHTMLProps".to_string(), Vec::new(), Some("a".to_string()), 0, Vec::new()),
+        ]
+    );
 }
