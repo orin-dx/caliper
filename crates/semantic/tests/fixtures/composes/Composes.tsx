@@ -82,3 +82,15 @@ export function Nested(props: Omit<Omit<Styles, 'b'>, 'c' | 'a'> & { own?: numbe
 export function Selected(props: Omit<Pick<Styles, 'a' | 'b'>, 'b'> & { own?: number }) {
   return null
 }
+
+export function Twice(props: HTMLAttributes<HTMLDivElement> & Omit<HTMLAttributes<HTMLDivElement>, 'id'>) {
+  return null
+}
+
+interface Other {
+  o?: string
+}
+
+export function Selecting(props: Omit<Styles, 'b'> & Pick<Styles, 'a'> & Other) {
+  return null
+}
