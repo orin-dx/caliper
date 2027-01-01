@@ -6,9 +6,10 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use caliper_docgen_core::pipeline::{PipelineOptions, extract};
+use caliper_docgen_core::types::options::{CollapseContext, CollapseInheritedProps};
 use caliper_docgen_core::types::semantic::SemanticOutcome;
 use caliper_docgen_core::types::{DiagnosticCode, DiagnosticSeverity, PropType};
-use caliper_docgen_semantic::{SemanticRequest, resolve, targets_of};
+use caliper_docgen_semantic::{SemanticRequest, resolve, targets_collapsing, targets_of};
 use camino::Utf8PathBuf;
 
 fn outcome() -> &'static SemanticOutcome {
@@ -114,9 +115,82 @@ fn a_primitive_union_member_adds_no_props() {
 }
 
 #[test]
+fn an_empty_object_union_member_adds_no_props() {
+    assert_eq!(
+        props("Bare"),
+        [
+            ("kind".to_string(), literal("link"), true),
+            ("label".to_string(), PropType::String, true),
+            ("href".to_string(), PropType::String, true),
+        ]
+    );
+}
+
+#[test]
+fn a_prop_one_union_member_requires_and_another_leaves_optional_is_optional() {
+    assert_eq!(
+        props("Sized"),
+        [("id".to_string(), PropType::String, true), ("size".to_string(), PropType::Number, false)]
+    );
+}
+
+#[test]
+fn a_union_composes_the_react_types_of_its_members_once_each() {
+    let component = outcome().components.iter().find(|component| component.key == "Tagged").unwrap();
+    assert_eq!(component.composes, Some(vec!["HTMLAttributes".to_string(), "RefAttributes".to_string()]));
+    let declared: Vec<_> = props("Tagged").into_iter().map(|(name, _, _)| name).collect();
+    // In the order the checker forms the union's members, as for `Toned`.
+    assert_eq!(declared, ["div", "span"]);
+}
+
+#[test]
 fn a_generic_whose_props_are_not_its_type_parameter_is_not_instantiated() {
     let picker = props("Picker");
     let [(name, PropType::Array(items), true)] = picker.as_slice() else { panic!("{picker:?}") };
     assert_eq!(name, "items");
     assert!(matches!(items.as_ref(), PropType::Named { name, .. } if name == "T"), "{items:?}");
+}
+
+#[test]
+fn a_union_member_is_read_whole_even_when_the_run_collapses_a_source_it_extends() {
+    let dir = tempfile::Builder::new().prefix("DeclinedLayers").tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    // A project source of 201 props collapses under `All`: a component that extends it alone has them left to a layer.
+    let big: String = (0..201).map(|i| format!("b{i}?: string; ")).collect();
+    std::fs::write(root.join("sources.ts"), format!("export interface Big {{ {big}}}\n")).unwrap();
+    std::fs::write(
+        root.join("Either.tsx"),
+        "import type { Big } from './sources';\n\
+         interface BigProps extends Big { own?: boolean }\n\
+         interface SmallProps { own?: boolean; tag: string }\n\
+         export function Either(props: BigProps | SmallProps) { return null; }\n",
+    )
+    .unwrap();
+    std::fs::copy(
+        Utf8PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/declined/tsconfig.json"),
+        root.join("tsconfig.json"),
+    )
+    .unwrap();
+    let options = PipelineOptions {
+        src_dirs: vec![root.clone()],
+        use_cache: false,
+        collapse_inherited_props: CollapseInheritedProps::All,
+        ..PipelineOptions::default()
+    };
+    let output = extract(&options);
+    let mut request = SemanticRequest::new(root.clone(), targets_collapsing(&output, CollapseContext::of(&options)));
+    request.tsconfig = Some(root.join("tsconfig.json"));
+    request.request_timeout = Duration::from_secs(60);
+    let outcome = resolve(request);
+
+    assert_eq!(outcome.fallbacks, []);
+    let [component] = outcome.components.as_slice() else { panic!("{:?}", outcome.components) };
+    let mut expected: Vec<(String, PropType, bool)> = vec![("own".to_string(), PropType::Boolean, false)];
+    expected.extend((0..201).map(|i| (format!("b{i}"), PropType::String, false)));
+    expected.push(("tag".to_string(), PropType::String, false));
+    let mut got: Vec<_> =
+        component.props.iter().map(|prop| (prop.name.clone(), prop.prop_type.clone(), prop.required)).collect();
+    got.sort_by_key(|(name, ..)| name.clone());
+    expected.sort_by_key(|(name, ..)| name.clone());
+    assert_eq!(got, expected);
 }

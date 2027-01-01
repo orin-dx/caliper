@@ -58,3 +58,36 @@ export function Labelled(props: LinkProps | string) {
 export function Picker<T extends { id: string }>(props: { items: T[] }) {
   return null;
 }
+
+/** A union with an empty object member: it has no props, so it says nothing about which are required. */
+export function Bare(props: LinkProps | {}) {
+  return null;
+}
+
+interface LooseProps {
+  id: string;
+  size?: number;
+}
+
+interface TightProps {
+  id: string;
+  size: number;
+}
+
+/** A prop one member requires and another leaves optional is optional. */
+export function Sized(props: LooseProps | TightProps) {
+  return null;
+}
+
+interface SpanProps extends React.HTMLAttributes<HTMLSpanElement> {
+  span: string;
+}
+
+interface DivProps extends React.HTMLAttributes<HTMLDivElement>, React.RefAttributes<HTMLDivElement> {
+  div: string;
+}
+
+/** A union whose members extend `@types/react` interfaces composes each of them once. */
+export function Tagged(props: SpanProps | DivProps) {
+  return null;
+}
