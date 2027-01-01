@@ -112,9 +112,11 @@ impl CollapseInheritedProps {
 pub struct CollapseContext {
     /// The run's `collapseInheritedProps`.
     pub mode: CollapseInheritedProps,
-    /// Whether a generated key set the checker reports (`SemanticComponent::generated`) collapses. Only for a run that
-    /// does not load dependencies: there the structural answer reads none of a dependency's sources, so the checker's
-    /// answer is all there is. A run that loads them keeps the listing the structural answer gives a component it
+    /// Whether the checker's answer alone decides the layers of a source the structural answer did not read. Only for a
+    /// run that does not load dependencies: there the structural answer reads none of a dependency's sources, so the
+    /// checker's answer is all there is. A generated key set it reports (`SemanticComponent::generated`) collapses,
+    /// and a member of a collapsed source that the component's body reads stays a typed row, as the structural
+    /// resolver keeps it. A run that loads dependencies keeps the listing the structural answer gives a component it
     /// reads nothing of, until the checker's layering replaces it (S7d PR 4).
     pub generated_keys: bool,
 }
@@ -133,6 +135,12 @@ impl CollapseContext {
     pub(crate) fn collapses(self, file: &str, type_name: &str, reaching: usize) -> bool {
         let dependency = is_dependency_file(file);
         (dependency || !in_node_modules(file)) && self.mode.collapses(dependency, file, type_name, reaching)
+    }
+
+    /// Whether a member of a collapsed source only the checker read that the component's body reads stays a typed row
+    /// (`generated_keys`): the structural resolver keeps such a member of the sources it reads.
+    pub(crate) fn keeps_body_reads(self) -> bool {
+        self.generated_keys
     }
 
     /// Whether a source only the checker read, of which the props type copies its members as a generated key set

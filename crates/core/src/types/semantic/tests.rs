@@ -1021,6 +1021,59 @@ fn a_source_the_props_type_copies_as_a_generated_key_set_collapses_under_the_siz
 }
 
 #[test]
+fn a_member_of_a_source_only_the_checker_read_that_the_body_reads_stays_a_typed_row_when_no_dependency_is_loaded() {
+    // The structural resolver keeps a collapsed source's member the body reads typed, in `notableInherited`
+    // (`chain.rs`); a source only the checker read has no such answer, so `Placement::reads` says which: `_cond5`. The
+    // layer still holds all 130 names. A run that loads dependencies keeps the listing the structural answer gives.
+    let conditions = PropParent { name: "Conditions".to_string(), file_name: CONDITIONS.to_string() };
+    let run = |reads: &[&str], cx: CollapseContext| {
+        let mut out = output();
+        out.components.get_mut("Button").unwrap().relevance =
+            Some(Arc::new(crate::relevance::Placement::reading(reads)));
+        let mut props = vec![semantic_prop("label", "", false)];
+        props.extend(from_source("_cond", 130, "Conditions", CONDITIONS));
+        let component = SemanticComponent { generated: vec![conditions.clone()], ..button(props) };
+        let outcome = SemanticOutcome { components: vec![component], ..Default::default() };
+        merge_semantic_in(&mut out, outcome, ResolverFacts::Used, cx);
+        let entry = out.components.remove("Button").unwrap();
+        let layers: Vec<_> = entry
+            .inheritance
+            .iter()
+            .map(|layer| (layer.type_name.clone(), layer.total_props, layer.members.len()))
+            .collect();
+        let listed: Vec<_> = entry.props.keys().cloned().collect();
+        let notable: Vec<_> = entry.notable_inherited.keys().cloned().collect();
+        (listed, notable, layers)
+    };
+    let layer = vec![("Conditions".to_string(), 130, 130)];
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect::<Vec<_>>();
+    assert_eq!(run(&["_cond5"], THIN), (names(&["label"]), names(&["_cond5"]), layer.clone()));
+    assert_eq!(run(&[], THIN), (names(&["label"]), Vec::new(), layer));
+    assert_eq!(run(&["_cond5", "label"], LOADED).1, Vec::<String>::new());
+    assert_eq!(run(&["_cond5"], LOADED).0.len(), 131);
+}
+
+#[test]
+fn the_pre_filter_keeps_a_member_of_a_collapsed_source_the_body_reads() {
+    // `Layering::kept` must agree with the merge ([`a_member_of_a_source_only_the_checker_read_that_the_body_reads_...`]):
+    // the member the body reads is converted, and every other of the 130 is left to the layer.
+    let conditions = PropParent { name: "Conditions".to_string(), file_name: CONDITIONS.to_string() };
+    let props = from_source("_cond", 130, "Conditions", CONDITIONS);
+    let answer: Vec<KeptProp<'_>> = props
+        .iter()
+        .map(|prop| (prop.name.as_str(), prop.parent.as_ref(), prop.declarations.as_slice(), false))
+        .collect();
+    let mut out = output();
+    let entry = out.components.get_mut("Button").unwrap();
+    entry.relevance = Some(Arc::new(crate::relevance::Placement::reading(&["_cond5"])));
+    let sources = (std::slice::from_ref(&conditions), std::slice::from_ref(&conditions));
+    let kept = Layering::of(entry, THIN).kept(&answer, sources);
+    assert_eq!(kept.iter().enumerate().filter(|(_, kept)| **kept).map(|(at, _)| at).collect::<Vec<_>>(), [5]);
+    let loaded = Layering::of(entry, LOADED).kept(&answer, sources);
+    assert_eq!(loaded, vec![true; 130], "a run that loads dependencies lists the source");
+}
+
+#[test]
 fn a_generated_key_set_is_not_collapsed_unless_the_checker_proved_its_source_reaches_whole() {
     let conditions = PropParent { name: "Conditions".to_string(), file_name: CONDITIONS.to_string() };
     let mut out = output();
