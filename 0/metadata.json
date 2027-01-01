@@ -1,0 +1,161 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB7RKH5CGDQQ5MENH8T3PY3M",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2027-01-01T04:37:32.919375Z",
+  "branch": "refactor/s7d-checker-facts-3",
+  "checkpoints_count": 3,
+  "save_step_count": 6,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "b0db28eeb304",
+  "previous_checkpoint_id": "01MB7JRM0GC3ENBR2JMS6JABP2",
+  "checkpoint_transcript_start": 16984,
+  "transcript_lines_at_start": 16984,
+  "compact_transcript_start": 1158,
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 158098,
+    "cache_read_tokens": 1957127,
+    "output_tokens": 5385,
+    "api_call_count": 13,
+    "subagent_tokens": {
+      "input_tokens": 124,
+      "cache_creation_tokens": 185614,
+      "cache_read_tokens": 7330553,
+      "output_tokens": 43152,
+      "api_call_count": 62
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1592,
+    "cache_creation_tokens": 3892420,
+    "cache_read_tokens": 179698907,
+    "output_tokens": 413387,
+    "api_call_count": 782,
+    "subagent_tokens": {
+      "input_tokens": 6533,
+      "cache_creation_tokens": 14124519,
+      "cache_read_tokens": 476638626,
+      "output_tokens": 1965347,
+      "api_call_count": 3240
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1043,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1037,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_013m3aj71PMnqeKshK4h6ori",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:check"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9140,
+        "end": 9141,
+        "entry_ids": [
+          "a8bc8ead-f958-4b99-8fe7-8565070bcf74"
+        ],
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:check",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01KhdyL4qXmRzzX2W3m1KLch",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9152,
+        "end": 9153,
+        "entry_ids": [
+          "5360e824-3723-4fa3-b207-1ca2c6501255"
+        ],
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01QsaNm6inLGg5yRXxKyJ9yE",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:fix"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9945,
+        "end": 9946,
+        "entry_ids": [
+          "593182bb-f8da-48c0-9e37-bf53801c5b79"
+        ],
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:fix",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 142
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_015ikPeeLKtJzHFWcqUq2nvi",
+  "agent_id": "a6191d178dfcc3c54",
+  "task_description": "Close #588 test gap and mutants",
+  "token_usage": {
+    "input_tokens": 132,
+    "cache_creation_tokens": 129317,
+    "cache_read_tokens": 6228434,
+    "output_tokens": 24770,
+    "api_call_count": 65
+  },
+  "started_at": "2026-12-31T18:23:06.612151-08:00",
+  "completed_at": "2026-12-31T19:04:58.580511-08:00"
+}
