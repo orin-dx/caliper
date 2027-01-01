@@ -64,7 +64,7 @@ impl CollapseInheritedProps {
     }
 
     /// Whether an inherited source of type `type_name` in `file`, of which `reaching` props reach the component, is
-    /// recorded as a layer of names instead of listed prop by prop. `dependency` says the file is a loaded dependency's.
+    /// recorded as a layer of names instead of listed prop by prop. `dependency` says the file is a dependency's.
     /// A component's own props type is never asked.
     ///
     /// The one owner of the decision, and both lanes give it the same input, `reaching`; no declared member count is
@@ -104,33 +104,41 @@ impl CollapseInheritedProps {
     }
 }
 
-/// What a merge of the checker's answer needs to decide a collapse of a source only the checker read: the run's mode
-/// and whether it loads dependencies, so a source in `node_modules` is a dependency's exactly when the structural pass
-/// would have loaded it (`CollapseInheritedProps::collapses`'s `dependency`).
+/// What a merge of the checker's answer needs to decide a collapse of a source only the checker read: the run's mode.
+/// Whether the source is a dependency's is read from its file's path (`is_dependency_file`), not from whether the run
+/// loads dependencies: the checker reads a dependency's declarations either way, so its answer lays them out the same
+/// with dependency loading on and off (`--thin-fallback`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CollapseContext {
     /// The run's `collapseInheritedProps`.
     pub mode: CollapseInheritedProps,
-    /// The run's `loadDependencies`.
-    pub load_dependencies: bool,
 }
 
 impl CollapseContext {
     /// Collapses nothing the structural answer did not: what a merge whose caller gives no options uses.
-    pub const OFF: Self = Self { mode: CollapseInheritedProps::None, load_dependencies: false };
+    pub const OFF: Self = Self { mode: CollapseInheritedProps::None };
 
     /// The run's choices.
     pub fn of(options: &PipelineOptions) -> Self {
-        Self { mode: options.collapse_inherited_props, load_dependencies: options.load_dependencies }
+        Self { mode: options.collapse_inherited_props }
     }
 
     /// Whether a source only the checker read collapses: `reaching` of its members reach the component
-    /// ([`CollapseInheritedProps::collapses`]), and its file is a dependency's when it is in `node_modules` and the run
-    /// loads dependencies.
+    /// ([`CollapseInheritedProps::collapses`]), and its file is a dependency's by its path ([`is_dependency_file`]).
     pub(crate) fn collapses(self, file: &str, type_name: &str, reaching: usize) -> bool {
-        let dependency = self.load_dependencies && in_node_modules(file);
+        let dependency = is_dependency_file(file);
         (dependency || !in_node_modules(file)) && self.mode.collapses(dependency, file, type_name, reaching)
     }
+}
+
+/// Whether `file` is a dependency's: in `node_modules`, and neither React's types (`crate::origin::Origin::React`,
+/// whose attributes follow `htmlAttributes`) nor TypeScript's own libraries, which every program has.
+pub(crate) fn is_dependency_file(file: &str) -> bool {
+    matches!(
+        crate::origin::declaration_origin(file),
+        crate::origin::Origin::Dependency | crate::origin::Origin::SharedDom
+    ) && !file.contains("/node_modules/typescript/")
+        && !file.contains("/node_modules/@typescript/")
 }
 
 /// A source declaring more than this many props can collapse: an ambient dependency source (`crate::types::ambient`),
@@ -252,4 +260,28 @@ impl PipelineOptions {
 /// nothing instead of the intended real package.
 pub(crate) fn canonicalize_first_src_dir(src_dirs: &[Utf8PathBuf]) -> Option<Utf8PathBuf> {
     src_dirs.first().and_then(|dir| crate::canonical_path::canonicalize(dir).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dependency_s_source_is_one_by_its_path_whether_or_not_the_run_loads_dependencies() {
+        let cx = CollapseContext::of(&PipelineOptions { load_dependencies: false, ..Default::default() });
+        assert_eq!(cx, CollapseContext::of(&PipelineOptions::default()));
+        let decide = |file: &str| cx.collapses(file, "SystemProperties", LARGE_API_SOURCE + 1);
+        assert_eq!(
+            [
+                "/p/node_modules/@chakra-ui/react/dist/types/styled-system/generated/system.gen.d.ts",
+                "/p/node_modules/@react-types/shared/src/dom.d.ts",
+                "/p/src/theme.ts",
+                "/p/node_modules/@types/react/index.d.ts",
+                "/p/node_modules/typescript/lib/lib.dom.d.ts",
+                "/p/node_modules/@typescript/typescript-darwin-arm64/lib/lib.dom.d.ts",
+            ]
+            .map(decide),
+            [true, true, true, false, false, false]
+        );
+    }
 }
