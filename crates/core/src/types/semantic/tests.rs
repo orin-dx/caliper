@@ -1485,3 +1485,38 @@ fn a_layer_the_answer_adds_for_a_source_of_the_project_records_the_keys_omitted_
     assert_eq!(run(&project, true, THIN), vec![(project.file_name.clone(), 240, Vec::new())]);
     assert_eq!(run(&project, false, LOADED), vec![(project.file_name.clone(), 240, Vec::new())]);
 }
+
+#[test]
+fn the_keys_of_an_omit_over_the_props_type_leave_out_the_names_the_elements_layer_holds() {
+    // `Omit<Styles, keyof Props>` removes every key `Props` has, the element's attributes among them (`className`); the
+    // structural resolver reads `keyof Props` as the props it lists, so the layer records `asChild` and not the
+    // attributes. A layer with nothing else to say records no keys.
+    let project = PropParent { name: "Styles".to_string(), file_name: "/p/src/styles.ts".to_string() };
+    let run = |keys: &[&str], react: &[&str]| {
+        let mut out = output();
+        let mut props = vec![semantic_prop("label", "", false)];
+        props.extend(from_source("s", 240, &project.name, &project.file_name));
+        let component = SemanticComponent {
+            whole: vec![project.clone()],
+            omits: vec![SourceOmits { source: project.clone(), keys: keys.iter().map(ToString::to_string).collect() }],
+            react: ReactFacts { layers: Vec::new(), names: react.iter().map(ToString::to_string).collect() },
+            ..button(props)
+        };
+        let outcome = SemanticOutcome { components: vec![component], ..Default::default() };
+        merge_semantic_in(&mut out, outcome, ResolverFacts::Used, THIN);
+        out.components
+            .remove("Button")
+            .unwrap()
+            .inheritance
+            .iter()
+            .map(|layer| layer.omitted.clone())
+            .collect::<Vec<_>>()
+    };
+    let list = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        run(&["asChild", "className", "id", "variant"], &["className", "id", "title"]),
+        vec![list(&["asChild", "variant"])]
+    );
+    assert_eq!(run(&["className", "id"], &["className", "id"]), vec![Vec::<String>::new()]);
+    assert_eq!(run(&["className", "asChild"], &[]), vec![list(&["className", "asChild"])]);
+}

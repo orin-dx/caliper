@@ -704,7 +704,8 @@ pub(crate) fn merge_answer(
         }
     };
     // The props of a collapsed source are its layer's, not listed again.
-    let (own, notable) = layer_checker_props(entry, own, (&semantic.whole, &semantic.generated), &semantic.omits, cx);
+    let omits = without_react_names(&semantic.omits, &semantic.react.names);
+    let (own, notable) = layer_checker_props(entry, own, (&semantic.whole, &semantic.generated), &omits, cx);
     let structural_left = opaque.iter().any(|name| !own.iter().any(|answered| answered.name == *name));
     let read_here;
     let local = syntax.is_none();
@@ -730,6 +731,21 @@ pub(crate) fn merge_answer(
     listed_props_leave_layers(entry, true);
     crate::relevance::narrow(entry);
     MergedAnswer { props, structural_left }
+}
+
+/// `omits` without the `@types/react` property names of the props type. An `Omit` over `keyof Props` removes the keys of
+/// the element's attributes too, and the checker names them all; the structural resolver reads `keyof Props` as the props
+/// it lists, which leave out what the element's layer holds, so a layer made here would say keys the default's does not.
+/// Empty `names` (a run that loads dependencies asks the checker for none) change nothing.
+fn without_react_names(omits: &[SourceOmits], names: &[String]) -> Vec<SourceOmits> {
+    let held: rustc_hash::FxHashSet<&str> = names.iter().map(String::as_str).collect();
+    omits
+        .iter()
+        .map(|omits| SourceOmits {
+            source: omits.source.clone(),
+            keys: omits.keys.iter().filter(|key| !held.contains(key.as_str())).cloned().collect(),
+        })
+        .collect()
 }
 
 /// The name of the type a layer under `PropsWithoutRef` has in a run that loads the dependencies: a library's alias
