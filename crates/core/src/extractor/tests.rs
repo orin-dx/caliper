@@ -3537,3 +3537,67 @@ fn a_default_export_no_component_alias_wraps_records_no_export_for_what_it_recei
         assert_eq!(found, vec![identity("Root", "P", &[])], "{label}");
     }
 }
+
+/// Makes `parse_file` on this thread find no thread with a big stack until dropped.
+struct RefuseSpawn;
+
+impl RefuseSpawn {
+    fn new() -> Self {
+        REFUSE_SPAWN.set(true);
+        RefuseSpawn
+    }
+}
+
+impl Drop for RefuseSpawn {
+    fn drop(&mut self) {
+        REFUSE_SPAWN.set(false);
+    }
+}
+
+#[test]
+fn a_parse_on_the_callers_stack_says_so() {
+    let _refuse = RefuseSpawn::new();
+    let path = Utf8Path::new("/fixtures/Card.tsx");
+
+    let data = parse_file(path, "export function Card(props: { title: string }) { return <div>{props.title}</div>; }");
+
+    assert_eq!(
+        data.diagnostics,
+        [Diagnostic::new(
+            DiagnosticSeverity::Warning,
+            DiagnosticCode::SmallParseStack,
+            "'/fixtures/Card.tsx' was parsed on a small stack: no thread with a large stack could be started",
+        )
+        .with_file("/fixtures/Card.tsx")
+        .with_help(
+            "Raise the thread limit (`ulimit -u`) or the address-space limit (`ulimit -v`), or free memory, and run \
+             again. A file with a very long chain of member accesses, calls or operators can overflow the small stack \
+             and abort the process.",
+        )]
+    );
+    assert_eq!(
+        data.component_mappings.iter().map(|mapping| mapping.component_name.as_str()).collect::<Vec<_>>(),
+        ["Card"],
+        "the parse still extracts"
+    );
+}
+
+#[test]
+fn the_nesting_limit_still_refuses_on_the_callers_stack() {
+    let _refuse = RefuseSpawn::new();
+    let source =
+        format!("const x = {}0{};", "(".repeat(MAX_SOURCE_NESTING_DEPTH + 1), ")".repeat(MAX_SOURCE_NESTING_DEPTH + 1));
+
+    let data = parse_file(Utf8Path::new("/fixtures/deep.ts"), &source);
+
+    let codes: Vec<_> = data.diagnostics.iter().map(|diagnostic| diagnostic.code.clone()).collect();
+    assert_eq!(codes, [DiagnosticCode::ExcessiveNesting, DiagnosticCode::SmallParseStack]);
+    assert!(data.component_mappings.is_empty());
+}
+
+#[test]
+fn a_parse_on_a_big_stack_is_silent() {
+    let data = parse_file(Utf8Path::new("/fixtures/Card.tsx"), "export const x = 1;");
+
+    assert_eq!(data.diagnostics, []);
+}

@@ -181,6 +181,10 @@ pub enum DiagnosticCode {
     /// The TypeScript checker (on unless `--no-checker`) could not answer for the run or for a component, so the
     /// structural result stands. The message says why.
     SemanticBackend,
+    /// A file was parsed on the calling thread's small stack (about 2 MiB) because no thread with a large stack could be
+    /// started. The output is the same, but a file with a very long chain of member accesses, calls or operators, which
+    /// the nesting limit does not count, can overflow that stack and abort the process.
+    SmallParseStack,
 }
 
 impl DiagnosticCode {
@@ -207,7 +211,8 @@ impl DiagnosticCode {
             | DiagnosticCode::ComponentKeyCollision
             | DiagnosticCode::DuplicateEnumName
             | DiagnosticCode::MissingTypeLibrary
-            | DiagnosticCode::SemanticBackend => Superseded::No,
+            | DiagnosticCode::SemanticBackend
+            | DiagnosticCode::SmallParseStack => Superseded::No,
         }
     }
 }
@@ -259,6 +264,7 @@ mod tests {
                 DiagnosticCode::CircularReference => 16,
                 DiagnosticCode::MissingTypeLibrary => 17,
                 DiagnosticCode::SemanticBackend => 18,
+                DiagnosticCode::SmallParseStack => 19,
             }
         }
         let decisions = [
@@ -281,6 +287,7 @@ mod tests {
             (DiagnosticCode::CircularReference, Superseded::Yes),
             (DiagnosticCode::MissingTypeLibrary, Superseded::No),
             (DiagnosticCode::SemanticBackend, Superseded::No),
+            (DiagnosticCode::SmallParseStack, Superseded::No),
         ];
 
         let positions: Vec<usize> = decisions.iter().map(|(code, _)| listed(code)).collect();
