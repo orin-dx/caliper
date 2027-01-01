@@ -42,8 +42,7 @@ impl HtmlAttributeMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CollapseInheritedProps {
-    /// Large ambient sources declared in a loaded dependency (`load_dependencies`), a dependency's sources of more than
-    /// 200 props, and the project's own sources of more than 200 props. The default.
+    /// Large ambient sources declared in a dependency, a dependency's sources of more than 200 props, and the project's own sources of more than 200 props. The default.
     #[default]
     Dependencies,
     /// Those, and the project's own sources of more than 30 props.
@@ -105,23 +104,20 @@ impl CollapseInheritedProps {
 }
 
 /// What a merge of the checker's answer needs to decide a collapse of a source only the checker read: the run's mode.
-/// Whether the source is a dependency's is read from its file's path (`is_dependency_file`), not from whether the run
-/// loads dependencies: the checker reads a dependency's declarations either way, so its answer lays them out the same
-/// with dependency loading on and off (`--thin-fallback`).
+/// Whether the source is a dependency's is read from its file's path (`is_dependency_file`): the structural pass loads
+/// no dependency, and the checker reads a dependency's declarations itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CollapseContext {
     /// The run's `collapseInheritedProps`.
     pub mode: CollapseInheritedProps,
-    /// Whether the checker's answer alone decides the layers of a source the structural answer did not read. Only for a
-    /// run that does not load dependencies: there the structural answer reads none of a dependency's sources, so the
-    /// checker's answer is all there is. A generated key set it reports (`SemanticComponent::generated`) collapses,
-    /// and a member of a collapsed source that the component's body reads stays a typed row, as the structural
-    /// resolver keeps it. A run that loads dependencies keeps the listing the structural answer gives a component it
-    /// reads nothing of, until the checker's layering replaces it (S7d PR 4).
+    /// Whether the checker's answer alone decides the layers of a source the structural answer did not read: every run,
+    /// since the structural answer reads none of a dependency's sources. A generated key set it reports
+    /// (`SemanticComponent::generated`) collapses, and a member of a collapsed source that the component's body reads
+    /// stays a typed row, as the structural resolver keeps it. Off only in [`Self::OFF`].
     pub generated_keys: bool,
     /// Whether the run kept an imported-member alias or factory result with nothing to show structurally for the
     /// checker to answer ([`crate::pipeline::keeps_undecided`]): the merge drops the ones the checker leaves empty.
-    /// A run that loads no dependency and is not the thin fallback, which keeps the ones that name a callee.
+    /// A run that is not the thin fallback, which keeps the ones that name a callee.
     pub undecided: bool,
 }
 
@@ -131,11 +127,7 @@ impl CollapseContext {
 
     /// The run's choices.
     pub fn of(options: &PipelineOptions) -> Self {
-        Self {
-            mode: options.collapse_inherited_props,
-            generated_keys: !options.load_dependencies,
-            undecided: !options.load_dependencies && !options.thin_fallback,
-        }
+        Self { mode: options.collapse_inherited_props, generated_keys: true, undecided: !options.thin_fallback }
     }
 
     /// Whether a source only the checker read collapses: `reaching` of its members reach the component
@@ -151,19 +143,16 @@ impl CollapseContext {
         self.generated_keys
     }
 
-    /// Whether the checker's answer lays out the React layers (`SemanticComponent::react`): a run that loads no
-    /// dependency (`generated_keys`), where the structural answer reads React's declarations for some forms only and
+    /// Whether the checker's answer lays out the React layers (`SemanticComponent::react`): every run
+    /// (`generated_keys`), where the structural answer reads React's declarations for some forms only and
     /// names a library's alias of them (`HTMLChakraProps`) rather than what it omits.
     pub fn checker_layers(self) -> bool {
         self.generated_keys
     }
 
     /// Whether the layer the answer adds for a source in `file` records the keys of the `Omit`s on the way to it
-    /// (`SemanticComponent::omits`), as the structural resolver records them in a layer it makes (`generated_keys`: a
-    /// run that loads dependencies keeps the layers it had). Only a source of the project's own: the structural
-    /// resolver reads those in every run, but a dependency's only where it follows the type to it, and the layer the
-    /// checker's answer adds for a dependency's source (Chakra under `node_modules`) has none in a run that loads
-    /// dependencies either.
+    /// (`SemanticComponent::omits`), as the structural resolver records them in a layer it makes (`generated_keys`).
+    /// Only a source of the project's own: the structural resolver reads those, and never a dependency's.
     pub(crate) fn records_omitted(self, file: &str) -> bool {
         self.generated_keys && !in_node_modules(file)
     }
@@ -261,13 +250,9 @@ pub struct PipelineOptions {
     /// directory that has a `node_modules` or a `package.json` (a directory in the OS temp directory when there is
     /// none), so the CLI, the Vite plugin and the Storybook addon share one cache whatever directory they run from.
     pub cache_dir: Option<Utf8PathBuf>,
-    /// Read and write the on-disk caches (the declaration parse cache and the dependency index) under `cache_dir`.
+    /// Read and write the on-disk caches (the declaration parse cache) under `cache_dir`.
     /// Off, a run reads and writes nothing there and parses everything; its output is the same. On by default.
     pub use_cache: bool,
-    /// Load the dependency declarations project types reference, by name, before resolving (ADR 0010). On by default
-    /// (`docs/performance.md`); off, a type imported from a package resolves only when it is a builtin or a known
-    /// shortcut. A project with no installed packages loads nothing either way.
-    pub load_dependencies: bool,
     /// Which large inherited sources to record as a layer instead of expanding.
     pub collapse_inherited_props: CollapseInheritedProps,
     /// Ask the built-in TypeScript checker for each component's props and merge them over the structural result
@@ -277,12 +262,8 @@ pub struct PipelineOptions {
     pub checker: bool,
     /// Resolve structurally only module-level, non-generic project declarations, loading no dependency (ADR 0026, slice
     /// S7c): every other form is `opaque` with [`OpaqueReason::NeedsChecker`](crate::types::OpaqueReason::NeedsChecker)
-    /// and a diagnostic. Off by default; `extract --thin-fallback` turns it on, and `load_dependencies` off with it.
+    /// and a diagnostic. Off by default; `extract --thin-fallback` turns it on.
     pub thin_fallback: bool,
-    /// How many layers a dependency chain holds before the next extension flattens it; a test lowers it so a session
-    /// flattens at every load. Per run, so tests running at once do not share it.
-    #[cfg(test)]
-    pub(crate) chain_depth: usize,
 }
 
 impl Default for PipelineOptions {
@@ -296,18 +277,15 @@ impl Default for PipelineOptions {
             extra_builtins: Default::default(),
             cache_dir: None,
             use_cache: true,
-            load_dependencies: true,
             collapse_inherited_props: CollapseInheritedProps::default(),
             checker: true,
             thin_fallback: false,
-            #[cfg(test)]
-            chain_depth: crate::dependency_types::MAX_CHAIN_DEPTH,
         }
     }
 }
 
 impl PipelineOptions {
-    /// Where the parse and dependency caches (and `extract`'s kept checker answer) live: `cache_dir` when set, else
+    /// Where the parse cache (and `extract`'s kept checker answer) live: `cache_dir` when set, else
     /// `node_modules/.cache/caliper-docgen` under the nearest ancestor of the first source directory that has a
     /// `node_modules` or a `package.json`, so running from another directory neither misses the project's cache nor
     /// creates a `node_modules` there. A source directory in no project gets a directory in the OS temp directory.
@@ -374,11 +352,11 @@ mod tests {
     }
 
     #[test]
-    fn a_dependency_s_source_is_one_by_its_path_whether_or_not_the_run_loads_dependencies() {
-        let cx = CollapseContext::of(&PipelineOptions { load_dependencies: false, ..Default::default() });
-        let loading = CollapseContext::of(&PipelineOptions::default());
-        // Only what a generated key set does differs: `collapses` reads no loading flag.
-        assert_eq!((cx.mode, cx.generated_keys, loading.generated_keys), (loading.mode, true, false));
+    fn a_dependency_s_source_is_one_by_its_path() {
+        let cx = CollapseContext::of(&PipelineOptions::default());
+        let thin = CollapseContext::of(&PipelineOptions { thin_fallback: true, ..Default::default() });
+        // Every run lays out what only the checker read; only the thin fallback settles no alias.
+        assert_eq!((cx.generated_keys, cx.undecided, thin.generated_keys, thin.undecided), (true, true, true, false));
         let decide = |file: &str| cx.collapses(file, "SystemProperties", LARGE_API_SOURCE + 1);
         assert_eq!(
             [

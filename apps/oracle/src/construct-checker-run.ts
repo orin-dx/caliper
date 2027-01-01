@@ -88,7 +88,6 @@ function extract(bin: string, extra: string[]): any {
       '--html-attributes',
       'full',
       '--include-unexported',
-      '--load-dependencies',
       '--collapse-inherited-props',
       'none',
       '--no-cache',

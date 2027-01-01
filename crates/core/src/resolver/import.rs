@@ -109,13 +109,6 @@ pub(super) fn follow_reexports(
     if let Some(declared) = declared_name(ctx, &file, &name) {
         return (file, declared);
     }
-    // A package's re-export stubs are not in the layer; the loader's answer for them stands in (the persisted index).
-    if let Some(answer) = ctx.dependencies.as_ref().and_then(|layer| layer.export_for_resolver(&file, &name)) {
-        return match answer {
-            Some((declaring_file, declared_name)) => (declaring_file, declared_name.to_string()),
-            None => (file, name),
-        };
-    }
     // Real barrels commonly share descendants (several sub-barrels wildcarding
     // the same underlying `types.ts`, say) — without this, re-exploring an
     // already-visited (file, name) pair from a different parent multiplies out

@@ -32,8 +32,9 @@ export default {
 | `cacheDir` | `string` | `node_modules/.cache/caliper-docgen` | `--cache-dir` | Directory for the parse cache, dependency export index, and kept checker answers. |
 | `cache` | `boolean` | `true` | `--no-cache` | Set `false` to skip reading and writing on-disk caches; output is identical. |
 | `extraBuiltins` | `string[]` | `[]` | `--extra-builtins` | Extra type names treated as recognized builtins without an unresolved-type warning. |
-| `loadDependencies` | `boolean` | `true` | `--load-dependencies` / `--no-load-dependencies` | Resolve prop types imported from installed packages in `node_modules`. |
 | `checker` | `boolean` | `true` | `--no-checker` | Ask the built-in TypeScript checker for prop types (`extract`, `check`, `inspect`); `false` runs the structural resolver alone. |
+
+`loadDependencies` (and `--load-dependencies`/`--no-load-dependencies`) was removed: the built-in checker reads the types props take from packages. A config, flag or option that still sets it is refused with an error saying so; delete it.
 
 ### How `htmlAttributes` and `collapseInheritedProps` work together
 
@@ -53,7 +54,7 @@ Extraction never aborts on a bad file or complex type; it records a structured d
 
 | Code | Severity | Meaning | Fix |
 | --- | --- | --- | --- |
-| `UNRESOLVABLE_IMPORT` | Warning | A type named in a component's props could not be resolved from source files or installed packages. | Install the package, check `tsconfigPath` for path aliases, or remove `--no-load-dependencies`. |
+| `UNRESOLVABLE_IMPORT` | Warning | A type named in a component's props could not be resolved from source files or installed packages. | Install the package, check `tsconfigPath` for path aliases, or run with the checker (drop `--no-checker`), which reads package types. |
 | `SEMANTIC_BACKEND` | Info / Warning | The built-in TypeScript checker timed out, hit a guard, or fell back to structural resolution for a component or run. | Read the message; raise `extract --semantic-timeout-ms` for large programs (`check` and `inspect` use the default 10,000 ms timeout), or pass `--no-checker` to run structural-only. |
 | `OPAQUE_TYPE` | Info / Warning | A type could not be statically evaluated (such as a conditional or mapped type under `--no-checker`, or an unsupported alias/expression). | Keep the built-in checker enabled (the default), or alias the prop to a concrete type. |
 | `MISSING_TYPE_LIBRARY` | Info / Warning | `@types/react` (`Info`) or TypeScript `lib.*.d.ts` (`Warning`) files were not found in `node_modules`. | Install `@types/react` and `typescript` in the project, or pass `--html-attributes none` if unneeded. |
@@ -67,5 +68,5 @@ Extraction never aborts on a bad file or complex type; it records a structured d
 
 - **Why are inherited HTML attributes not all listed as individual props?** Default `collapseInheritedProps: 'dependencies'` collapses unused DOM attributes and style systems into inheritance layers while keeping own props, API props, and body/call-site-used props as typed rows. Pass `--collapse-inherited-props none` for full flat expansion.
 - **`docgen.config.ts` fails to load with `tsx` errors.** Evaluating `docgen.config.ts` requires `node` on `PATH` and `tsx` resolvable from the config file's directory (install `tsx` as a devDependency or pass flags on the CLI instead).
-- **Extraction is slower than expected in CI.** Persist `node_modules/.cache/caliper-docgen` across CI runs so warm checker answers and dependency indexes are reused, or pass `--no-checker` when structural-only extraction is sufficient.
+- **Extraction is slower than expected in CI.** Persist `node_modules/.cache/caliper-docgen` across CI runs so warm checker answers and the parse cache are reused, or pass `--no-checker` when structural-only extraction is sufficient.
 - **Components in a symlinked folder are missing.** File discovery does not follow symlinked directories and emits an `IO_ERROR` warning naming each skipped symlink; add the target directory directly to `srcDirs`.

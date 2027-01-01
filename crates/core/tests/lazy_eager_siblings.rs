@@ -22,12 +22,11 @@ fn project(files: &[(&str, &str)]) -> Project {
     Project { _tmp: tmp, root }
 }
 
-fn options(project: &Project, load_dependencies: bool) -> PipelineOptions {
+fn options(project: &Project) -> PipelineOptions {
     PipelineOptions {
         src_dirs: vec![project.root.join("src")],
         cache_dir: Some(project.root.join(".cache")),
         html_attributes: HtmlAttributeMode::None,
-        load_dependencies,
         ..Default::default()
     }
 }
@@ -43,8 +42,8 @@ fn component_in_picks_the_first_of_a_name_declared_twice_in_one_file() {
     let file = project.root.join("src/Dup.tsx");
     for lazy in [false, true] {
         let session = match lazy {
-            true => WatchSession::lazy(options(&project, false)),
-            false => WatchSession::new(options(&project, false)),
+            true => WatchSession::lazy(options(&project)),
+            false => WatchSession::new(options(&project)),
         };
         drop(session.initialize());
         let answer = session.component_in(&file, "Dup").expect("Dup is declared in the file");
@@ -63,7 +62,7 @@ fn a_lazy_session_reports_run_wide_diagnostics_and_enums_as_an_eager_one_does() 
         ("src/Color.tsx", "export enum Color { Red = 'red' }\n"),
         ("src/Broken.tsx", "export const = ;\n"),
     ]);
-    let options = options(&project, false);
+    let options = options(&project);
     let cold = extract(&options);
     assert_eq!(cold.diagnostics.len(), 1, "the project has one parse error: {:?}", cold.diagnostics);
     assert_eq!(cold.enums.keys().collect::<Vec<_>>(), ["Color"]);

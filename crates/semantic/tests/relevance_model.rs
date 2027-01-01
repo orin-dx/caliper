@@ -260,15 +260,6 @@ fn both_lanes(
     files: &[(&str, String)],
     collapse: CollapseInheritedProps,
 ) -> (tempfile::TempDir, [caliper_docgen_core::types::ExtractionOutput; 2]) {
-    both_lanes_loading(files, collapse, false)
-}
-
-/// [`both_lanes`] with `loadDependencies` as given: a source in `node_modules` collapses only when it is on.
-fn both_lanes_loading(
-    files: &[(&str, String)],
-    collapse: CollapseInheritedProps,
-    load_dependencies: bool,
-) -> (tempfile::TempDir, [caliper_docgen_core::types::ExtractionOutput; 2]) {
     let dir = tempfile::Builder::new().prefix("RelevanceProbe").tempdir().unwrap();
     let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
     std::fs::write(
@@ -292,7 +283,6 @@ fn both_lanes_loading(
         use_cache: false,
         collapse_inherited_props: collapse,
         html_attributes: HtmlAttributeMode::Full,
-        load_dependencies,
         ..PipelineOptions::default()
     };
     let structural = extract(&options);
@@ -576,7 +566,7 @@ fn a_source_only_a_react_type_reaches_collapses_like_any_other_large_source() {
     // when a project type extends them directly, not hundreds of rows ("never hide on silence" holds only where the
     // walk could not prove the reach).
     let files = [("Button.d.ts", include_str!("../../../fixtures/chakra/Button.d.ts").to_owned())];
-    let (_dir, [_, checker]) = both_lanes_loading(&files, CollapseInheritedProps::Dependencies, true);
+    let (_dir, [_, checker]) = both_lanes(&files, CollapseInheritedProps::Dependencies);
     let styled = &checker.components["Button"];
     // csstype's large interfaces are layers of names, found by the file that declares them, not by their names. The
     // few of their members React's own attribute interfaces declare too (`color`, `display`) stay rows, and so do the

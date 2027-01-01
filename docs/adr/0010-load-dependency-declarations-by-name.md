@@ -1,6 +1,6 @@
 # 0010. Load dependency declarations by name, before resolution, into a shared layer
 
-**Status:** Accepted **Date:** 2026-10-23
+**Status:** Superseded by 0029 **Date:** 2026-10-23
 
 ## Context
 

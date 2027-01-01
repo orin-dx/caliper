@@ -101,7 +101,7 @@ caliper-docgen check --src src
 
 Parsed declarations, the dependency export index, and the checker's kept answer are cached under `node_modules/.cache/caliper-docgen`. `--no-cache` (config, NAPI, Vite, and Storybook option `cache: false`) reads and writes nothing there; the output is the same.
 
-Types your props import from installed packages are resolved by default. `--no-load-dependencies` (`loadDependencies: false`) leaves them as named references with an `UNRESOLVABLE_IMPORT` warning, and a project with no packages installed loads nothing either way.
+Types your props import from installed packages come from the built-in checker. Without it (`--no-checker`, `checker: false`) they stay named references with an `UNRESOLVABLE_IMPORT` warning. `loadDependencies` and `--load-dependencies` were removed and are refused with an error.
 
 ## Vite plugin
 

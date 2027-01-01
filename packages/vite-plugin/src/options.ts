@@ -22,11 +22,9 @@ export interface CaliperDocgenOptions {
    * there and parses everything every run. The output is the same.
    */
   cache?: boolean
-  /** Load the type declarations your props reference from installed packages. On by default; `false` skips it. */
-  loadDependencies?: boolean
   /**
    * Which inherited sources to list as one inherited layer of names instead of prop by prop: large ambient ones (DOM
-   * and ARIA attributes, style systems) from loaded dependencies and any source of more than 200 props, the project's
+   * and ARIA attributes, style systems) from dependencies and any source of more than 200 props, the project's
    * own included (the default), those and project sources of more than 30 props, or none.
    */
   collapseInheritedProps?: 'dependencies' | 'all' | 'none'
@@ -56,7 +54,6 @@ export function toNapiOptions(options: CaliperDocgenOptions, srcDirs: string[]):
     exclude: options.exclude,
     htmlAttributes: options.htmlAttributes ?? (options.skipHtmlProps ? 'none' : undefined),
     cache: options.cache,
-    loadDependencies: options.loadDependencies,
     collapseInheritedProps: options.collapseInheritedProps,
     checker: options.checker,
     semanticWaitMs: SEMANTIC_WAIT_MS,

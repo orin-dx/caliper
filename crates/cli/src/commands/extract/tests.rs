@@ -12,8 +12,7 @@ fn args_for(src: &str, json: bool) -> crate::ExtractArgs {
         extra_builtins: vec![],
         include_unexported: false,
         json,
-        load_dependencies: false,
-        no_load_dependencies: false,
+        removed: Default::default(),
         collapse_inherited_props: None,
         no_checker: true,
         semantic_timeout_ms: crate::DEFAULT_SEMANTIC_TIMEOUT_MS,
@@ -490,8 +489,7 @@ export function Button(props: ButtonProps) { return null; }
         extra_builtins: vec![],
         include_unexported: false,
         json: false,
-        load_dependencies: false,
-        no_load_dependencies: false,
+        removed: Default::default(),
         // The expanded view (ADR 0028 relevance 'all'): `htmlAttributes` decides which attributes are known, and
         // every one known is a row. Under the default, relevance lists only those evidence shows.
         collapse_inherited_props: Some(crate::CollapseInheritedPropsArg::None),
@@ -597,8 +595,7 @@ fn extract_with_semantic_flag(tmp: &tempfile::TempDir, semantic: bool) -> serde_
         extra_builtins: vec![],
         include_unexported: false,
         json: false,
-        load_dependencies: false,
-        no_load_dependencies: false,
+        removed: Default::default(),
         collapse_inherited_props: None,
         no_checker: !semantic,
         // Too short for the checker to build a program, so it is unavailable.
@@ -654,14 +651,13 @@ fn the_checker_is_on_by_default_with_a_ten_second_timeout() {
         let refused = crate::Cli::try_parse_from([&["caliper-docgen", "extract", "--no-checker"][..], flag].concat());
         assert!(refused.is_err(), "{flag:?} with --no-checker is refused");
     }
-    // The thin fallback runs with or without the checker, and loads no dependency.
+    // The thin fallback runs with or without the checker.
     let thin = crate::Cli::try_parse_from(["caliper-docgen", "extract", "--no-checker", "--thin-fallback"]).unwrap();
     let crate::Command::Extract(args) = thin.command else { panic!("not extract") };
     assert!(args.thin_fallback && args.no_checker);
-    for flag in ["--load-dependencies", "--no-structural-fallback"] {
-        let refused = crate::Cli::try_parse_from(["caliper-docgen", "extract", "--thin-fallback", flag]);
-        assert!(refused.is_err(), "{flag} with --thin-fallback is refused");
-    }
+    let refused =
+        crate::Cli::try_parse_from(["caliper-docgen", "extract", "--thin-fallback", "--no-structural-fallback"]);
+    assert!(refused.is_err(), "--no-structural-fallback with --thin-fallback is refused");
     let removed = crate::Cli::try_parse_from(["caliper-docgen", "extract", "--experimental-semantic-types"]);
     assert!(removed.is_err(), "the old opt-in flag is gone");
     let removed = crate::Cli::try_parse_from(["caliper-docgen", "extract", "--tsc-path", "/opt/tsc"]);

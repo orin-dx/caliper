@@ -40,7 +40,6 @@ fn main() {
 
     let options = PipelineOptions {
         src_dirs: vec![src.clone()],
-        load_dependencies: true,
         html_attributes: HtmlAttributeMode::Curated,
         ..Default::default()
     };

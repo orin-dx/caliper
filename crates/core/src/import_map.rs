@@ -45,12 +45,9 @@ pub struct ImportResolutionMap {
     /// borrow `&Utf8Path` directly instead of cloning the whole path per call.
     /// Note: we store the specifier string, not the resolved file path.
     /// The resolver calls `oxc_resolver` to turn specifiers into absolute paths.
-    /// Behind an `Arc` so the same project's map with another dependency layer (`with_fallback`) shares it.
     bindings: std::sync::Arc<FxHashMap<PathKey, FxHashMap<CompactString, ImportRef>>>,
     /// `global.re_export_map`, keyed for string-hashed lookups during barrel walks.
     re_exports: std::sync::Arc<FxHashMap<PathKey, Vec<LexedExport>>>,
-    /// Loaded dependency files' imports and re-exports (ADR 0010), consulted for a file this map holds nothing for.
-    pub(crate) fallback: Option<std::sync::Arc<ImportResolutionMap>>,
 }
 
 impl ImportResolutionMap {
@@ -80,30 +77,20 @@ impl ImportResolutionMap {
             .iter()
             .map(|(file_path, exports)| (PathKey::from(file_path.as_path()), exports.clone()))
             .collect();
-        Self { bindings: std::sync::Arc::new(bindings), re_exports: std::sync::Arc::new(re_exports), fallback: None }
-    }
-
-    /// This map with `fallback` as its dependency layer. The project's bindings and re-exports are shared, not copied.
-    pub(crate) fn with_fallback(&self, fallback: Option<std::sync::Arc<ImportResolutionMap>>) -> Self {
-        Self { fallback, ..self.clone() }
+        Self { bindings: std::sync::Arc::new(bindings), re_exports: std::sync::Arc::new(re_exports) }
     }
 
     /// Given a file and a local name used in that file, return where it was imported from.
     ///
     /// Returns `None` if the name is locally defined (not imported).
     pub fn find_import(&self, file: &Utf8Path, local_name: &str) -> Option<&ImportRef> {
-        match self.bindings.get(file.as_str()) {
-            Some(per_file) => per_file.get(local_name),
-            None => self.fallback.as_ref()?.find_import(file, local_name),
-        }
+        self.bindings.get(file.as_str())?.get(local_name)
     }
 
     /// The local name of the declaration `file` itself exports as `name` (`export function f`, `export { g as f }`),
     /// whatever kind of declaration it is.
     pub fn local_export(&self, file: &Utf8Path, name: &str) -> Option<String> {
-        let Some(exports) = self.re_exports.get(file.as_str()) else {
-            return self.fallback.as_ref()?.local_export(file, name);
-        };
+        let exports = self.re_exports.get(file.as_str())?;
         exports.iter().find_map(|export| match export {
             LexedExport::LocalDeclaration { name: exported, declared_as, .. } if exported == name => {
                 Some(declared_as.clone().unwrap_or_else(|| exported.clone()))
@@ -120,9 +107,7 @@ impl ImportResolutionMap {
     /// - If no named match is found but there are `ReExportAll` entries, returns `Wildcards(..)`.
     /// - Returns `None` if the barrel file has no relevant re-exports.
     pub fn resolve_reexport_chain(&self, barrel_file: &Utf8Path, exported_name: &str) -> Option<ReExportStep> {
-        let Some(exports) = self.re_exports.get(barrel_file.as_str()) else {
-            return self.fallback.as_ref()?.resolve_reexport_chain(barrel_file, exported_name);
-        };
+        let exports = self.re_exports.get(barrel_file.as_str())?;
         let namespace_member = exported_name.split_once('.');
 
         let mut wildcard_specifiers: Vec<String> = Vec::new();

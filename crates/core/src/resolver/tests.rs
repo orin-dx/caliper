@@ -3107,14 +3107,6 @@ fn component_mapping_is_the_first_match_a_scan_finds() {
     assert_eq!(props_of("/b/button.tsx", "Card"), None, "another file's component");
     assert_eq!(props_of("/a/button.tsx", "Missing"), None);
     assert_eq!(props_of("/c/button.tsx", "Button"), None, "a file that declares none");
-    // A context derived for a dependency layer answers from the same index.
-    let derived = ctx.over_layer(ctx.named_types.clone(), None);
-    assert_eq!(
-        derived
-            .component_mapping(Utf8Path::new("/b/button.tsx"), "Button")
-            .map(|found| found.props_type_name.to_string()),
-        Some("SecondProps".to_owned())
-    );
 }
 
 // ── type parameter scope: no answer depends on what was resolved before it ──
@@ -3437,10 +3429,9 @@ fn empty_context(options: &PipelineOptions) -> ResolutionContext {
     ResolutionContext::new_with_cached_ambient_global_files(global, options, Vec::new(), named_types)
 }
 
-/// The resolver model: for every tsconfig layout and every order in which the dependency loader and the context resolve,
-/// under both condition sets, each consumer's answers and the tsconfig report equal those of fresh resolvers per
-/// consumer (`oracle`). The loader's resolvers are the ones `dependency_types::load` builds, the context's the ones
-/// `ResolutionContext` builds.
+/// The resolver model: for every tsconfig layout and every order in which a standalone `ModuleResolvers` and the context
+/// resolve, under both condition sets, each consumer's answers and the tsconfig report equal those of fresh resolvers
+/// per consumer (`oracle`).
 #[test]
 fn resolutions_and_the_tsconfig_report_do_not_depend_on_resolution_order() {
     let queries = queries();
@@ -3509,17 +3500,15 @@ fn resolutions_and_the_tsconfig_report_do_not_depend_on_resolution_order() {
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
 }
 
-/// Only a context checks the governing tsconfig: the dependency loader, a lazy grow of it and a package lookup do not.
+/// Only a context checks the governing tsconfig: a package lookup does not.
 #[test]
 fn only_a_context_checks_the_governing_tsconfig() {
     let tmp = tempfile::TempDir::new().unwrap();
     let root = camino::Utf8PathBuf::from_path_buf(tmp.path().canonicalize().unwrap()).unwrap();
     write_layout(&root, Layout { governing_references: 3, extends: true, nested: Nested::Solution, manual: false });
-    let options = PipelineOptions { src_dirs: vec![root.join("src")], load_dependencies: true, ..Default::default() };
+    let options = PipelineOptions { src_dirs: vec![root.join("src")], ..Default::default() };
     let checks = || super::TSCONFIG_CHECKS.with(std::cell::Cell::get);
     let before = checks();
-    let layer = Arc::new(crate::dependency_types::load(Vec::new(), &options, None));
-    let _ = crate::dependency_types::load(Vec::new(), &options, Some(&layer));
     let _ = super::resolve_package_dts_path(&root.join("src"), "kit", &options);
     assert_eq!(checks(), before);
     let ctx = empty_context(&options);

@@ -172,13 +172,13 @@ def tool_run(command, out, label='tool'):
 
 
 def caliper_run(binary, src, runs, label='Caliper'):
-    """Median wall ms and largest peak RSS MiB of `extract --json` in the Storybook addon's configuration (dependencies
-    loaded, `--collapse-inherited-props dependencies` pinned: the addon's default), and the JSON's size. The checker answers, as
+    """Median wall ms and largest peak RSS MiB of `extract --json` in the Storybook addon's configuration (`--collapse-inherited-props
+    dependencies` pinned: the addon's default), and the JSON's size. The checker answers, as
     it does by default (docs/measurement.md). The parse caches are warm (a warm-up run fills them), but each timed run
     asks the checker everything: the answer `extract` keeps is removed first, since react-docgen-typescript keeps none.
     `rerun_ms` is the median of as many runs that find it, what a rerun over unchanged files costs."""
     with tempfile.TemporaryDirectory() as cache, tempfile.TemporaryFile() as out:
-        command = [binary, 'extract', '--src', src, '--json', '--load-dependencies', '--collapse-inherited-props', 'dependencies',
+        command = [binary, 'extract', '--src', src, '--json', '--collapse-inherited-props', 'dependencies',
                    '--cache-dir', cache]
         step(f'{label} warm-up', command, stdout=out)
         size = out.tell()
@@ -205,7 +205,7 @@ def caliper_views(binary, src, root, label='Caliper components'):
     inlines every prop per component, is 30 GB. With `rdt_omits` the names equal `--format rdt`'s on every component of
     Mantine and React Spectrum."""
     command = [binary, 'extract', '--src', src, '--json', '--html-attributes', 'full', '--include-unexported', '--quiet',
-               '--load-dependencies', '--collapse-inherited-props', 'none']
+               '--collapse-inherited-props', 'none']
     out = capture(label, command)
     document = schema_version.check(json.loads(out[out.index('{'):]), 'weekly')
     lists = document.get('nameLists', {})
@@ -586,7 +586,7 @@ def oracle(binary, name, src, root, work, rdt_out, rdg_out):
     caliper_json = os.path.join(work, f'{name}.caliper.json')
     with open(caliper_json, 'w') as f:
         subprocess.run([binary, 'extract', '--src', src, '--json', '--html-attributes', 'full', '--include-unexported',
-                        '--load-dependencies', '--collapse-inherited-props', 'none', '--quiet'],
+                        '--collapse-inherited-props', 'none', '--quiet'],
                        stdout=f, check=True)
     list_file, tsconfig = program_inputs(name, src, work)
     verdicts = os.path.join(work, f'{name}.oracle.json')

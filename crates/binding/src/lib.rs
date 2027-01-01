@@ -196,7 +196,9 @@ pub struct JsExtractOptions {
     /// Read and write the on-disk caches (default `true`). `false` reads and writes nothing under `cacheDir`; the
     /// output is the same.
     pub cache: Option<bool>,
-    /// Load the dependency type declarations project types reference (default `true`).
+    /// Removed with dependency loading (ADR 0029): the built-in checker reads the types props take from packages. Set,
+    /// it is an error, so a caller that still passes it learns it no longer does anything.
+    #[napi(ts_type = "never")]
     pub load_dependencies: Option<bool>,
     /// Which inherited sources to list as one layer of names: large ambient dependency sources and any source of more
     /// than 200 props, the project's own included (`'dependencies'`, the default), those and project sources of more
@@ -275,6 +277,10 @@ fn on_demand_checker(tsconfig: Option<String>, first_src: Option<String>) -> Arc
 
 // ─── TryFrom<JsExtractOptions> for PipelineOptions ────────────────────────────
 
+/// The error for an options object that still sets `loadDependencies`.
+const REMOVED_LOAD_DEPENDENCIES: &str = "loadDependencies was removed: caliper no longer loads dependency declarations \
+    itself, and the built-in TypeScript checker reads the types props take from packages. Drop the option.";
+
 impl TryFrom<JsExtractOptions> for PipelineOptions {
     /// Names the bad `htmlAttributes` value — a typo (or a caller bypassing the TS union, e.g. via
     /// `as any`) must not silently fall back to a default (AGENTS.md non-negotiable #6).
@@ -305,8 +311,8 @@ impl TryFrom<JsExtractOptions> for PipelineOptions {
         if let Some(cache) = js.cache {
             opts.use_cache = cache;
         }
-        if let Some(load) = js.load_dependencies {
-            opts.load_dependencies = load;
+        if js.load_dependencies.is_some() {
+            return Err(REMOVED_LOAD_DEPENDENCIES.to_owned());
         }
         if let Some(mode) = js.collapse_inherited_props.as_deref() {
             opts.collapse_inherited_props = caliper_docgen_core::pipeline::CollapseInheritedProps::parse(mode)
@@ -783,14 +789,15 @@ mod tests {
         let off =
             PipelineOptions::try_from(JsExtractOptions { cache: Some(false), ..base_options() }).expect("convert");
         assert!(!off.use_cache, "`cache: false` turns it off");
-        assert_eq!(opts.load_dependencies, defaults.load_dependencies);
     }
 
     #[test]
-    fn load_dependencies_maps_onto_pipeline_options() {
-        let mut js = base_options();
-        js.load_dependencies = Some(true);
-        assert!(PipelineOptions::try_from(js).expect("should convert").load_dependencies);
+    fn load_dependencies_is_refused_whatever_its_value() {
+        for value in [true, false] {
+            let js = JsExtractOptions { load_dependencies: Some(value), ..base_options() };
+            let err = PipelineOptions::try_from(js).map(|_| ()).expect_err("loadDependencies was removed");
+            assert_eq!(err, REMOVED_LOAD_DEPENDENCIES, "loadDependencies: {value}");
+        }
     }
 
     #[test]

@@ -4,9 +4,15 @@ How fast Caliper is and what it costs is recorded in `docs/measurement.md`: a we
 
 The per-pull-request scorecard that used to enforce these numbers is gone. It caught one real regression (Mantine 38% and Chakra 47% slower after a batch of 20 resolver pull requests merged on 2026-10-26, found by the weekly run), and its gates failed on runner noise and on bases that had moved. The figures below came from it and are history, not limits.
 
+## No dependency loading (ADR 0029), 2027-01-01
+
+What a user gets by default since ADR 0029: the checker, and no dependency declarations loaded by caliper's own pass.
+
+`extract --json --quiet --no-cache --src src`, release builds of origin/main b884b58b and this branch, two runs each, `/usr/bin/time -l`, load average 64 to 79 (shared machine; counts, not wall time): gate-large (938 components) peak RSS 691 and 707 MB to 635 and 634 MB, instructions 60.4 and 61.3 G to 55.0 and 55.0 G; Chakra `packages/react` (629 components on main, 675 here) 1,018 and 1,071 MB to 826 and 831 MB, 86.1 and 94.8 G to 66.0 and 67.4 G. Each side's two outputs were identical. Listed props on gate-large fall from 80,758 to 9,253 and layer members rise from 470,180 to 703,496: 71,500 props moved from the listing into the checker's layers.
+
 ## Results with the checker and dependencies, 2026-11-23
 
-What a user gets by default: the checker and `--load-dependencies` on. The 15 to 39 times of the 2026-10-22 table below is the structural resolver alone; with the checker the edge over react-docgen-typescript (RDT) is 2 to 9 times cold and 6 to 30 times on a second run.
+What a user got by default until ADR 0029: the checker and `--load-dependencies` on. The 15 to 39 times of the 2026-10-22 table below is the structural resolver alone; with the checker the edge over react-docgen-typescript (RDT) is 2 to 9 times cold and 6 to 30 times on a second run.
 
 Method: `scripts/weekly.py` (no `--oracle`) on main at `f00cbdc4`, five runs per corpus, Apple Silicon laptop, macOS, load average 8 to 12. Cold is one whole process; second run is the same command with the cache warm. RDT is the same run through `withCustomConfig`.
 
@@ -137,7 +143,7 @@ All ten output digests match across thresholds and the pre-chain build. The thre
 
 ## Default changes
 
-Two defaults flipped after measurement. Both tables are history, not limits.
+Two defaults flipped after measurement. Both tables are history, not limits; ADR 0029 removed dependency loading altogether.
 
 ### Dependency loading on, 2026-10-25
 

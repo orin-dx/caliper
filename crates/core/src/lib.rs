@@ -10,7 +10,6 @@
 pub(crate) mod bounded_read;
 pub(crate) mod cache;
 pub mod canonical_path;
-pub(crate) mod dependency_types;
 pub(crate) mod extractor;
 pub(crate) mod import_map;
 pub(crate) mod known;

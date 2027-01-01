@@ -1309,27 +1309,28 @@ describe('caliperDocgen', () => {
     })
   })
 
-  // ── loadDependencies ───────────────────────────────────────────────────────
+  // ── collapseInheritedProps ─────────────────────────────────────────────────
 
-  describe('loadDependencies', () => {
-    it('forwards loadDependencies to the NAPI call', () => {
-      const p = caliperDocgen({ srcDirs: ['src'], loadDependencies: true })
-      ;(p.configResolved as Function)({ root: '/project' })
-      expect(napi.createSession).toHaveBeenCalledWith(expect.objectContaining({ loadDependencies: true }))
-    })
-
+  describe('collapseInheritedProps', () => {
     it('forwards collapseInheritedProps to the NAPI call', () => {
-      const p = caliperDocgen({ srcDirs: ['src'], loadDependencies: true, collapseInheritedProps: 'none' })
+      const p = caliperDocgen({ srcDirs: ['src'], collapseInheritedProps: 'none' })
       ;(p.configResolved as Function)({ root: '/project' })
-      expect(napi.createSession).toHaveBeenCalledWith(
-        expect.objectContaining({ loadDependencies: true, collapseInheritedProps: 'none' }),
-      )
+      expect(napi.createSession).toHaveBeenCalledWith(expect.objectContaining({ collapseInheritedProps: 'none' }))
     })
 
-    it('leaves loadDependencies unset when not passed', () => {
+    it('refuses the removed loadDependencies whatever its value', () => {
+      for (const loadDependencies of [true, false]) {
+        expect(() => caliperDocgen({ srcDirs: ['src'], loadDependencies } as never)).toThrow(
+          '[caliper-docgen] loadDependencies was removed: the built-in checker reads the types props take from packages; drop the option',
+        )
+      }
+    })
+
+    it('passes no loadDependencies to the NAPI call', () => {
       const p = caliperDocgen({ srcDirs: ['src'] })
       ;(p.configResolved as Function)({ root: '/project' })
-      expect(napi.createSession).toHaveBeenCalledWith(expect.objectContaining({ loadDependencies: undefined }))
+      expect(napi.createSession).toHaveBeenCalledWith(expect.not.objectContaining({ loadDependencies: expect.anything() }))
+      expect(Object.keys(vi.mocked(napi.createSession).mock.calls[0]![0])).not.toContain('loadDependencies')
     })
   })
 

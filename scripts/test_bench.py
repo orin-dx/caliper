@@ -18,13 +18,13 @@ class BenchConfiguration(unittest.TestCase):
         command = self.command()
         self.assertNotIn('--no-cache', command)
         self.assertNotIn('--no-load-dependencies', command)
-        self.assertIn('--load-dependencies', command)
+        self.assertNotIn('--load-dependencies', command)
 
-    def test_collapse_and_dependency_defaults_are_the_addons(self):
+    def test_the_collapse_default_is_the_addons(self):
         provider = open(os.path.join(ROOT, 'packages/storybook/src/provider.ts')).read()
         collapse = re.search(r"collapseInheritedProps: options\.collapseInheritedProps \?\? '(\w+)'", provider)
-        load = re.search(r'loadDependencies: options\.loadDependencies \?\? (\w+)', provider)
-        self.assertEqual((collapse.group(1), load.group(1)), ('dependencies', 'true'))
+        self.assertEqual(collapse.group(1), 'dependencies')
+        self.assertNotIn('loadDependencies', provider)
         command = self.command()
         self.assertEqual(command[command.index('--collapse-inherited-props') + 1], collapse.group(1))
 

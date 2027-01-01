@@ -847,7 +847,7 @@ const LOADED: CollapseContext = CollapseContext {
     undecided: false,
 };
 
-/// [`LOADED`] for a run that does not load dependencies: a generated key set collapses.
+/// [`LOADED`] with the checker's layering, as every run has it: a generated key set collapses.
 const THIN: CollapseContext = CollapseContext { generated_keys: true, ..LOADED };
 
 #[test]
@@ -873,10 +873,9 @@ fn a_source_only_the_checker_read_collapses_by_the_members_that_reach_and_only_w
     // A `Pick` of 2 of 700, or an `Omit` that leaves 30: listed.
     assert_eq!(run(LOADED, 2), (3, vec![]));
     assert_eq!(run(LOADED, 30), (31, vec![]));
-    // A dependency's source is one by its path, so a run that loads no dependency (`--thin-fallback`) lays the
-    // checker's answer out as one that does.
-    let unloaded = crate::types::options::PipelineOptions { load_dependencies: false, ..Default::default() };
-    assert_eq!(run(CollapseContext::of(&unloaded), 31), (1, vec![(31, 31)]));
+    // A dependency's source is one by its path, so a run's own options lay the checker's answer out the same.
+    let run_options = crate::types::options::PipelineOptions::default();
+    assert_eq!(run(CollapseContext::of(&run_options), 31), (1, vec![(31, 31)]));
     // `merge_semantic` and `merge_semantic_with` take no options and collapse nothing the structural answer did not.
     assert_eq!(run(CollapseContext::OFF, 31), (32, vec![]));
 }

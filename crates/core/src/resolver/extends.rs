@@ -134,10 +134,7 @@ pub(super) fn component_props_of(
     }
     let (canonical_file, canonical_name) = resolve_to_canonical(name, file, ctx, &mut state.diagnostics)
         .unwrap_or_else(|| (file.to_owned(), name.to_owned()));
-    let target = ctx
-        .component_mapping(&canonical_file, &canonical_name)
-        // A dependency's component, from the loaded layer's value index; never emitted itself (ADR 0010).
-        .or_else(|| ctx.dependencies.as_ref()?.component(&canonical_file, &canonical_name));
+    let target = ctx.component_mapping(&canonical_file, &canonical_name);
     // A referenced component (`typeof Button`) is module-scoped: resolve its props at module scope so a caller's local
     // `Props` declaration does not shadow the target component's own props type.
     let module = DeclarationScope::default();

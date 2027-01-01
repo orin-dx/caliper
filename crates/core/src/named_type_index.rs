@@ -26,8 +26,8 @@ use crate::types::{
     LOCAL_KEY_MARK, SourceData, TypeName,
 };
 
-/// The project's declarations. Shared behind an `Arc` so a lazy session's context rebuild, which sets a new
-/// dependency `fallback`, copies a pointer and not every interface and alias of the project.
+/// The project's declarations, behind an `Arc` so a copy of the index copies a pointer and not every interface and
+/// alias of the project.
 #[derive(Clone, Default)]
 pub(crate) struct IndexMaps {
     interfaces: FxHashMap<PathKey, FxHashMap<CompactString, CollectedInterface>>,
@@ -95,9 +95,6 @@ fn nearest_in_scope<'a>(
 #[derive(Clone, Default)]
 pub(crate) struct NamedTypeIndex {
     maps: std::sync::Arc<IndexMaps>,
-    /// Loaded dependency declarations (ADR 0010), consulted for a file this index holds nothing for. Shared by every
-    /// watch revision, never copied.
-    pub(crate) fallback: Option<std::sync::Arc<NamedTypeIndex>>,
 }
 
 impl std::ops::Deref for NamedTypeIndex {
@@ -342,29 +339,9 @@ impl NamedTypeIndex {
         }
     }
 
-    /// This index with `fallback` as its dependency layer. The project's declarations are shared, not copied.
-    pub(crate) fn with_fallback(&self, fallback: std::sync::Arc<NamedTypeIndex>) -> NamedTypeIndex {
-        NamedTypeIndex { maps: self.maps.clone(), fallback: Some(fallback) }
-    }
-
-    /// Whether `other` shares this index's project declarations, not a copy of them (tests).
-    #[cfg(test)]
-    pub(crate) fn shares_declarations_with(&self, other: &NamedTypeIndex) -> bool {
-        std::sync::Arc::ptr_eq(&self.maps, &other.maps)
-    }
-
-    /// The index holding `file`'s declarations: this one, or the nearest dependency fallback that holds the file (a
-    /// chain of layers, each holding the files it added). Project and dependency files never overlap, so a file is in
-    /// exactly one of them; a file no layer holds is answered by the last layer, which finds nothing.
-    fn layer_for(&self, file: &Utf8Path) -> &NamedTypeIndex {
-        let mut index = self;
-        while let Some(fallback) = &index.fallback {
-            if index.files.contains(file.as_str()) {
-                break;
-            }
-            index = fallback;
-        }
-        index
+    /// The index holding `file`'s declarations.
+    fn layer_for(&self, _file: &Utf8Path) -> &NamedTypeIndex {
+        self
     }
 
     /// Look up a module-level (or exact stored key, including pinned `Name@scope`) interface at `(file, name)`,
@@ -472,36 +449,25 @@ impl NamedTypeIndex {
 
     /// The interfaces named `qualified` (`React.HTMLAttributes`) that files other than `react_file` declare into the
     /// `React` namespace: `declare module "react" { interface HTMLAttributes<T> { tw?: string } }` merges with React's
-    /// own, as TypeScript merges it. Every layer is searched and the answer is in file order, so it does not depend
-    /// on hashing.
+    /// own, as TypeScript merges it. The answer is in file order, so it does not depend on hashing.
     pub(crate) fn react_augmentations(&self, react_file: &Utf8Path, qualified: &str) -> Vec<&CollectedInterface> {
         let mut found: Vec<&CollectedInterface> = Vec::new();
         let react_key = PathKey::from(react_file);
-        let mut layer = Some(self);
-        while let Some(index) = layer {
-            for file in index.react_namespaced.iter().filter(|file| **file != react_key) {
-                found.extend(index.interfaces.get(file).and_then(|per_file| per_file.get(qualified)));
-            }
-            layer = index.fallback.as_deref();
+        for file in self.react_namespaced.iter().filter(|file| **file != react_key) {
+            found.extend(self.interfaces.get(file).and_then(|per_file| per_file.get(qualified)));
         }
         found.sort_by(|a, b| a.file_path.cmp(&b.file_path));
         found
     }
 
-    /// The files other than `react_file` that declare into the `React` namespace in any layer, which is every file
+    /// The files other than `react_file` that declare into the `React` namespace, which is every file
     /// `react_augmentations` can read from. A resolution that reads augmentations depends on each.
     pub(crate) fn react_augmenting_files(&self, react_file: &Utf8Path) -> Vec<&PathKey> {
         let react_key = PathKey::from(react_file);
-        let mut files = Vec::new();
-        let mut layer = Some(self);
-        while let Some(index) = layer {
-            files.extend(index.react_namespaced.iter().filter(|file| **file != react_key));
-            layer = index.fallback.as_deref();
-        }
-        files
+        self.react_namespaced.iter().filter(|file| **file != react_key).collect()
     }
 
-    /// Whether `file`, in this index itself and not its dependency fallback, declares into the `React` namespace.
+    /// Whether `file` declares into the `React` namespace.
     pub(crate) fn declares_react_namespace(&self, file: &Utf8Path) -> bool {
         self.react_namespaced.contains(file.as_str())
     }

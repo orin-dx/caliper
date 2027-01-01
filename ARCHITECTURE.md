@@ -28,7 +28,7 @@ The watch path reuses analysis across file changes. A single-file update calls `
 
 `WatchSession` publishes one immutable `Revision` at a time: global source data, the named-type index, resolved components with their recorded dependencies, diagnostics and the assembled output. An update builds the next revision off to the side and publishes it with one atomic store, so a reader sees one complete revision. Cold extraction and watch revisions share `Revision::assemble()`, and a watch snapshot equals a cold extract of the same files (see `docs/architecture/pipeline-orchestration.md`).
 
-Between parse and resolve, the declarations of installed packages that project types name are loaded by name into a shared `DependencyLayer` (`dependency_types.rs`, on by default; ADR 0010). A lazy session (`WatchSession::lazy`, ADR 0016) parses and indexes every file but resolves a component only when a request names it, which is how the Storybook addon runs; every answer equals the batch extraction's for the same key. A session asks a warm TypeScript checker (the built-in `tsrs`) for the requested component (ADR 0022) unless `checker: false`, and the CLI's `extract`, `check` and `inspect` merge the checker's whole-project answer over the structural one unless `--no-checker` (ADR 0026). `watch` and the Vite plugin publish the structural output first and the checker's answers over it once it has answered (`CheckerAnswers`), unless `--no-checker` or `checker: false`. The napi `extractAll` is structural only.
+The structural pass loads no declarations of installed packages but `@types/react` and TypeScript's lib files; the checker reads the rest (ADR 0029). A lazy session (`WatchSession::lazy`, ADR 0016) parses and indexes every file but resolves a component only when a request names it, which is how the Storybook addon runs; every answer equals the batch extraction's for the same key. A session asks a warm TypeScript checker (the built-in `tsrs`) for the requested component (ADR 0022) unless `checker: false`, and the CLI's `extract`, `check` and `inspect` merge the checker's whole-project answer over the structural one unless `--no-checker` (ADR 0026). `watch` and the Vite plugin publish the structural output first and the checker's answers over it once it has answered (`CheckerAnswers`), unless `--no-checker` or `checker: false`. The napi `extractAll` is structural only.
 
 ## Crate and package graph
 
@@ -55,7 +55,7 @@ graph TD
     napi -.->|"runtime dep"| oracle
 ```
 
-`crates/core` has no dependency on async runtimes, NAPI, or terminal libraries. It can be linked from any host. It does read and write files itself: source discovery, module resolution, the parse and dependency caches (`cache.rs`, `dependency_types.rs`) and tsconfig lookups. It never runs the TypeScript checker; `crates/semantic`, which links it (the `tsrs` crates), does. `crates/semantic` is a published crate, always compiled into the CLI and the binding and enabled at run time (ADR 0007); Callisto publishes it before the CLI.
+`crates/core` has no dependency on async runtimes, NAPI, or terminal libraries. It can be linked from any host. It does read and write files itself: source discovery, module resolution, the parse cache (`cache.rs`) and tsconfig lookups. It never runs the TypeScript checker; `crates/semantic`, which links it (the `tsrs` crates), does. `crates/semantic` is a published crate, always compiled into the CLI and the binding and enabled at run time (ADR 0007); Callisto publishes it before the CLI.
 
 ## Module layout
 
@@ -113,7 +113,6 @@ pipeline/
   semantic_hook.rs — asking a warm checker for the component a session was just asked about (ADR 0022)
   rdt.rs          — react-docgen-typescript's ComponentDoc shape (--format rdt, __docgenInfo)
 
-dependency_types.rs — dependency declarations loaded by name before resolution into a shared layer (ADR 0010)
 named_type_index.rs — interfaces, type aliases and their declared members, by name
 known.rs          — library shortcuts: VariantProps, sx, css, cva, tv, defineRecipe…
 react_types.rs    — React builtin recognition + notable HTML attribute table
@@ -218,4 +217,4 @@ Component props and enums are serialized as `BTreeMap<String, …>` rather than 
 | Conditional types (`T extends U ? X : Y`) over unbound generics (`--no-checker`) | Resolved by the default built-in TypeScript checker; emitted as `opaque` in structural-only (`--no-checker`) mode (see `docs/type-checker-integration.md`). |
 | Mapped types with computed keys (`--no-checker`) | Resolved by the default built-in TypeScript checker; emitted as `opaque` in structural-only (`--no-checker`) mode. |
 
-Config file loading is fully implemented. Imports resolve across packages when the imported file is under a source directory, and the declarations of installed packages that project types name are loaded by default (`--no-load-dependencies` turns that off). See `docs/STATUS.md` if you're checking whether an older doc's claim about either is still true.
+Config file loading is fully implemented. Imports resolve across packages when the imported file is under a source directory, and the checker reads the declarations of installed packages (caliper's own pass loads none since ADR 0029). See `docs/STATUS.md` if you're checking whether an older doc's claim about either is still true.

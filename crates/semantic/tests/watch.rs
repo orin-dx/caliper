@@ -240,7 +240,6 @@ fn a_warm_session_refreshes_compiler_options_when_tsconfig_changes() {
     let options = PipelineOptions {
         src_dirs: vec![src],
         tsconfig_path: Some(config_path.clone()),
-        load_dependencies: false,
         use_cache: false,
         ..Default::default()
     };
@@ -305,7 +304,6 @@ fn a_warm_session_handles_extended_config_edits_and_config_deletion_and_creation
     let options = PipelineOptions {
         src_dirs: vec![src],
         tsconfig_path: Some(config_path.clone()),
-        load_dependencies: false,
         use_cache: false,
         ..Default::default()
     };

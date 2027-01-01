@@ -54,7 +54,7 @@ fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|at| args.get(at + 1)).cloned()
 }
 
-/// A lazy session with a warm checker, configured as the addon configures it (dependencies loaded, nothing collapsed).
+/// A lazy session with a warm checker, configured as the addon configures it (nothing collapsed).
 /// The checker runs in this process: a setting it reads from the environment (`RAYON_NUM_THREADS`) goes there before
 /// this call.
 fn open(src: &Utf8PathBuf, max_rss_mib: Option<u64>) -> (WatchSession, Arc<OnDemand>) {
@@ -65,7 +65,6 @@ fn open(src: &Utf8PathBuf, max_rss_mib: Option<u64>) -> (WatchSession, Arc<OnDem
     let checker = Arc::new(OnDemand::new(config));
     let options = PipelineOptions {
         src_dirs: vec![src.clone()],
-        load_dependencies: true,
         collapse_inherited_props: CollapseInheritedProps::None,
         ..PipelineOptions::default()
     };
@@ -421,7 +420,6 @@ fn first_answer(src: &Utf8PathBuf, key: &str, runs: usize, budget_ms: u128) -> b
     for _ in 0..runs.max(1) {
         let plain = WatchSession::lazy(PipelineOptions {
             src_dirs: vec![src.clone()],
-            load_dependencies: true,
             collapse_inherited_props: CollapseInheritedProps::None,
             ..PipelineOptions::default()
         });

@@ -38,7 +38,6 @@ Before answering, the provider compares every source file's mtime and size with 
 | `skipHtmlProps` | `false` | Leave out the HTML attributes a component inherits from its element. |
 | `htmlAttributes` | `'full'` | `'full'` makes all inherited HTML attributes known to resolution, `'curated'` keeps a compact subset (handlers, `aria-*`, `ref`, common attributes), and `'none'` omits them. Wins over `skipHtmlProps`. |
 | `cache` | `true` | Read and write the on-disk caches under `node_modules/.cache`. `false` reads and writes nothing there and parses everything every run; the output is the same. |
-| `loadDependencies` | `true` | Read the type declarations your props reference from installed packages, so library-typed props resolve instead of degrading. `false` skips the work. |
 | `collapseInheritedProps` | `'dependencies'` | `'dependencies'` lists own props, API props, and inherited attributes the component uses while collapsing unused DOM/ARIA/style-system bulk (>30 ambient dependency props or >200 props from any source) into named layers. `'all'` also collapses project sources >30 props. `'none'` lists every inherited prop as a Controls row. |
 | `lazy` | `true` | Resolve a component when a story asks for it. `false` resolves every component at start; the answers are the same. |
 | `prefetchStories` | `1` | How many stories' components to document before the browser asks. At `storybook dev` startup, the opening story's component is extracted first so checker props are already cached when the browser opens; after that, the next `prefetchStories - 1` sidebar stories are resolved in the background. `0` waits for the browser. |
@@ -47,9 +46,11 @@ Before answering, the provider compares every source file's mtime and size with 
 | `semanticWaitEmptyMs` | `2000` | How many milliseconds a story waits for the checker when the structural pass lists no props (for example `ComponentProps<typeof Button>` of an unmodeled library). Clamped to at least `semanticWaitMs`. |
 | `fallback` | `'degraded'` | `'degraded'`: a component whose extraction reported a warning or error goes to React's docgen; an `info`-only opaque prop does not. Once the checker answers, warnings about structural gaps it replaced no longer trigger fallback. `'never'`: always answer from caliper-docgen. |
 
+`loadDependencies` was removed: the checker reads the types props take from packages, and setting it throws.
+
 A story whose component caliper-docgen cannot find goes to React's docgen, which stays registered underneath. Each delegated component is logged once as a warning with the diagnostics that caused it.
 
-The defaults load dependency types and narrow inherited DOM and style-system bulk (`collapseInheritedProps: 'dependencies'`) so Controls stays focused on own props, API props, and inherited attributes the component uses. Pass `collapseInheritedProps: 'none'` to expand every inherited prop. A session that asked the checker for every component of a 938-component Chakra and MUI app peaked at about 1 GB, against 380 MB with `checker: false`.
+The defaults narrow inherited DOM and style-system bulk (`collapseInheritedProps: 'dependencies'`) so Controls stays focused on own props, API props, and inherited attributes the component uses. Pass `collapseInheritedProps: 'none'` to expand every inherited prop. A session that asked the checker for every component of a 938-component Chakra and MUI app peaked at about 1 GB, against 380 MB with `checker: false`.
 
 ## Differences from React's docgen
 

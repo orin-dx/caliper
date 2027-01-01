@@ -90,22 +90,8 @@ fn run(project: &Project) -> ExtractionOutput {
         src_dirs: vec![project.root.join("src")],
         cache_dir: Some(project.root.join(".cache")),
         html_attributes: HtmlAttributeMode::None,
-        load_dependencies: true,
         ..Default::default()
     })
-}
-
-#[test]
-fn a_member_destructured_from_a_packages_component_has_that_members_props() {
-    let project = project();
-    let output = run(&project);
-    for name in ["Item", "Row"] {
-        let entry =
-            output.components.get(name).unwrap_or_else(|| panic!("{name} missing: {:?}", output.components.keys()));
-        assert_eq!(entry.detected_by, DetectionRule::ImportedMemberAlias, "{name}");
-        assert_eq!(entry.props.keys().collect::<Vec<_>>(), ["value"], "{name}");
-        assert_eq!(entry.props["value"].description, "The value the item stands for.", "{name}");
-    }
 }
 
 #[test]
@@ -120,21 +106,11 @@ fn an_alias_of_a_component_the_project_declares_under_that_name_is_not_a_second_
 }
 
 #[test]
-fn an_alias_of_a_memoized_component_has_the_props_of_the_component_it_wraps() {
-    let project = project();
-    let output = run(&project);
-    let fast = output.components.get("Fast").unwrap_or_else(|| panic!("missing: {:?}", output.components.keys()));
-    assert_eq!(fast.props.keys().collect::<Vec<_>>(), ["size"]);
-    assert_eq!(fast.props["size"].description, "Pixels.");
-}
-
-#[test]
-fn a_run_that_loads_no_dependency_keeps_its_aliases_for_the_checker_only_where_it_merges_the_checkers_answer() {
+fn a_run_keeps_its_aliases_for_the_checker_only_where_it_merges_the_checkers_answer() {
     use caliper_docgen_core::pipeline::{extract_with_early_roots, keeps_undecided};
 
     let project = project();
-    let options = |load_dependencies: bool, thin_fallback: bool, checker: bool| PipelineOptions {
-        load_dependencies,
+    let options = |thin_fallback: bool, checker: bool| PipelineOptions {
         thin_fallback,
         checker,
         ..PipelineOptions {
@@ -153,9 +129,9 @@ fn a_run_that_loads_no_dependency_keeps_its_aliases_for_the_checker_only_where_i
             .collect()
     };
     // The packages are not read: without the checker the aliases have nothing to show and are not published.
-    assert_eq!(aliases(&extract(&options(false, false, true))), Vec::<String>::new());
+    assert_eq!(aliases(&extract(&options(false, true))), Vec::<String>::new());
     // Where the caller merges the checker's answer (`extract_with_early_roots`), they wait for it, empty.
-    let thin = options(false, false, true);
+    let thin = options(false, true);
     assert!(keeps_undecided(&thin));
     let output = extract_with_early_roots(&thin, |_| {});
     // `Alert` is one of them: the checker is what tells it is the project's own `Alert`, and the merge drops it then.
@@ -174,10 +150,9 @@ fn a_run_that_loads_no_dependency_keeps_its_aliases_for_the_checker_only_where_i
         assert_eq!(aliases(&published), Vec::<String>::new(), "lazy: {lazy}");
         assert_eq!(session.component_keys(), expected, "lazy: {lazy}");
     }
-    // Not when the run loads dependencies (the aliases have their props), has no checker, or is the thin fallback.
-    for (load, fallback, checker) in [(true, false, true), (false, false, false), (false, true, true)] {
-        assert!(!keeps_undecided(&options(load, fallback, checker)));
+    // Not when the run has no checker, or is the thin fallback.
+    for (fallback, checker) in [(false, false), (true, true)] {
+        assert!(!keeps_undecided(&options(fallback, checker)));
     }
-    assert_eq!(aliases(&extract_with_early_roots(&options(true, false, true), |_| {})), ["Fast", "Item", "Row"]);
-    assert_eq!(aliases(&extract_with_early_roots(&options(false, false, false), |_| {})), Vec::<String>::new());
+    assert_eq!(aliases(&extract_with_early_roots(&options(false, false), |_| {})), Vec::<String>::new());
 }
