@@ -176,6 +176,21 @@ fn a_wrapper_over_a_react_attribute_family_is_kept() {
     });
 }
 
+/// The table family: `ComponentProps<'table'>` is `TableHTMLAttributes<HTMLTableElement>`, named by its interface, and a
+/// row is `HTMLAttributes<HTMLTableRowElement>`, named by its DOM type, with the DOM type written plain or qualified. A
+/// section's DOM type serves `thead`, `tbody` and `tfoot`, so it names none of them and is left unrecognized.
+#[test]
+fn a_table_element_is_read_from_its_interface_or_its_dom_type() {
+    answers(|rendered| {
+        let omit = |inner: Value| named("Omit", vec![inner, literal("color")]);
+        assert_eq!(prop_type(rendered, "Tables", "table"), omit(html("table")));
+        assert_eq!(prop_type(rendered, "Tables", "row"), omit(html("tr")));
+        assert_eq!(prop_type(rendered, "Tables", "qualified"), omit(html("tr")));
+        let section = prop_type(rendered, "Tables", "section");
+        assert_eq!(section["args"][0]["name"], "HTMLAttributes");
+    });
+}
+
 /// An interface that extends `Omit<HTMLAttributes<HTMLDivElement>, "color">` lists its own fields and names the base. A
 /// generic instantiation does not state its bases in terms of its arguments, so the base is cut with its real count.
 #[test]

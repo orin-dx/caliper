@@ -910,6 +910,39 @@ Icon.displayName = "Icon";
     assert!(icon.props.contains_key("size"), "own prop 'size' should still be present");
 }
 
+/// A table element's layer names the element, whether the props say it by tag (`ComponentProps<"table">`) or by DOM type
+/// (`HTMLAttributes<HTMLTableRowElement>`, plain or qualified), not the `div` that `HTMLAttributes` alone stands for.
+#[test]
+fn a_table_element_layer_names_its_element_however_the_props_spell_it() {
+    let tmp = project_tmp();
+    write_file(
+        &tmp,
+        "Tables.tsx",
+        r#"
+import * as React from "react";
+export function Table(props: React.ComponentProps<"table">) { return null; }
+export function Row(props: React.HTMLAttributes<HTMLTableRowElement>) { return null; }
+export function Qualified(props: React.HTMLAttributes<globalThis.HTMLTableRowElement>) { return null; }
+export function Caption(props: React.HTMLAttributes<HTMLTableCaptionElement>) { return null; }
+export interface CellProps extends React.TdHTMLAttributes<HTMLTableDataCellElement> { own?: boolean }
+export function Cell(props: CellProps) { return null; }
+export function Section(props: React.HTMLAttributes<HTMLTableSectionElement>) { return null; }
+"#,
+    );
+    let output = extract(&full_mode_options_for(&tmp));
+    let layers = |component: &str| -> Vec<(String, Option<String>)> {
+        output.components[component].inheritance.iter().map(|l| (l.type_name.clone(), l.html_element.clone())).collect()
+    };
+    let layer = |name: &str, element: &str| vec![(name.to_owned(), Some(element.to_owned()))];
+    assert_eq!(layers("Table"), layer("React.ComponentProps", "table"));
+    assert_eq!(layers("Row"), layer("React.HTMLAttributes", "tr"));
+    assert_eq!(layers("Qualified"), layer("React.HTMLAttributes", "tr"));
+    assert_eq!(layers("Caption"), layer("React.HTMLAttributes", "caption"));
+    assert_eq!(layers("Cell"), layer("React.TdHTMLAttributes", "td"));
+    // A section's DOM type serves `thead`, `tbody` and `tfoot`: the name alone says `div`, as it always did.
+    assert_eq!(layers("Section"), layer("React.HTMLAttributes", "div"));
+}
+
 // ── test_unresolvable_intersection_member_records_raw_type_in_composes ────
 //
 // `resolve_base_as_chain`'s final match arm (conditional types, mapped types,
