@@ -125,8 +125,15 @@ fn an_outcome_reads_back_equal_with_its_props_shared_as_they_were() {
                 props: vec![shared.clone(), own],
                 composes: Some(vec!["RefAttributes".into()]),
                 whole: vec![PropParent { name: "Base".into(), file_name: "/p/base.ts".into() }],
+                generated: vec![PropParent { name: "Keys".into(), file_name: "/p/keys.ts".into() }],
             },
-            SemanticComponent { key: "B".into(), props: vec![shared], composes: None, whole: Vec::new() },
+            SemanticComponent {
+                key: "B".into(),
+                props: vec![shared],
+                composes: None,
+                whole: Vec::new(),
+                generated: Vec::new(),
+            },
         ],
         fallbacks: vec![SemanticFallback {
             key: "C".into(),

@@ -328,6 +328,15 @@ fn a_source_collapses_by_the_members_that_reach_the_component() {
 /// structural lane and by the checker lane (the structural answer with the checker's merged over it), under the default
 /// options.
 fn both_lanes(package: &str, project: &[(&str, String)]) -> (tempfile::TempDir, ExtractionOutput, ExtractionOutput) {
+    both_lanes_loading(package, project, true)
+}
+
+/// [`both_lanes`], with the run's `loadDependencies`.
+fn both_lanes_loading(
+    package: &str,
+    project: &[(&str, String)],
+    load_dependencies: bool,
+) -> (tempfile::TempDir, ExtractionOutput, ExtractionOutput) {
     let dir = tempfile::Builder::new().prefix("CollapseLanes").tempdir().unwrap();
     let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
     let pkg = root.join("node_modules/pkg");
@@ -348,7 +357,12 @@ fn both_lanes(package: &str, project: &[(&str, String)]) -> (tempfile::TempDir, 
         r#"{ "compilerOptions": { "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "jsx": "preserve", "strict": true, "skipLibCheck": true, "noEmit": true, "types": [] } }"#,
     )
     .unwrap();
-    let options = PipelineOptions { src_dirs: vec![root.clone()], use_cache: false, ..PipelineOptions::default() };
+    let options = PipelineOptions {
+        src_dirs: vec![root.clone()],
+        use_cache: false,
+        load_dependencies,
+        ..PipelineOptions::default()
+    };
     let structural = extract(&options);
     let cx = CollapseContext::of(&options);
     let lane = |targets| {
@@ -614,6 +628,62 @@ fn a_checker_only_source_collapses_only_where_it_is_proven_to_reach_whole() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A mapped type over the keys of an interface of 130 members, past the 30 an ambient source collapses at and under the
+/// 200 any other does, copies a generated key set when they are a table (every member required, of one declared type:
+/// Chakra's `Conditions`); the structural pass marks the props `copied_from_large_keys` and relevance leaves them out
+/// of the listing. The checker's answer says the same (`SemanticComponent::generated`), so the source collapses in its
+/// lane. The same 130 members of an API (optional, or typed apart) copied alike, or reached by `extends`, are listed.
+#[test]
+fn a_mapped_type_over_a_generated_key_table_collapses_in_the_checker_lane_and_an_api_of_its_size_is_listed() {
+    let table = |prefix: &str, optional: &str, typed_apart: bool| -> String {
+        (0..130)
+            .map(|i| {
+                format!("{prefix}{i}{optional}: {}; ", if typed_apart && i % 2 == 1 { "number" } else { "string" })
+            })
+            .collect()
+    };
+    let package = format!(
+        "export interface Conditions {{ {} }}\nexport interface Api {{ {} }}\nexport interface Typed {{ {} }}\n\
+         export declare function WidgetConditions(props: Conditions): null;\n\
+         export declare function WidgetApi(props: Api): null;\n\
+         export declare function WidgetTyped(props: Typed): null;\n",
+        table("c", "", false),
+        table("a", "?", false),
+        table("t", "", true),
+    );
+    let text = "import { WidgetConditions, WidgetApi, WidgetTyped } from 'pkg';\n\
+         type PropsOf<T> = T extends (props: infer P) => unknown ? P : never;\n\
+         type SeenConditions = PropsOf<typeof WidgetConditions>;\n\
+         type SeenApi = PropsOf<typeof WidgetApi>;\n\
+         type SeenTyped = PropsOf<typeof WidgetTyped>;\n\
+         type Opt<T> = { [K in keyof T]?: T[K] };\n\
+         export function OnlyConditionsMapped(props: Opt<SeenConditions>) { return null; }\n\
+         export function OnlyConditionsDirect(props: SeenConditions) { return null; }\n\
+         export function OnlyApiMapped(props: Opt<SeenApi>) { return null; }\n\
+         export function OnlyTypedMapped(props: Opt<SeenTyped>) { return null; }\n"
+        .to_string();
+    // A run that does not load dependencies reads none of the package's sources structurally: the checker's answer is
+    // all there is, and it layers the table. A run that loads them keeps its listing until the flip (S7d PR 4): the
+    // default's output does not change.
+    let (_dir, _structural, loaded) = both_lanes(&package, &[("Components.tsx", text.clone())]);
+    let (_dir, _structural, checker) = both_lanes_loading(&package, &[("Components.tsx", text)], false);
+    let ends = |checker: &ExtractionOutput, key: &str, source: &str, prefix: &str| {
+        let entry = &checker.components[key];
+        let layers: Vec<(String, u32)> = entry
+            .inheritance
+            .iter()
+            .filter(|layer| layer.type_name == source)
+            .map(|layer| (layer.type_name.clone(), layer.total_props))
+            .collect();
+        (layers, entry.props.keys().filter(|prop| prop.starts_with(prefix)).count())
+    };
+    assert_eq!(ends(&checker, "OnlyConditionsMapped", "Conditions", "c"), (vec![("Conditions".to_string(), 130)], 0));
+    assert_eq!(ends(&checker, "OnlyConditionsDirect", "Conditions", "c"), (vec![], 130));
+    assert_eq!(ends(&checker, "OnlyApiMapped", "Api", "a"), (vec![], 130));
+    assert_eq!(ends(&checker, "OnlyTypedMapped", "Typed", "t"), (vec![], 130));
+    assert_eq!(ends(&loaded, "OnlyConditionsMapped", "Conditions", "c"), (vec![], 130));
 }
 
 /// The red team's repros of change 267 (`redteam-collapse.md`), in both lanes:

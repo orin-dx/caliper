@@ -72,7 +72,7 @@ fn button(props: Vec<Arc<SemanticProp>>) -> SemanticComponent {
             whole.push(parent);
         }
     }
-    SemanticComponent { key: "Button".to_string(), props, composes: Some(Vec::new()), whole }
+    SemanticComponent { key: "Button".to_string(), props, composes: Some(Vec::new()), whole, generated: Vec::new() }
 }
 
 #[test]
@@ -550,6 +550,7 @@ fn merged_props_that_come_out_equal_are_one_allocation() {
         props: vec![semantic_prop("tone", "", true)],
         composes: Some(Vec::new()),
         whole: Vec::new(),
+        generated: Vec::new(),
     };
     let tone_on_button = button(vec![semantic_prop("tone", "", true)]);
 
@@ -573,6 +574,7 @@ fn an_answer_merges_into_the_entry_its_key_names_not_the_first_with_the_same_fil
         props: vec![semantic_prop("tone", "", true)],
         composes: Some(Vec::new()),
         whole: Vec::new(),
+        generated: Vec::new(),
     };
     let fallback = SemanticFallback { key: "Card".to_string(), reason: "why".to_string(), transient: false };
     merge_semantic(
@@ -662,6 +664,7 @@ fn one_checker_prop_over_different_structural_props_merges_into_each_its_own() {
         props: vec![label.clone()],
         composes: None,
         whole: Vec::new(),
+        generated: Vec::new(),
     };
     let outcome = SemanticOutcome {
         components: vec![button(vec![label.clone()]), answer("Card"), answer("First"), answer("Second")],
@@ -824,7 +827,11 @@ fn the_checker_lane_leaves_a_structurally_collapsed_layers_props_and_notable_one
     assert!(out.components["Button"].notable_inherited.contains_key("disabled"));
 }
 
-const LOADED: CollapseContext = CollapseContext { mode: crate::types::options::CollapseInheritedProps::Dependencies };
+const LOADED: CollapseContext =
+    CollapseContext { mode: crate::types::options::CollapseInheritedProps::Dependencies, generated_keys: false };
+
+/// [`LOADED`] for a run that does not load dependencies: a generated key set collapses.
+const THIN: CollapseContext = CollapseContext { generated_keys: true, ..LOADED };
 
 #[test]
 fn a_source_only_the_checker_read_collapses_by_the_members_that_reach_and_only_when_asked() {
@@ -972,12 +979,104 @@ fn following_the_layers_twice_gives_the_same_props_and_layers() {
     let mut props = vec![semantic_prop("label", "", false)];
     props.extend(from_source("on", 31, "GlobalDOMEvents", DOM));
     let whole = [PropParent { name: "GlobalDOMEvents".to_string(), file_name: DOM.to_string() }];
-    let (once, _) = layer_checker_props(entry, props.iter().collect(), &whole, LOADED);
+    let (once, _) = layer_checker_props(entry, props.iter().collect(), (&whole, &[]), LOADED);
     let layers = entry.inheritance.clone();
-    let (twice, _) = layer_checker_props(entry, once.clone(), &whole, LOADED);
+    let (twice, _) = layer_checker_props(entry, once.clone(), (&whole, &[]), LOADED);
     assert_eq!(once, twice);
     assert_eq!(entry.inheritance, layers);
     assert_eq!(once.iter().map(|prop| prop.name.as_str()).collect::<Vec<_>>(), ["label"]);
+}
+
+const CONDITIONS: &str = "/p/node_modules/@chakra-ui/react/dist/conditions.d.ts";
+
+#[test]
+fn a_source_the_props_type_copies_as_a_generated_key_set_collapses_under_the_size_a_style_system_needs() {
+    // Chakra's `Conditions`: 130 selectors, past the 30 an ambient source collapses at, under the 200 any other does. The
+    // structural pass marks what a mapped type copies from it as generated and relevance leaves those out of the
+    // listing; the checker says so in `generated`. Not said, 130 props are listed; under `collapseInheritedProps: none`
+    // nothing collapses.
+    let conditions = PropParent { name: "Conditions".to_string(), file_name: CONDITIONS.to_string() };
+    let run = |generated: &[PropParent], cx: CollapseContext| {
+        let mut out = output();
+        let mut props = vec![semantic_prop("label", "", false)];
+        props.extend(from_source("_cond", 130, "Conditions", CONDITIONS));
+        let component = SemanticComponent { generated: generated.to_vec(), ..button(props) };
+        let outcome = SemanticOutcome { components: vec![component], ..Default::default() };
+        merge_semantic_in(&mut out, outcome, ResolverFacts::Used, cx);
+        let entry = out.components.remove("Button").unwrap();
+        let layers: Vec<_> =
+            entry.inheritance.iter().map(|layer| (layer.type_name.clone(), layer.total_props)).collect();
+        (entry.props.len(), layers)
+    };
+    let said = std::slice::from_ref(&conditions);
+    assert_eq!(run(said, THIN), (1, vec![("Conditions".to_string(), 130)]));
+    assert_eq!(run(&[], THIN), (131, vec![]));
+    assert_eq!(
+        run(said, CollapseContext { mode: crate::types::options::CollapseInheritedProps::None, ..THIN }),
+        (131, vec![])
+    );
+    // A run that loads dependencies keeps the listing the structural answer gives a component it reads nothing of
+    // (gate-large's 550 empty structural answers): the default's output does not change until the flip (S7d PR 4).
+    assert_eq!(run(said, LOADED), (131, vec![]));
+}
+
+#[test]
+fn a_generated_key_set_is_not_collapsed_unless_the_checker_proved_its_source_reaches_whole() {
+    let conditions = PropParent { name: "Conditions".to_string(), file_name: CONDITIONS.to_string() };
+    let mut out = output();
+    let mut props = vec![semantic_prop("label", "", false)];
+    props.extend(from_source("_cond", 130, "Conditions", CONDITIONS));
+    let component = SemanticComponent { whole: Vec::new(), generated: vec![conditions], ..button(props) };
+    let outcome = SemanticOutcome { components: vec![component], ..Default::default() };
+    merge_semantic_in(&mut out, outcome, ResolverFacts::Used, THIN);
+    assert_eq!(out.components["Button"].props.len(), 131);
+    assert!(out.components["Button"].inheritance.is_empty());
+}
+
+#[test]
+fn the_pre_filter_leaves_to_a_layer_what_the_merge_does_and_counts_members_over_every_declaration() {
+    // `Layering::kept` must agree with the merge ([`a_member_another_source_declares_first_...`]): 20 members only
+    // `GlobalDOMEvents` declares and 15 `Other` declares first and it declares again reach 35, past the 30 it collapses
+    // at. The 20 are its layer's, so not converted; the 15 are `Other`'s, kept. Counting by `parent` alone sees 20 and
+    // keeps every prop.
+    let other = PropParent { name: "Other".to_string(), file_name: "/p/node_modules/other/index.d.ts".to_string() };
+    let events = PropParent { name: "GlobalDOMEvents".to_string(), file_name: DOM.to_string() };
+    let own = from_source("on", 20, "GlobalDOMEvents", DOM);
+    let shared: Vec<Arc<SemanticProp>> = (0..15)
+        .map(|i| {
+            Arc::new(SemanticProp {
+                name: format!("shared{i}"),
+                parent: Some(other.clone()),
+                declarations: vec![other.clone(), events.clone()],
+                ..(*semantic_prop("", "", false)).clone()
+            })
+        })
+        .collect();
+    let props: Vec<&Arc<SemanticProp>> = own.iter().chain(&shared).collect();
+    let answer: Vec<KeptProp<'_>> = props
+        .iter()
+        .map(|prop| (prop.name.as_str(), prop.parent.as_ref(), prop.declarations.as_slice(), false))
+        .collect();
+    let layering = Layering::of(&output().components["Button"], LOADED);
+    let kept = layering.kept(&answer, (std::slice::from_ref(&events), &[]));
+    assert_eq!(kept, [vec![false; 20], vec![true; 15]].concat());
+}
+
+#[test]
+fn the_pre_filter_leaves_a_generated_key_sets_members_to_its_layer() {
+    let conditions = PropParent { name: "Conditions".to_string(), file_name: CONDITIONS.to_string() };
+    let props = from_source("_cond", 130, "Conditions", CONDITIONS);
+    let answer: Vec<KeptProp<'_>> = props
+        .iter()
+        .map(|prop| (prop.name.as_str(), prop.parent.as_ref(), prop.declarations.as_slice(), false))
+        .collect();
+    let sources = std::slice::from_ref(&conditions);
+    let thin = Layering::of(&output().components["Button"], THIN);
+    assert_eq!(thin.kept(&answer, (sources, sources)), vec![false; 130]);
+    assert_eq!(thin.kept(&answer, (sources, &[])), vec![true; 130]);
+    // As the merge does: a run that loads dependencies lists them.
+    let loaded = Layering::of(&output().components["Button"], LOADED);
+    assert_eq!(loaded.kept(&answer, (sources, sources)), vec![true; 130]);
 }
 
 #[test]

@@ -1096,8 +1096,10 @@ mod tests {
         assert_ne!(base, request_key(&mutated));
 
         let mut mutated = a.clone();
-        mutated.targets[0].layering =
-            Some(Layering { facts: LayerFacts::default(), cx: CollapseContext { mode: CollapseInheritedProps::All } });
+        mutated.targets[0].layering = Some(Layering {
+            facts: LayerFacts::default(),
+            cx: CollapseContext { mode: CollapseInheritedProps::All, generated_keys: false },
+        });
         assert_ne!(base, request_key(&mutated));
     }
 

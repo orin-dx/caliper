@@ -112,15 +112,20 @@ impl CollapseInheritedProps {
 pub struct CollapseContext {
     /// The run's `collapseInheritedProps`.
     pub mode: CollapseInheritedProps,
+    /// Whether a generated key set the checker reports (`SemanticComponent::generated`) collapses. Only for a run that
+    /// does not load dependencies: there the structural answer reads none of a dependency's sources, so the checker's
+    /// answer is all there is. A run that loads them keeps the listing the structural answer gives a component it
+    /// reads nothing of, until the checker's layering replaces it (S7d PR 4).
+    pub generated_keys: bool,
 }
 
 impl CollapseContext {
     /// Collapses nothing the structural answer did not: what a merge whose caller gives no options uses.
-    pub const OFF: Self = Self { mode: CollapseInheritedProps::None };
+    pub const OFF: Self = Self { mode: CollapseInheritedProps::None, generated_keys: false };
 
     /// The run's choices.
     pub fn of(options: &PipelineOptions) -> Self {
-        Self { mode: options.collapse_inherited_props }
+        Self { mode: options.collapse_inherited_props, generated_keys: !options.load_dependencies }
     }
 
     /// Whether a source only the checker read collapses: `reaching` of its members reach the component
@@ -128,6 +133,17 @@ impl CollapseContext {
     pub(crate) fn collapses(self, file: &str, type_name: &str, reaching: usize) -> bool {
         let dependency = is_dependency_file(file);
         (dependency || !in_node_modules(file)) && self.mode.collapses(dependency, file, type_name, reaching)
+    }
+
+    /// Whether a source only the checker read, of which the props type copies its members as a generated key set
+    /// (`SemanticComponent::generated`), collapses when the run asks for it (`generated_keys`) and under any mode but
+    /// `none`, whatever its size, as relevance leaves a
+    /// generated member out of the listing in the structural answer. Never a file of `node_modules` that is not a
+    /// dependency's.
+    pub(crate) fn collapses_generated(self, file: &str) -> bool {
+        self.generated_keys
+            && self.mode != CollapseInheritedProps::None
+            && (is_dependency_file(file) || !in_node_modules(file))
     }
 }
 
@@ -145,13 +161,40 @@ pub(crate) fn is_dependency_file(file: &str) -> bool {
 /// or a project source under [`CollapseInheritedProps::All`]. Storybook's react-component-meta hides a dependency
 /// source contributing more than this many props, whatever it contains; here an API source is hidden only past
 /// [`LARGE_API_SOURCE`].
-pub(crate) const COLLAPSE_THRESHOLD: usize = 30;
+pub const COLLAPSE_THRESHOLD: usize = 30;
 
 /// Any other source collapses past this many props by default: a dependency source that is not ambient by name, or a
 /// project source. It is a style system, not an API. Chakra v3's `SystemProperties` declares 705 and, listed, took a
 /// four-component app from 516 KB to 1.96 MB; the largest source that is an API in the pinned corpora and in apps on
 /// Chakra, Mantine and MUI declares 75 (`docs/measurement.md`, "Collapse by relevance").
-pub(crate) const LARGE_API_SOURCE: usize = 200;
+pub const LARGE_API_SOURCE: usize = 200;
+
+/// What the number and the sources of the keys a mapped type copies from interfaces (`keyof Conditions`) say of whether
+/// they are a generated set ([`generated_keys`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeneratedKeys {
+    /// Too few to be generated: a recipe's few variant keys.
+    No,
+    /// Generated, by their number or because React's own declare them.
+    Yes,
+    /// Generated only when they are a table: every member required and of one declared type (Chakra's `Conditions`, 130
+    /// selectors each `string`). A props interface of the same size is the component's API, whose members are optional
+    /// or typed apart.
+    IfTable,
+}
+
+/// Whether `copied` keys of interfaces, past [`COLLAPSE_THRESHOLD`], are a generated set, by the nature of the key
+/// interfaces and never by their names. `ambient` says every interface is an ambient source's (`Origin::is_ambient`). The
+/// one owner of the rule: the structural resolver and the checker's answer (`SemanticComponent::generated`) both ask it.
+pub fn generated_keys(copied: usize, ambient: bool) -> GeneratedKeys {
+    if copied <= COLLAPSE_THRESHOLD {
+        GeneratedKeys::No
+    } else if copied > LARGE_API_SOURCE || ambient {
+        GeneratedKeys::Yes
+    } else {
+        GeneratedKeys::IfTable
+    }
+}
 
 /// Whether `path` is inside a `node_modules` directory.
 pub(crate) fn in_node_modules(path: &str) -> bool {
@@ -267,9 +310,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keys_are_a_generated_set_by_their_number_and_their_sources_at_each_edge_of_the_thresholds() {
+        let at = |copied, ambient| generated_keys(copied, ambient);
+        assert_eq!(at(COLLAPSE_THRESHOLD, true), GeneratedKeys::No);
+        assert_eq!(at(COLLAPSE_THRESHOLD + 1, false), GeneratedKeys::IfTable);
+        assert_eq!(at(COLLAPSE_THRESHOLD + 1, true), GeneratedKeys::Yes);
+        assert_eq!(at(LARGE_API_SOURCE, false), GeneratedKeys::IfTable);
+        assert_eq!(at(LARGE_API_SOURCE + 1, false), GeneratedKeys::Yes);
+    }
+
+    #[test]
+    fn a_generated_key_set_collapses_under_any_mode_but_none_except_in_a_react_file() {
+        let dependency = "/p/node_modules/@chakra-ui/react/dist/conditions.d.ts";
+        let react = "/p/node_modules/@types/react/index.d.ts";
+        let project = "/p/src/conditions.ts";
+        for (mode, expected) in [
+            (CollapseInheritedProps::None, [false, false, false]),
+            (CollapseInheritedProps::Dependencies, [true, false, true]),
+            (CollapseInheritedProps::All, [true, false, true]),
+        ] {
+            let cx = CollapseContext { mode, generated_keys: true };
+            assert_eq!([dependency, react, project].map(|file| cx.collapses_generated(file)), expected, "{mode:?}");
+        }
+    }
+
+    #[test]
     fn a_dependency_s_source_is_one_by_its_path_whether_or_not_the_run_loads_dependencies() {
         let cx = CollapseContext::of(&PipelineOptions { load_dependencies: false, ..Default::default() });
-        assert_eq!(cx, CollapseContext::of(&PipelineOptions::default()));
+        let loading = CollapseContext::of(&PipelineOptions::default());
+        // Only what a generated key set does differs: `collapses` reads no loading flag.
+        assert_eq!((cx.mode, cx.generated_keys, loading.generated_keys), (loading.mode, true, false));
         let decide = |file: &str| cx.collapses(file, "SystemProperties", LARGE_API_SOURCE + 1);
         assert_eq!(
             [

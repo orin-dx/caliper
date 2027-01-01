@@ -166,9 +166,9 @@ impl AnswerCache {
 /// props (Chakra's about a thousand style props each), and an answer kept with its own copies held about 6.7 MiB
 /// per Chakra component, so a session that answered a few hundred stories held gigabytes.
 fn shared(interner: &PropInterner, component: Arc<SemanticComponent>) -> Arc<SemanticComponent> {
-    let SemanticComponent { key, props, composes, whole } = Arc::unwrap_or_clone(component);
+    let SemanticComponent { key, props, composes, whole, generated } = Arc::unwrap_or_clone(component);
     let props = props.into_iter().map(|prop| interner.share_arc(prop)).collect();
-    Arc::new(SemanticComponent { key, props, composes, whole })
+    Arc::new(SemanticComponent { key, props, composes, whole, generated })
 }
 
 type Answers = Mutex<AnswerCache>;
@@ -702,7 +702,13 @@ mod tests {
                 })
             })
             .collect();
-        Arc::new(SemanticComponent { key: key.to_owned(), props, composes: None, whole: Vec::new() })
+        Arc::new(SemanticComponent {
+            key: key.to_owned(),
+            props,
+            composes: None,
+            whole: Vec::new(),
+            generated: Vec::new(),
+        })
     }
 
     #[test]

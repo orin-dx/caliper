@@ -247,6 +247,15 @@ impl Cx {
     }
 }
 
+/// The classes and interfaces a mapped type copies members from ([`Converter::mapped_sources`]).
+#[derive(Debug, Default)]
+struct MappedSources {
+    /// Those whose every member it keeps.
+    whole: Vec<TypeInfo>,
+    /// Those whose members it copies as a generated key set.
+    generated: Vec<TypeInfo>,
+}
+
 /// What declares a type: the alias it was written through, else its interface or class.
 #[derive(Debug, Clone)]
 struct Origin {
@@ -848,7 +857,7 @@ struct State {
     /// Where props are declared ([`crate::declared`]), kept for the snapshot like the rest.
     declared: crate::declared::Memo,
     /// The classes and interfaces a mapped type keeps whole ([`Converter::mapped_sources`]), by its handle.
-    mapped_sources: Answers<u64, Arc<[TypeInfo]>>,
+    mapped_sources: Answers<u64, Arc<MappedSources>>,
     /// A map's property count by [`MapKey`]: a map without `as` has one property per key of its constraint and a cut reads
     /// only that count, so a [`settled_count`] list stands for every map of its key (docs/type-checker-integration.md,
     /// "Condition maps", says when that is exact). The handles are valid inside this snapshot only.
@@ -1027,13 +1036,15 @@ impl Converter {
     /// an `as` clause, under any alias, reaches the classes and interfaces whose every key it has ([`Self::mapped_sources`]);
     /// one over fewer keys (a project alias of `Omit`, which the lib writes as a `Pick`) proves nothing. Any other type
     /// is not looked into: a conditional, a union. What it holds is not proven to reach whole, and the merge does not
-    /// collapse it (`SemanticComponent::whole`).
+    /// collapse it (`SemanticComponent::whole`). The third is the interfaces a mapped type copies as a generated key set
+    /// (`SemanticComponent::generated`), found through every edge, whole or not.
     pub(crate) async fn composes(
         &self,
         props_type: &TypeInfo,
-    ) -> Result<(Option<Vec<String>>, Vec<(String, String)>), CallError> {
+    ) -> Result<(Option<Vec<String>>, Vec<(String, String)>, Vec<(String, String)>), CallError> {
         let mut names: Vec<String> = Vec::new();
         let mut reached: Vec<(String, String)> = Vec::new();
+        let mut generated: Vec<(String, String)> = Vec::new();
         let mut selected: Vec<(String, String)> = Vec::new();
         let mut known = true;
         let mut seen: Vec<(u64, bool, bool)> = Vec::new();
@@ -1087,7 +1098,16 @@ impl Converter {
             // names list is what the props type writes, and a map over a React type is not `composes`.
             if info.object_flags & flag::OBJECT_MAPPED != 0 {
                 let sources = self.mapped_sources(&info).await?;
-                pending.extend(sources.iter().rev().map(|source| (source.clone(), whole, true)));
+                pending.extend(sources.whole.iter().rev().map(|source| (source.clone(), whole, true)));
+                // Whole or not: a prop the map copies is one of a generated set, as the structural resolver marks it.
+                for source in &sources.generated {
+                    if let Some(source) = self.symbol_origin(source).await? {
+                        let key = (source.name, source.file);
+                        if !generated.contains(&key) {
+                            generated.push(key);
+                        }
+                    }
+                }
                 continue;
             }
             let parts = if info.flags & flag::INTERSECTION != 0 {
@@ -1107,16 +1127,18 @@ impl Converter {
             pending.extend(parts.into_iter().rev().map(|part| (part, whole, below_react)));
         }
         reached.retain(|source| !selected.contains(source));
-        Ok((known.then_some(names), reached))
+        Ok((known.then_some(names), reached, generated))
     }
 
-    /// The classes and interfaces a mapped type without an `as` clause keeps every member of: each that declares the
-    /// original of one of its properties (a homomorphic map's properties keep their originals' declarations) and whose
-    /// every property is one of the map's. A map over some of a type's keys (`Pick`, a project alias of `Omit`) or over
-    /// keys of its own (no declaration to follow) proves nothing of it, and what it holds is listed.
-    async fn mapped_sources(&self, info: &TypeInfo) -> Result<Arc<[TypeInfo]>, CallError> {
+    /// What a mapped type without an `as` clause says of the classes and interfaces it copies members from. It keeps
+    /// every member of each that declares the original of one of its properties (a homomorphic map's properties keep
+    /// their originals' declarations) and whose every property is one of the map's: `whole`. A map over some of a
+    /// type's keys (`Pick`, a project alias of `Omit`) or over keys of its own (no declaration to follow) proves nothing
+    /// of it, and what it holds is listed. Its `generated` are those it copies as a generated key set, whole or not
+    /// ([`Self::generated_key_set`]).
+    async fn mapped_sources(&self, info: &TypeInfo) -> Result<Arc<MappedSources>, CallError> {
         if info.object_flags & flag::OBJECT_MAPPED == 0 || info.name_type.is_some() {
-            return Ok(Arc::from([]));
+            return Ok(Arc::default());
         }
         self.state
             .mapped_sources
@@ -1124,15 +1146,22 @@ impl Converter {
                 let props = self.rpc.properties(info.id).await?;
                 let declarations: Vec<&str> =
                     props.iter().filter_map(|prop| prop.declarations.first().map(String::as_str)).collect();
+                // Every original an interface or class declares, and the first of each parent.
+                let mut copied: Vec<SymbolInfo> = Vec::new();
                 let mut originals: Vec<SymbolInfo> = Vec::new();
                 for original in self.rpc.symbols_of_declarations(&declarations).await?.into_iter().flatten() {
-                    if original.parent.is_some() && !originals.iter().any(|seen| seen.parent == original.parent) {
-                        originals.push(original);
+                    if original.parent.is_none() {
+                        continue;
                     }
+                    if !originals.iter().any(|seen| seen.parent == original.parent) {
+                        originals.push(original.clone());
+                    }
+                    copied.push(original);
                 }
                 let keys: BTreeSet<(&str, Option<&str>)> =
                     props.iter().map(|prop| (prop.name.as_str(), prop.member.as_deref())).collect();
-                let mut sources = Vec::new();
+                let mut whole = Vec::new();
+                let mut interfaces = Vec::new();
                 for original in originals {
                     let Some(parent) = self.rpc.parent_of_symbol(&original.reference).await? else { continue };
                     let source = self.rpc.declared_type_of_symbol(&parent.reference).await?;
@@ -1141,12 +1170,46 @@ impl Converter {
                     }
                     let members = self.rpc.properties(source.id).await?;
                     if members.iter().all(|member| keys.contains(&(member.name.as_str(), member.member.as_deref()))) {
-                        sources.push(source);
+                        whole.push(source.clone());
                     }
+                    interfaces.push(source);
                 }
-                Ok(Arc::from(sources))
+                let generated = self.generated_key_set(&copied, interfaces).await?;
+                Ok(Arc::new(MappedSources { whole, generated }))
             })
             .await
+    }
+
+    /// The `sources` of the `copied` members of a mapped type when they are a generated key set, else none: the rule
+    /// [`generated_keys`] owns, read from the checker's facts (each source's file, each original's optionality and type)
+    /// where the structural resolver reads its own.
+    async fn generated_key_set(
+        &self,
+        copied: &[SymbolInfo],
+        sources: Vec<TypeInfo>,
+    ) -> Result<Vec<TypeInfo>, CallError> {
+        use caliper_docgen_core::origin::declaration_origin;
+        use caliper_docgen_core::types::{GeneratedKeys, generated_keys};
+        if generated_keys(copied.len(), false) == GeneratedKeys::No {
+            return Ok(Vec::new());
+        }
+        let mut ambient = !sources.is_empty();
+        for source in &sources {
+            let file = self.symbol_origin(source).await?.map(|origin| origin.file);
+            ambient &= file.is_some_and(|file| declaration_origin(&file).is_ambient());
+        }
+        let generated = match generated_keys(copied.len(), ambient) {
+            GeneratedKeys::No => false,
+            GeneratedKeys::Yes => true,
+            GeneratedKeys::IfTable => {
+                let references: Vec<&SymbolRef> = copied.iter().map(|original| &original.reference).collect();
+                let types = self.types_of_symbols(&references).await?;
+                let one = types.first().map(|first| first.id);
+                copied.iter().all(|original| original.flags & flag::SYMBOL_OPTIONAL == 0)
+                    && types.iter().all(|found| Some(found.id) == one)
+            }
+        };
+        Ok(if generated { sources } else { Vec::new() })
     }
 
     /// The base types of `info` for a traversal that wants their names and not their arguments. The checker states the
