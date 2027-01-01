@@ -972,7 +972,8 @@ fn visible(output: &ExtractionOutput, key: &str) -> BTreeSet<(String, String)> {
 /// transitions extend `HTMLAttributes<HTMLElement>` (no element of its own: `div`, as the structural resolver reads it),
 /// `StandardProps` omits keys through a distributive conditional, a table cell takes two element layers, and a
 /// component over `ComponentPropsWithRef<'button'>` takes `ref` with the attributes. An element type that names several
-/// elements (`HTMLHeadingElement`) or none (`HTMLElement`) still gives the attributes a layer.
+/// elements (`HTMLHeadingElement`) or none (`HTMLElement`) still gives the attributes a layer, and so does each member
+/// of a union props type (MUI's `TextField`).
 #[test]
 fn a_run_that_loads_no_dependency_shows_the_attributes_a_loading_run_shows() {
     let package = "import type * as React from 'react';\n\
@@ -996,21 +997,27 @@ fn a_run_that_loads_no_dependency_shows_the_attributes_a_loading_run_shows() {
          export declare function Heading(props: HeadingProps): React.JSX.Element;\n\
          export type MarkProps = Omit<React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement>, HTMLElement>, 'ref'> \
          & { tone?: string };\n\
-         export declare function Mark(props: MarkProps): React.JSX.Element;\n";
+         export declare function Mark(props: MarkProps): React.JSX.Element;\n\
+         export interface FieldBase extends StandardProps<React.ComponentPropsWithRef<'div'>, 'onChange'> \
+         { label?: string }\n\
+         export interface OutlinedField extends FieldBase { variant?: 'outlined' }\n\
+         export interface FilledField extends FieldBase { variant: 'filled'; hiddenLabel?: boolean }\n\
+         export declare function Field(props: OutlinedField | FilledField): React.JSX.Element;\n";
     let text = "import type { ComponentProps } from 'react';\n\
-         import { Fade, Pagination, Cell, Base, Heading, Mark } from 'pkg';\n\
+         import { Fade, Pagination, Cell, Base, Heading, Mark, Field } from 'pkg';\n\
          export function MyFade(props: ComponentProps<typeof Fade>) { return null; }\n\
          export function MyPagination(props: ComponentProps<typeof Pagination>) { return null; }\n\
          export function MyCell(props: ComponentProps<typeof Cell>) { return null; }\n\
          export function MyBase(props: ComponentProps<typeof Base>) { return null; }\n\
          export function MyHeading(props: ComponentProps<typeof Heading>) { return null; }\n\
-         export function MyMark(props: ComponentProps<typeof Mark>) { return null; }\n"
+         export function MyMark(props: ComponentProps<typeof Mark>) { return null; }\n\
+         export function MyField(props: ComponentProps<typeof Field>) { return null; }\n"
         .to_string();
     let (_dir, _, loaded) = both_lanes(package, &[("Components.tsx", text.clone())]);
     let (_dir, _, thin) = both_lanes_loading(package, &[("Components.tsx", text)], false);
     // Each name shown, and the same type wherever both list it; a package's own `className` and `style` over React's
     // are the package's API, listed with its type where the loading run leaves them to React's layer (ADR 0028 A2).
-    let differ: Vec<_> = ["MyFade", "MyPagination", "MyCell", "MyBase", "MyHeading", "MyMark"]
+    let differ: Vec<_> = ["MyFade", "MyPagination", "MyCell", "MyBase", "MyHeading", "MyMark", "MyField"]
         .into_iter()
         .map(|key| {
             let (thin, loaded) = (visible(&thin, key), visible(&loaded, key));
@@ -1038,7 +1045,13 @@ fn a_run_that_loads_no_dependency_shows_the_attributes_a_loading_run_shows() {
     let own = || vec!["className".to_string(), "style".to_string()];
     assert_eq!(
         differ,
-        [("MyPagination", vec![], vec![], vec![], own()), ("MyCell", vec![], vec![], vec![], own())],
+        [
+            ("MyPagination", vec![], vec![], vec![], own()),
+            ("MyCell", vec![], vec![], vec![], own()),
+            // The union of the members' `variant` is in the checker's order: the order the package writes needs its
+            // source text, which a run that loads no dependency does not read.
+            ("MyField", vec![], vec![], vec!["variant".to_string()], own()),
+        ],
         "(component, shown only when loading, only thin, typed otherwise, listed only thin)"
     );
     assert!(visible(&thin, "MyBase").contains(&("ref".to_string(), "layer".to_string())));

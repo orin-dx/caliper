@@ -8,5 +8,6 @@ npm/caliper-docgen-napi: patch
 
 **With `loadDependencies: false`, a package component's HTML attributes are shown again.** Storybook's controls list the same element attributes as a run that loads dependencies.
 
-- MUI's transitions (`Collapse`, `Fade`, `Grow`, `Slide`, `Zoom`), `Pagination` and `TableCell`, and Chakra's `Heading`, `Mark` and `DatePicker.TableBody`/`TableHead` no longer lose their whole attribute layer.
+- MUI's transitions (`Collapse`, `Fade`, `Grow`, `Slide`, `Zoom`), `Pagination`, `TableCell` and `Autocomplete`, a component whose props type is a union of a package's types, and Chakra's `Heading`, `Mark` and `DatePicker.TableBody`/`TableHead` no longer lose their whole attribute layer.
 - `ref` is listed again for MUI's `ButtonBase` family, `AlertTitle`, `Popper` and `TabScrollButton`.
+- Limits: MUI's `TextField` (its props type omits a key from a union) still shows no HTML attributes, and a context provider's `children` is not listed.
