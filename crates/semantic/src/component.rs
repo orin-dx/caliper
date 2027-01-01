@@ -164,6 +164,11 @@ pub(crate) async fn props_of_type(
     props_type: &TypeInfo,
     target: &Target,
 ) -> Result<Result<Props, String>, CallError> {
+    // The structural result names what did not resolve (`Cannot resolve type 'Missing'`); the checker's error type
+    // says only that something did not.
+    if props_type.is_error() {
+        return Ok(Err("props type does not resolve".to_string()));
+    }
     if props_type.flags & (flag::ANY | flag::UNKNOWN) != 0 {
         return Ok(Ok(no_props(props_type, target)));
     }
@@ -248,30 +253,15 @@ pub(crate) async fn props_of_type(
     Ok(Ok(Props { props, composes, whole, diagnostic: None }))
 }
 
-/// A props type of `any` or `unknown` holds no props: the component answers with none, and a warning says why. The
-/// checker's error type (a name that does not resolve, a type argument it rejects) is `any` to it too, and the warning
-/// says the checker reported an error.
+/// A props type of `any` or `unknown` holds no props: the component answers with none, and a warning says why.
 fn no_props(props_type: &TypeInfo, target: &Target) -> Props {
-    let name = &target.display_name;
-    let mut diagnostic = if props_type.is_error() {
-        Diagnostic::new(
-            DiagnosticSeverity::Warning,
-            DiagnosticCode::UnresolvableImport,
-            format!("The TypeScript checker reports an error in `{name}`'s props type, so it has no props to document"),
-        )
-        .with_help(
-            "A name that does not resolve or a type argument the checker rejects types the props as an error; `tsc` on the \
-             file reports it.",
-        )
-    } else {
-        let written = if props_type.flags & flag::ANY != 0 { "any" } else { "unknown" };
-        Diagnostic::new(
-            DiagnosticSeverity::Warning,
-            DiagnosticCode::OpaqueType,
-            format!("`{name}` takes props of type `{written}`, so it has no props to document"),
-        )
-        .with_help("Type the component's props parameter with an interface or an object type.")
-    };
+    let written = if props_type.flags & flag::ANY != 0 { "any" } else { "unknown" };
+    let mut diagnostic = Diagnostic::new(
+        DiagnosticSeverity::Warning,
+        DiagnosticCode::OpaqueType,
+        format!("`{}` takes props of type `{written}`, so it has no props to document", target.display_name),
+    )
+    .with_help("Type the component's props parameter with an interface or an object type.");
     diagnostic.affects = vec![target.key.clone()];
     Props { props: Vec::new(), composes: Some(Vec::new()), whole: Vec::new(), diagnostic: Some(diagnostic) }
 }

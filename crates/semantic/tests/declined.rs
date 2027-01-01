@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Props types the checker once left to the structural result (a union, a bare type parameter with no default, `any`,
-//! `unknown`, one that does not resolve) against the built-in checker: each gets the answer TypeScript itself gives.
+//! `unknown`) against the built-in checker: each gets the answer TypeScript itself gives.
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -36,11 +36,6 @@ fn props(name: &str) -> Vec<(String, PropType, bool)> {
 
 fn literal(text: &str) -> PropType {
     PropType::StringLiteral(text.to_string())
-}
-
-#[test]
-fn no_component_keeps_its_structural_result() {
-    assert_eq!(outcome().fallbacks, []);
 }
 
 #[test]
@@ -96,24 +91,32 @@ fn props_typed_any_or_unknown_are_none_and_say_so() {
         let message = format!("`{name}` takes props of type `{written}`, so it has no props to document");
         assert_eq!(said, [(DiagnosticSeverity::Warning, DiagnosticCode::OpaqueType, message.as_str())], "{name}");
     }
-    assert_eq!(outcome().diagnostics.len(), 4, "{:?}", outcome().diagnostics);
+    assert_eq!(outcome().diagnostics.len(), 3, "{:?}", outcome().diagnostics);
 }
 
 #[test]
-fn a_props_type_that_does_not_resolve_is_none_and_says_so() {
-    assert_eq!(props("Unresolved"), []);
-    let said: Vec<_> = outcome()
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| diagnostic.affects == ["Unresolved".to_string()])
-        .map(|diagnostic| (diagnostic.severity.clone(), diagnostic.code.clone(), diagnostic.message.as_str()))
-        .collect();
+fn a_props_type_that_does_not_resolve_keeps_the_structural_result_which_names_what() {
+    let reasons: Vec<_> =
+        outcome().fallbacks.iter().map(|fallback| (fallback.key.as_str(), fallback.reason.as_str())).collect();
+    assert_eq!(reasons, [("Unresolved", "props type does not resolve")]);
+}
+
+#[test]
+fn a_primitive_union_member_adds_no_props() {
     assert_eq!(
-        said,
-        [(
-            DiagnosticSeverity::Warning,
-            DiagnosticCode::UnresolvableImport,
-            "The TypeScript checker reports an error in `Unresolved`'s props type, so it has no props to document"
-        )]
+        props("Labelled"),
+        [
+            ("kind".to_string(), literal("link"), true),
+            ("label".to_string(), PropType::String, true),
+            ("href".to_string(), PropType::String, true),
+        ]
     );
+}
+
+#[test]
+fn a_generic_whose_props_are_not_its_type_parameter_is_not_instantiated() {
+    let picker = props("Picker");
+    let [(name, PropType::Array(items), true)] = picker.as_slice() else { panic!("{picker:?}") };
+    assert_eq!(name, "items");
+    assert!(matches!(items.as_ref(), PropType::Named { name, .. } if name == "T"), "{items:?}");
 }

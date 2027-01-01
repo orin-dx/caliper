@@ -48,3 +48,13 @@ export function Unknowing(props: React.ComponentProps<React.FC<unknown>>) {
 export function Unresolved(props: React.ComponentProps<typeof Nowhere>) {
   return null;
 }
+
+/** A union with a primitive member, whose properties (`length`, `charAt`) are no props. */
+export function Labelled(props: LinkProps | string) {
+  return null;
+}
+
+/** Generic, with props that are not the type parameter itself: they stay open. */
+export function Picker<T extends { id: string }>(props: { items: T[] }) {
+  return null;
+}
