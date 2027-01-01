@@ -142,10 +142,10 @@ pub struct SemanticComponent {
     pub composes: Option<Vec<String>>,
     /// The interfaces the checker proved the props type reaches whole, each as a prop's `parent` names it: every member
     /// of one can reach the component, so nothing was selected away. Found as `composes` finds its types, through only
-    /// the edges that keep every member: intersections, bases, and the lib's `Partial`, `Required`, `Readonly` and
-    /// `Omit`. One under a `Pick`, a mapped type, a project alias of either, a conditional or a union is not here. A
-    /// source the structural answer does not read collapses only when it is here (`layer_checker_props`): not proven,
-    /// it is listed.
+    /// the edges that keep every member: intersections, bases, the lib's `Partial`, `Required`, `Readonly` and `Omit`,
+    /// and a mapped type over every key of it. One under a `Pick`, a map over some keys, a conditional or a union is
+    /// not here. A source the structural answer does not read collapses only when it is here (`layer_checker_props`):
+    /// not proven, it is listed.
     pub whole: Vec<PropParent>,
 }
 
@@ -716,9 +716,9 @@ pub(crate) fn listed_props_leave_layers(entry: &mut ComponentEntry, merged: bool
 ///    whole (`whole`, [`SemanticComponent::whole`]) and the owner collapses it, asked with the members that reach the
 ///    component: the props of the answer whose `parent` is the source, each name once (the structural resolver counts
 ///    the same; no declared count is asked of the checker). Never hide on silence: a source reached through a `Pick`, a
-///    mapped type, a project alias of either, a conditional or a union, or one the checker said nothing of, is listed,
-///    whatever its size. `members` are those that reach and `totalProps` their number, what the layer holds. Its notable
-///    props move to `notableInherited`, as the structural resolver keeps a collapsed source's notable members.
+///    map over some of its keys, a conditional or a union, or one the checker said nothing of, is listed, whatever its
+///    size. `members` are those that reach and `totalProps` their number, what the layer holds. Its notable props move
+///    to `notableInherited`, as the structural resolver keeps a collapsed source's notable members.
 pub(crate) fn layer_checker_props<'a>(
     entry: &mut ComponentEntry,
     props: Vec<&'a Arc<SemanticProp>>,

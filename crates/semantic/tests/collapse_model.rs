@@ -536,10 +536,11 @@ enum Ends {
 /// collapses only where the props type is proven to reach its members whole: the source itself, an interface that
 /// extends it, an intersection with it, a generic interface's instantiation, `Partial`/`Required`/`Readonly` of it (also
 /// under a project alias that only applies one: TypeScript keeps the lib's alias), and the lib's own `Omit` (named by
-/// the lib's alias, it only removes keys). Every other form of the props type the checker can return is listed: a `Pick`
-/// (direct, beside the whole source, in a base, under a project alias), a project alias of an `Omit` (the lib writes
-/// `Omit` as a `Pick`, so under another alias the two cannot be told apart), a mapped type, a project alias of a mapped
-/// type. A union props type is left to the structural answer (the component's fallback, not asserted); a React type
+/// the lib's alias, it only removes keys), and a mapped type over every key of it (also under a project alias), whose
+/// properties keep the source's declarations. Every other form of the props type the checker can return is listed: a
+/// `Pick` (direct, beside the whole source, in a base, under a project alias), a project alias of an `Omit` (the lib
+/// writes `Omit` as a `Pick`, so under another alias the two cannot be told apart), a mapped type over some of the keys,
+/// one whose `as` clause renames them. A union props type is left to the structural answer (the component's fallback, not asserted); a React type
 /// (`ComponentProps<'button'>`) is `@types/react`'s, never a checker-only source (its own tests).
 #[test]
 fn a_checker_only_source_collapses_only_where_it_is_proven_to_reach_whole() {
@@ -555,7 +556,8 @@ fn a_checker_only_source_collapses_only_where_it_is_proven_to_reach_whole() {
          type NamedPartial = Partial<Seen>;\n\
          type MappedSeen = {{ [K in keyof Seen]: Seen[K] }};\n\
          type Opt<T> = {{ [K in keyof T]?: T[K] }};\n\
-         type Selected<T, K extends keyof T> = {{ [P in K]: T[P] }};\n",
+         type Selected<T, K extends keyof T> = {{ [P in K]: T[P] }};\n\
+         type Renamed = {{ [K in keyof Seen as K]: Seen[K] }};\n",
         k250 = keys(0..250)
     );
     let cases: Vec<(&str, String, Ends)> = vec![
@@ -574,8 +576,9 @@ fn a_checker_only_source_collapses_only_where_it_is_proven_to_reach_whole() {
         ("ExtendsPick", "ExtendsPick".into(), Ends::Listed(250)),
         ("NamedPick", "NamedPick".into(), Ends::Listed(250)),
         ("NamedOmit", "NamedOmit".into(), Ends::Listed(699)),
-        ("Mapped", "MappedSeen".into(), Ends::Listed(700)),
-        ("NamedMapped", "Opt<Seen>".into(), Ends::Listed(700)),
+        ("Mapped", "MappedSeen".into(), Ends::Collapsed(700)),
+        ("NamedMapped", "Opt<Seen>".into(), Ends::Collapsed(700)),
+        ("Renamed", "Renamed".into(), Ends::Listed(700)),
         ("NamedSelected", format!("Selected<Seen, {}>", keys(0..250)), Ends::Listed(250)),
     ];
     for (name, props_type, _) in &cases {
