@@ -13,7 +13,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
-use super::{SemanticComponent, SemanticFallback, SemanticOutcome, SemanticProp};
+use super::{ReactFacts, SemanticComponent, SemanticFallback, SemanticOutcome, SemanticProp};
 use crate::types::diagnostic::Diagnostic;
 use crate::types::output::{
     BigIntValue, CallSignature, EnumMemberValue, FunctionParam, ObjectField, OpaqueDetail, OpaqueReason, PropParent,
@@ -51,6 +51,7 @@ struct StoredComponent {
     composes: Option<Vec<String>>,
     whole: Vec<(String, String)>,
     generated: Vec<(String, String)>,
+    react: ReactFacts,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -201,6 +202,7 @@ impl SemanticOutcome {
                     .iter()
                     .map(|source| (source.name.clone(), source.file_name.clone()))
                     .collect(),
+                react: component.react.clone(),
             });
         }
         let stored = Stored {
@@ -252,6 +254,7 @@ impl SemanticOutcome {
                         .into_iter()
                         .map(|(name, file_name)| PropParent { name, file_name })
                         .collect(),
+                    react: component.react,
                 })
             })
             .collect::<Result<_, String>>()?;

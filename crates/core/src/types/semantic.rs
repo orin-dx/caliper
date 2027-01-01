@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use camino::Utf8PathBuf;
 use rustc_hash::{FxHashMap, FxHasher};
+use serde::{Deserialize, Serialize};
 
 mod order;
 mod stored;
@@ -154,6 +155,36 @@ pub struct SemanticComponent {
     /// merge whatever its size, as relevance leaves a generated member out of the listing (Chakra's `Conditions`, 130
     /// members under the 200 a style system collapses at).
     pub generated: Vec<PropParent>,
+    /// What the checker says of the React layers of the props type: see [`ReactFacts`]. A run that loads no dependency
+    /// builds them from it (`CollapseContext::checker_layers`).
+    pub react: ReactFacts,
+}
+
+/// What the checker says of the React layers of a props type, so that a run that loads no dependency does not need
+/// React's declarations read by the structural resolver to lay them out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactFacts {
+    /// The element attribute types the props type is made of, each with the keys an `Omit` on the way removed, in the
+    /// order the props type names them. Only a type every edge to which keeps its members is named (not one under a
+    /// `Pick`), and only one that names an element.
+    pub layers: Vec<ReactLayerFact>,
+    /// Every property of the props type that `@types/react` alone declares, by name, in the checker's order: what the
+    /// element layer holds (after the merge lists the ones the listing keeps). The checker reports a prop the request
+    /// did not ask for (`SemanticTarget::react_wanted`) by name only.
+    pub names: Vec<String>,
+}
+
+/// One of React's element attribute types in a props type ([`ReactFacts::layers`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactLayerFact {
+    /// The type the props type names, as the checker finds it (`DetailedHTMLProps`, `HTMLAttributes`).
+    pub type_name: String,
+    /// The file that declares it, as a prop's `parent` names it.
+    pub file_name: String,
+    /// The element whose attributes it is (`div`).
+    pub html_element: String,
+    /// The keys of the `Omit`s the type is under, each once, in the order they name them.
+    pub omitted: Vec<String>,
 }
 
 /// A component the backend left to the structural result, and why.
@@ -674,9 +705,59 @@ pub(crate) fn merge_answer(
         props.diagnostics = syntax.diagnostics.clone();
     }
     move_notable(entry, &notable);
+    if cx.checker_layers() && !expanded && policy.html_attributes != crate::types::options::HtmlAttributeMode::None {
+        react_layers(entry, &semantic.react);
+    }
     listed_props_leave_layers(entry, true);
     crate::relevance::narrow(entry);
     MergedAnswer { props, structural_left }
+}
+
+/// Lays out `entry`'s React layers from what the checker says of the props type ([`ReactFacts`]), where the structural
+/// answer read React's declarations only for the forms it can follow and named a library's alias of the rest. A layer
+/// the entry has for the same element keeps its name and file and takes the keys the props type omits; one it has not
+/// is added, named as the checker names the type. The names the element layer holds are every `@types/react` property
+/// of the props type, in name order (the listing takes out those it lists, [`listed_props_leave_layers`]): that is so
+/// when the props type names one element layer, which alone they can belong to. With several, each keeps the members the
+/// structural answer gave it.
+fn react_layers(entry: &mut ComponentEntry, react: &ReactFacts) {
+    // `key` is no attribute of an element (React declares it on every component, not on the element).
+    let mut names: Vec<String> = react.names.iter().filter(|name| *name != "key").cloned().collect();
+    names.sort_unstable();
+    names.dedup();
+    let alone = react.layers.len() == 1;
+    // `ref` is an attribute only of the types that include `ClassAttributes`, as the structural resolver reads them.
+    let held = |type_name: &str| -> Vec<String> {
+        let bare = type_name.strip_prefix("React.").unwrap_or(type_name);
+        let takes_ref = matches!(bare, "ComponentProps" | "ComponentPropsWithRef" | "HTMLProps");
+        match alone {
+            true => names.iter().filter(|name| takes_ref || *name != "ref").cloned().collect(),
+            false => Vec::new(),
+        }
+    };
+    for fact in &react.layers {
+        match entry.inheritance.iter_mut().find(|layer| layer.html_element.as_deref() == Some(&*fact.html_element)) {
+            Some(layer) => {
+                layer.omitted.clone_from(&fact.omitted);
+                if alone {
+                    layer.members = held(&layer.type_name);
+                    layer.total_props = u32::try_from(layer.members.len()).unwrap_or(u32::MAX);
+                }
+            }
+            None => {
+                let members = held(&fact.type_name);
+                entry.inheritance.push(InheritedLayer {
+                    type_name: fact.type_name.clone(),
+                    file_name: fact.file_name.clone(),
+                    omitted: fact.omitted.clone(),
+                    html_element: Some(fact.html_element.clone()),
+                    total_props: u32::try_from(members.len()).unwrap_or(u32::MAX),
+                    members,
+                    used: Vec::new(),
+                });
+            }
+        }
+    }
 }
 
 /// Each prop shown once: a collapsed layer never holds a name `entry` lists (the listed prop wins), and a name only

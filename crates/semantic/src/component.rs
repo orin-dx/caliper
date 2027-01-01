@@ -5,7 +5,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use caliper_docgen_core::types::semantic::{KeptProp, PropInterner, SemanticProp, unconverted_type};
+use caliper_docgen_core::types::semantic::{
+    KeptProp, PropInterner, ReactFacts, ReactLayerFact, SemanticProp, unconverted_type,
+};
 use caliper_docgen_core::types::{
     ComponentExport, Diagnostic, DiagnosticCode, DiagnosticSeverity, PropParent, PropType,
 };
@@ -18,7 +20,7 @@ use crate::instantiate::{self, Instantiation};
 use crate::rpc::{CallError, Rpc, SignatureKind, SymbolInfo, TypeInfo, flag};
 
 pub(crate) enum Answer {
-    Props(Props),
+    Props(Box<Props>),
     /// The component keeps its structural result, for this reason.
     Fallback(String),
     /// A generic component, whose props are read from an instantiation of it ([`crate::instantiate`]).
@@ -34,6 +36,8 @@ pub(crate) struct Props {
     pub(crate) whole: Vec<PropParent>,
     /// See [`caliper_docgen_core::types::semantic::SemanticComponent::generated`].
     pub(crate) generated: Vec<PropParent>,
+    /// See [`caliper_docgen_core::types::semantic::SemanticComponent::react`].
+    pub(crate) react: ReactFacts,
     /// What the answer says about itself: that its props type holds no props to read (`any`, `unknown`).
     pub(crate) diagnostic: Option<Diagnostic>,
 }
@@ -155,7 +159,9 @@ pub(crate) async fn props_of(
         }
         return Ok(Answer::Instantiate(Instantiation { export: export.name, arguments: Vec::new() }));
     }
-    Ok(props_of_type(rpc, converter, interner, &props_type, target).await?.map_or_else(Answer::Fallback, Answer::Props))
+    Ok(props_of_type(rpc, converter, interner, &props_type, target)
+        .await?
+        .map_or_else(Answer::Fallback, |props| Answer::Props(Box::new(props))))
 }
 
 /// The props a component's props type holds, or why the component keeps its structural result.
@@ -181,9 +187,15 @@ pub(crate) async fn props_of_type(
         return Ok(Err("props type is an open type parameter".to_string()));
     }
 
-    let own: Vec<SymbolInfo> = rpc
-        .properties(props_type.id)
-        .await?
+    let properties = rpc.properties(props_type.id).await?;
+    // Every `@types/react` property, asked for or not: a run that lays out the React layers from the answer holds them
+    // there (`ReactFacts::names`).
+    let react_names: Vec<String> = properties
+        .iter()
+        .filter(|property| is_react_declared(property))
+        .map(|property| property.name.clone())
+        .collect();
+    let own: Vec<SymbolInfo> = properties
         .into_iter()
         .filter(|property| {
             !is_react_declared(property)
@@ -192,9 +204,14 @@ pub(crate) async fn props_of_type(
         .collect();
     // Only a source the props type reaches whole can be left to a layer the answer adds (`Layering::kept` is asked with
     // them), so they are read before what is left to a layer.
-    let (composes, whole, generated) = converter.composes(props_type).await?;
+    let composed = converter.composes(props_type).await?;
+    let (composes, whole, generated) = (composed.names, composed.whole, composed.generated);
     let whole = converter.as_parents(whole).await?;
     let generated = converter.as_parents(generated).await?;
+    let react = match target.layering.as_ref().is_some_and(|layering| layering.cx.checker_layers()) {
+        true => react_facts(converter, composed.react, react_names).await?,
+        false => ReactFacts::default(),
+    };
     let (own, layered) = leave_to_layers(converter, interner, own, (&whole, &generated), target).await?;
     let references: Vec<_> = own.iter().map(|property| &property.reference).collect();
     let types = if references.is_empty() { Vec::new() } else { converter.types_of_symbols(&references).await? };
@@ -253,7 +270,28 @@ pub(crate) async fn props_of_type(
     let mut converted = props.into_iter();
     let props: Vec<Arc<SemanticProp>> =
         layered.into_iter().filter_map(|slot| slot.or_else(|| converted.next().flatten())).collect();
-    Ok(Ok(Props { props, composes, whole, generated, diagnostic: None }))
+    Ok(Ok(Props { props, composes, whole, generated, react, diagnostic: None }))
+}
+
+/// The React layers of a props type as [`ReactFacts`] holds them, each file named as a prop's `parent` names it.
+async fn react_facts(
+    converter: &Converter,
+    layers: Vec<(String, String, String, Arc<[String]>)>,
+    names: Vec<String>,
+) -> Result<ReactFacts, CallError> {
+    let sources = layers.iter().map(|(type_name, file, ..)| (type_name.clone(), file.clone())).collect();
+    let parents = converter.as_parents(sources).await?;
+    let layers = layers
+        .into_iter()
+        .zip(parents)
+        .map(|((_, _, html_element, omitted), parent)| ReactLayerFact {
+            type_name: parent.name,
+            file_name: parent.file_name,
+            html_element,
+            omitted: omitted.to_vec(),
+        })
+        .collect();
+    Ok(ReactFacts { layers, names })
 }
 
 /// A props type of `any` or `unknown` holds no props: the component answers with none, and a warning says why.
@@ -271,6 +309,7 @@ fn no_props(props_type: &TypeInfo, target: &Target) -> Props {
         composes: Some(Vec::new()),
         whole: Vec::new(),
         generated: Vec::new(),
+        react: Default::default(),
         diagnostic: Some(diagnostic),
     }
 }
@@ -349,7 +388,7 @@ fn merge_variants(interner: &PropInterner, variants: Vec<Props>) -> Props {
             interner.share(SemanticProp { prop_type: union_of(types), required, ..SemanticProp::clone(&first) })
         })
         .collect();
-    Props { props, composes, whole: Vec::new(), generated: Vec::new(), diagnostic: None }
+    Props { props, composes, whole: Vec::new(), generated: Vec::new(), react: ReactFacts::default(), diagnostic: None }
 }
 
 /// Of a component's props `own`, in order, those to convert, and a slot per prop of `own`: `Some` for one the merge

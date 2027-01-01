@@ -256,6 +256,18 @@ struct MappedSources {
     generated: Vec<TypeInfo>,
 }
 
+/// What [`Converter::composes`] found in a props type.
+pub(crate) struct Composed {
+    /// The `@types/react` types it is made of, by name; `None` when the checker could not tell.
+    pub(crate) names: Option<Vec<String>>,
+    /// The classes and interfaces it reaches whole, by name and file as the checker keys them.
+    pub(crate) whole: Vec<(String, String)>,
+    /// The interfaces a mapped type in it copies as a generated key set.
+    pub(crate) generated: Vec<(String, String)>,
+    /// Each element attribute type it keeps every member of, as (name, file, element, omitted keys).
+    pub(crate) react: Vec<(String, String, String, Arc<[String]>)>,
+}
+
 /// What declares a type: the alias it was written through, else its interface or class.
 #[derive(Debug, Clone)]
 struct Origin {
@@ -1038,29 +1050,36 @@ impl Converter {
     /// is not looked into: a conditional, a union. What it holds is not proven to reach whole, and the merge does not
     /// collapse it (`SemanticComponent::whole`). The third is the interfaces a mapped type copies as a generated key set
     /// (`SemanticComponent::generated`), found through every edge, whole or not.
-    pub(crate) async fn composes(
-        &self,
-        props_type: &TypeInfo,
-    ) -> Result<(Option<Vec<String>>, Vec<(String, String)>, Vec<(String, String)>), CallError> {
+    pub(crate) async fn composes(&self, props_type: &TypeInfo) -> Result<Composed, CallError> {
         let mut names: Vec<String> = Vec::new();
+        let mut react: Vec<(String, String, String, Arc<[String]>)> = Vec::new();
         let mut reached: Vec<(String, String)> = Vec::new();
         let mut generated: Vec<(String, String)> = Vec::new();
         let mut selected: Vec<(String, String)> = Vec::new();
         let mut known = true;
-        let mut seen: Vec<(u64, bool, bool)> = Vec::new();
-        // Each type with whether every edge on the way to it keeps every member, and whether it is reached through a
-        // React type's bases (which name no React type of the props type's own).
-        let mut pending = vec![(props_type.clone(), true, false)];
-        while let Some((info, whole, below_react)) = pending.pop() {
-            if seen.contains(&(info.id, whole, below_react)) {
+        let mut seen: Vec<(u64, bool, bool, Arc<[String]>)> = Vec::new();
+        // Each type with whether every edge on the way to it keeps every member, whether it is reached through a React
+        // type's bases (which name no React type of the props type's own), and the keys the `Omit`s on the way remove.
+        let mut pending = vec![(props_type.clone(), true, false, Arc::<[String]>::from([]))];
+        while let Some((info, whole, below_react, omitted)) = pending.pop() {
+            if seen.iter().any(|(id, w, b, o)| (*id, *w, *b) == (info.id, whole, below_react) && *o == omitted) {
                 continue;
             }
-            seen.push((info.id, whole, below_react));
+            seen.push((info.id, whole, below_react, omitted.clone()));
             let origin = self.origin(&info).await?;
             if let Some(origin) = &origin {
                 if origin.in_react() {
                     if !below_react && !names.contains(&origin.name) {
                         names.push(origin.name.clone());
+                    }
+                    // An element's attributes the props type keeps every member of (not under a `Pick`): the layer the
+                    // merge lays out, with the keys removed on the way to it.
+                    if !below_react
+                        && whole
+                        && let Some(PropType::HtmlAttributes { element, .. }) = self.html_family(&info, origin).await?
+                        && !react.iter().any(|(_, _, seen, _)| *seen == element)
+                    {
+                        react.push((origin.name.clone(), origin.file.clone(), element, omitted.clone()));
                     }
                     // A React type's bases can be declared outside React (`CSSProperties` extends csstype's
                     // `Properties`): their members reach the component through it, whole when every edge to it is. Only
@@ -1072,14 +1091,19 @@ impl Converter {
                         self.named_bases(&info).await?
                     };
                     if let Some(parts) = parts {
-                        pending.extend(parts.into_iter().rev().map(|part| (part, whole, true)));
+                        pending.extend(parts.into_iter().rev().map(|part| (part, whole, true, omitted.clone())));
                     }
                     continue;
                 }
                 if origin.alias && origin.in_lib() && UTILITIES.contains(&origin.name.as_str()) {
                     let keeps = whole && origin.name != "Pick";
                     let applied = self.alias_arguments(info.id).await?;
-                    pending.extend(applied.iter().take(1).map(|base| (base.clone(), keeps, below_react)));
+                    let omitted = match (origin.name.as_str(), applied.get(1)) {
+                        ("Omit", Some(keys)) => self.with_keys(omitted, keys).await?,
+                        _ => omitted,
+                    };
+                    pending
+                        .extend(applied.iter().take(1).map(|base| (base.clone(), keeps, below_react, omitted.clone())));
                     continue;
                 }
             }
@@ -1098,7 +1122,7 @@ impl Converter {
             // names list is what the props type writes, and a map over a React type is not `composes`.
             if info.object_flags & flag::OBJECT_MAPPED != 0 {
                 let sources = self.mapped_sources(&info).await?;
-                pending.extend(sources.whole.iter().rev().map(|source| (source.clone(), whole, true)));
+                pending.extend(sources.whole.iter().rev().map(|source| (source.clone(), whole, true, omitted.clone())));
                 // Whole or not: a prop the map copies is one of a generated set, as the structural resolver marks it.
                 for source in &sources.generated {
                     if let Some(source) = self.symbol_origin(source).await? {
@@ -1124,10 +1148,28 @@ impl Converter {
                 bases
             };
             // Last first onto the stack, so they are taken in the order the type names them.
-            pending.extend(parts.into_iter().rev().map(|part| (part, whole, below_react)));
+            pending.extend(parts.into_iter().rev().map(|part| (part, whole, below_react, omitted.clone())));
         }
         reached.retain(|source| !selected.contains(source));
-        Ok((known.then_some(names), reached, generated))
+        Ok(Composed { names: known.then_some(names), whole: reached, generated, react })
+    }
+
+    /// `omitted` and the string literals of `keys` (the second argument of an `Omit`, a union of them), each once.
+    async fn with_keys(&self, omitted: Arc<[String]>, keys: &TypeInfo) -> Result<Arc<[String]>, CallError> {
+        let mut all = omitted.to_vec();
+        let members = if keys.flags & flag::UNION != 0 { self.members(keys).await? } else { vec![keys.clone()] };
+        for key in members {
+            if key.flags & flag::STRING_LITERAL != 0
+                && let Some(text) = key.value.as_ref().and_then(|value| value.as_str())
+                // React's own `Omit<Props, 'ref'>` (`PropsWithoutRef`) is no key the props type's author removed: the layer's
+                // type name says whether it takes `ref`, and `key` is no attribute of an element.
+                && !matches!(text, "ref" | "key")
+                && !all.iter().any(|seen| seen == text)
+            {
+                all.push(text.to_string());
+            }
+        }
+        Ok(all.into())
     }
 
     /// What a mapped type without an `as` clause says of the classes and interfaces it copies members from. It keeps
