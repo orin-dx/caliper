@@ -208,6 +208,7 @@ pub enum DiagnosticCode {
     Unknown, JsDocDefaultMismatch, IndexedAccessOpaque,
     TemplateLiteralOpaque, DiscriminatedUnion, IoError, ExcessiveNesting,
     ParseError, InternalPanic, SkippedCandidate, ComponentKeyCollision, DuplicateEnumName, CircularReference, MissingTypeLibrary,
+    SemanticBackend, SmallParseStack,
 }
 ```
 

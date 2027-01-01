@@ -138,22 +138,26 @@ pub(crate) fn use_big_stack_global_pool() {
 /// hands `work` to the parse pool and waits (microseconds, and not on the hot path). A thread of another rayon pool
 /// must not wait on a pool, since that wait steals the pool's jobs and can deadlock the lock its own thread holds, so
 /// it gets a thread of its own. Where no such thread can be made (an address-space limit) `work` runs in place, and
-/// the count's limit is the only bound. A panic in `work` is raised again here, for `contain_panic`.
-pub(crate) fn on_parse_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+/// the count's limit is the only bound; the second value is `true` then, for the caller to report. A panic in `work`
+/// is raised again here, for `contain_panic`.
+fn run_on_parse_stack<T: Send>(work: impl FnOnce() -> T + Send) -> (T, bool) {
     static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
     if ON_BIG_STACK.get() {
-        return work();
+        return (work(), false);
     }
-    if rayon::current_thread_index().is_none() {
+    if rayon::current_thread_index().is_none() && !spawn_refused() {
         let pool =
             POOL.get_or_init(|| big_stack_pool().thread_name(|index| format!("caliper-parse-{index}")).build().ok());
         if let Some(pool) = pool {
-            return pool.install(work);
+            return (pool.install(work), false);
         }
     }
     let work = std::sync::Mutex::new(Some(work));
     let take = || work.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
     let done = std::thread::scope(|scope| {
+        if spawn_refused() {
+            return None;
+        }
         let spawned =
             std::thread::Builder::new().stack_size(PARSE_STACK_BYTES).spawn_scoped(scope, || take().map(|work| work()));
         match spawned.map(std::thread::ScopedJoinHandle::join) {
@@ -162,11 +166,50 @@ pub(crate) fn on_parse_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
             Err(_) => None,
         }
     });
-    match done.or_else(|| take().map(|work| work())) {
-        Some(done) => done,
-        // The work is run by one of the two; this is not reached.
-        None => std::panic::resume_unwind(Box::new("the parse work was taken and not run")),
+    match done {
+        Some(done) => (done, false),
+        None => match take().map(|work| work()) {
+            Some(done) => (done, true),
+            // The work is run by one of the two; this is not reached.
+            None => std::panic::resume_unwind(Box::new("the parse work was taken and not run")),
+        },
     }
+}
+
+/// [`run_on_parse_stack`] for a caller that has no diagnostic to carry the fallback in.
+pub(crate) fn on_parse_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    run_on_parse_stack(work).0
+}
+
+/// Warns that a parse ran on the caller's stack, where the only bound on a flat chain (`a.b.c.…`) is the file size cap.
+fn small_stack_diagnostic(path: &Utf8Path) -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticSeverity::Warning,
+        DiagnosticCode::SmallParseStack,
+        format!("'{path}' was parsed on a small stack: no thread with a large stack could be started"),
+    )
+    .with_file(path.to_string())
+    .with_help(
+        "Raise the thread limit (`ulimit -u`) or the address-space limit (`ulimit -v`), or free memory, and run \
+         again. A file with a very long chain of member accesses, calls or operators can overflow the small stack and \
+         abort the process.",
+    )
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Makes [`run_on_parse_stack`] on this thread find no thread with a big stack, as under an address-space limit.
+    static REFUSE_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn spawn_refused() -> bool {
+    REFUSE_SPAWN.get()
+}
+
+#[cfg(not(test))]
+const fn spawn_refused() -> bool {
+    false
 }
 
 /// A linear scan bounding how deep the parser recurses on `source`, stopping once the count passes
@@ -352,7 +395,11 @@ pub(crate) fn is_typescript(path: &std::path::Path) -> bool {
 /// are reported via `SourceData::diagnostics` rather than failing silently or
 /// letting the parser overrun the stack.
 pub fn parse_file(path: &Utf8Path, source: &str) -> SourceData {
-    on_parse_stack(|| parse_guarded(path, source))
+    let (mut data, on_small_stack) = run_on_parse_stack(|| parse_guarded(path, source));
+    if on_small_stack {
+        data.diagnostics.push(small_stack_diagnostic(path));
+    }
+    data
 }
 
 fn parse_guarded(path: &Utf8Path, source: &str) -> SourceData {

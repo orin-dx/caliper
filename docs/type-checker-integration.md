@@ -179,7 +179,7 @@ Not superseded, so they stay:
 - `JS_DOC_DEFAULT_MISMATCH`: default values stay structural.
 - `DISCRIMINATED_UNION`: `discriminantProp` stays structural.
 - `MISSING_TYPE_LIBRARY`: inheritance layers and curated inherited props stay structural.
-- `IO_ERROR`, `PARSE_ERROR`, `EXCESSIVE_NESTING`, `SKIPPED_CANDIDATE`: about a file and what the extractor found in it, not a component's props.
+- `IO_ERROR`, `PARSE_ERROR`, `EXCESSIVE_NESTING`, `SMALL_PARSE_STACK`, `SKIPPED_CANDIDATE`: about a file and what the extractor found in it, not a component's props.
 - `COMPONENT_KEY_COLLISION`, `DUPLICATE_ENUM_NAME`: about the output's keys.
 - `INTERNAL_PANIC`: a defect, whichever pass answers.
 - `UNKNOWN`: reported by a consumer, not the structural pass.
