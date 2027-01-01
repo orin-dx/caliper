@@ -49,6 +49,14 @@ export function Wrappers(props: {
   unknownElement?: Omit<React.HTMLAttributes<HTMLTableCellElement>, 'color'>;
 }) { return null; }
 
+/** Table elements: the element comes from the interface's name (`table`) or from the DOM type (`tr`). */
+export function Tables(props: {
+  table?: Omit<React.ComponentProps<'table'>, 'color'>;
+  row?: Omit<React.HTMLAttributes<HTMLTableRowElement>, 'color'>;
+  qualified?: Omit<React.HTMLAttributes<globalThis.HTMLTableRowElement>, 'color'>;
+  section?: Omit<React.HTMLAttributes<HTMLTableSectionElement>, 'color'>;
+}) { return null; }
+
 /**
  * `ElementType` below the top of a prop is the union of over a hundred tag names and the component types, written with
  * `undefined` by its optional property: wider than the budget, it is the terminal and not a cut.

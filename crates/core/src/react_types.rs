@@ -16,6 +16,46 @@ pub fn html_element_for(type_name: &str) -> Option<&'static str> {
         "ImgHTMLAttributes" => Some("img"),
         "VideoHTMLAttributes" => Some("video"),
         "AudioHTMLAttributes" => Some("audio"),
+        "AreaHTMLAttributes" => Some("area"),
+        "BaseHTMLAttributes" => Some("base"),
+        "BlockquoteHTMLAttributes" => Some("blockquote"),
+        "CanvasHTMLAttributes" => Some("canvas"),
+        "ColHTMLAttributes" => Some("col"),
+        "ColgroupHTMLAttributes" => Some("colgroup"),
+        "DataHTMLAttributes" => Some("data"),
+        "DelHTMLAttributes" => Some("del"),
+        "DetailsHTMLAttributes" => Some("details"),
+        "DialogHTMLAttributes" => Some("dialog"),
+        "EmbedHTMLAttributes" => Some("embed"),
+        "FieldsetHTMLAttributes" => Some("fieldset"),
+        "HtmlHTMLAttributes" => Some("html"),
+        "IframeHTMLAttributes" => Some("iframe"),
+        "InsHTMLAttributes" => Some("ins"),
+        "KeygenHTMLAttributes" => Some("keygen"),
+        "LiHTMLAttributes" => Some("li"),
+        "LinkHTMLAttributes" => Some("link"),
+        "MapHTMLAttributes" => Some("map"),
+        "MenuHTMLAttributes" => Some("menu"),
+        "MetaHTMLAttributes" => Some("meta"),
+        "MeterHTMLAttributes" => Some("meter"),
+        "QuoteHTMLAttributes" => Some("q"),
+        "ObjectHTMLAttributes" => Some("object"),
+        "OlHTMLAttributes" => Some("ol"),
+        "OptgroupHTMLAttributes" => Some("optgroup"),
+        "OptionHTMLAttributes" => Some("option"),
+        "OutputHTMLAttributes" => Some("output"),
+        "ParamHTMLAttributes" => Some("param"),
+        "ProgressHTMLAttributes" => Some("progress"),
+        "SlotHTMLAttributes" => Some("slot"),
+        "ScriptHTMLAttributes" => Some("script"),
+        "SourceHTMLAttributes" => Some("source"),
+        "StyleHTMLAttributes" => Some("style"),
+        "TableHTMLAttributes" => Some("table"),
+        "TdHTMLAttributes" => Some("td"),
+        "ThHTMLAttributes" => Some("th"),
+        "TimeHTMLAttributes" => Some("time"),
+        "TrackHTMLAttributes" => Some("track"),
+        "WebViewHTMLAttributes" => Some("webview"),
         "HTMLAttributes" => Some("div"),
         "DOMAttributes" => Some("div"),
         "AriaAttributes" => None,             // not an element, but recognized as built-in
@@ -256,7 +296,9 @@ pub fn html_element_from_args(args: &[crate::types::CollectedType]) -> Option<&'
 }
 
 /// The HTML tag name a DOM element type argument stands for: `HTMLButtonElement` is `button`, as in
-/// `ButtonHTMLAttributes<HTMLButtonElement>`. `None` for a type this table does not know.
+/// `ButtonHTMLAttributes<HTMLButtonElement>`. `None` for a type this table does not know, and for one that serves
+/// several tags (`HTMLTableSectionElement` is `thead`, `tbody` and `tfoot`; `HTMLHeadingElement` is `h1` to `h6`;
+/// `HTMLElement` is a dozen): naming one would be a guess. The caller strips a qualifier (`globalThis.`).
 pub fn html_element_from_type_arg(type_arg: &str) -> Option<&'static str> {
     match type_arg {
         "HTMLAnchorElement" => Some("a"),
@@ -276,6 +318,46 @@ pub fn html_element_from_type_arg(type_arg: &str) -> Option<&'static str> {
         "HTMLOListElement" => Some("ol"),
         "HTMLLIElement" => Some("li"),
         "HTMLTableElement" => Some("table"),
+        "HTMLTableRowElement" => Some("tr"),
+        "HTMLTableCaptionElement" => Some("caption"),
+        "HTMLTableDataCellElement" => Some("td"),
+        "HTMLTableHeaderCellElement" => Some("th"),
+        "HTMLHRElement" => Some("hr"),
+        "HTMLPreElement" => Some("pre"),
+        "HTMLDListElement" => Some("dl"),
+        "HTMLDialogElement" => Some("dialog"),
+        "HTMLDetailsElement" => Some("details"),
+        "HTMLCanvasElement" => Some("canvas"),
+        "HTMLIFrameElement" => Some("iframe"),
+        "HTMLFieldSetElement" => Some("fieldset"),
+        "HTMLLegendElement" => Some("legend"),
+        "HTMLProgressElement" => Some("progress"),
+        "HTMLMeterElement" => Some("meter"),
+        "HTMLOptionElement" => Some("option"),
+        "HTMLOptGroupElement" => Some("optgroup"),
+        "HTMLOutputElement" => Some("output"),
+        "HTMLEmbedElement" => Some("embed"),
+        "HTMLObjectElement" => Some("object"),
+        "HTMLMapElement" => Some("map"),
+        "HTMLAreaElement" => Some("area"),
+        "HTMLBaseElement" => Some("base"),
+        "HTMLLinkElement" => Some("link"),
+        "HTMLMetaElement" => Some("meta"),
+        "HTMLScriptElement" => Some("script"),
+        "HTMLStyleElement" => Some("style"),
+        "HTMLSlotElement" => Some("slot"),
+        "HTMLSourceElement" => Some("source"),
+        "HTMLTrackElement" => Some("track"),
+        "HTMLTimeElement" => Some("time"),
+        "HTMLDataElement" => Some("data"),
+        "HTMLHtmlElement" => Some("html"),
+        "HTMLParamElement" => Some("param"),
+        "HTMLMenuElement" => Some("menu"),
+        "HTMLBodyElement" => Some("body"),
+        "HTMLHeadElement" => Some("head"),
+        "HTMLBRElement" => Some("br"),
+        "HTMLTemplateElement" => Some("template"),
+        "HTMLTitleElement" => Some("title"),
         "SVGSVGElement" => Some("svg"),
         "SVGCircleElement" => Some("circle"),
         "SVGPathElement" => Some("path"),
@@ -614,6 +696,46 @@ mod tests {
     #[case("ImgHTMLAttributes", Some("img"))]
     #[case("VideoHTMLAttributes", Some("video"))]
     #[case("AudioHTMLAttributes", Some("audio"))]
+    #[case("TableHTMLAttributes", Some("table"))]
+    #[case("AreaHTMLAttributes", Some("area"))]
+    #[case("BaseHTMLAttributes", Some("base"))]
+    #[case("BlockquoteHTMLAttributes", Some("blockquote"))]
+    #[case("CanvasHTMLAttributes", Some("canvas"))]
+    #[case("DataHTMLAttributes", Some("data"))]
+    #[case("DelHTMLAttributes", Some("del"))]
+    #[case("DetailsHTMLAttributes", Some("details"))]
+    #[case("DialogHTMLAttributes", Some("dialog"))]
+    #[case("EmbedHTMLAttributes", Some("embed"))]
+    #[case("FieldsetHTMLAttributes", Some("fieldset"))]
+    #[case("HtmlHTMLAttributes", Some("html"))]
+    #[case("IframeHTMLAttributes", Some("iframe"))]
+    #[case("InsHTMLAttributes", Some("ins"))]
+    #[case("KeygenHTMLAttributes", Some("keygen"))]
+    #[case("LiHTMLAttributes", Some("li"))]
+    #[case("LinkHTMLAttributes", Some("link"))]
+    #[case("MapHTMLAttributes", Some("map"))]
+    #[case("MenuHTMLAttributes", Some("menu"))]
+    #[case("MetaHTMLAttributes", Some("meta"))]
+    #[case("MeterHTMLAttributes", Some("meter"))]
+    #[case("QuoteHTMLAttributes", Some("q"))]
+    #[case("ObjectHTMLAttributes", Some("object"))]
+    #[case("OlHTMLAttributes", Some("ol"))]
+    #[case("OptgroupHTMLAttributes", Some("optgroup"))]
+    #[case("OptionHTMLAttributes", Some("option"))]
+    #[case("OutputHTMLAttributes", Some("output"))]
+    #[case("ParamHTMLAttributes", Some("param"))]
+    #[case("ProgressHTMLAttributes", Some("progress"))]
+    #[case("SlotHTMLAttributes", Some("slot"))]
+    #[case("ScriptHTMLAttributes", Some("script"))]
+    #[case("SourceHTMLAttributes", Some("source"))]
+    #[case("StyleHTMLAttributes", Some("style"))]
+    #[case("TimeHTMLAttributes", Some("time"))]
+    #[case("TrackHTMLAttributes", Some("track"))]
+    #[case("WebViewHTMLAttributes", Some("webview"))]
+    #[case("TdHTMLAttributes", Some("td"))]
+    #[case("ThHTMLAttributes", Some("th"))]
+    #[case("ColHTMLAttributes", Some("col"))]
+    #[case("ColgroupHTMLAttributes", Some("colgroup"))]
     #[case("HTMLAttributes", Some("div"))]
     #[case("DOMAttributes", Some("div"))]
     #[case("AriaAttributes", None)]
@@ -645,6 +767,51 @@ mod tests {
     #[case("HTMLOListElement", Some("ol"))]
     #[case("HTMLLIElement", Some("li"))]
     #[case("HTMLTableElement", Some("table"))]
+    #[case("HTMLTableRowElement", Some("tr"))]
+    #[case("HTMLHRElement", Some("hr"))]
+    #[case("HTMLPreElement", Some("pre"))]
+    #[case("HTMLDListElement", Some("dl"))]
+    #[case("HTMLDialogElement", Some("dialog"))]
+    #[case("HTMLDetailsElement", Some("details"))]
+    #[case("HTMLCanvasElement", Some("canvas"))]
+    #[case("HTMLIFrameElement", Some("iframe"))]
+    #[case("HTMLFieldSetElement", Some("fieldset"))]
+    #[case("HTMLLegendElement", Some("legend"))]
+    #[case("HTMLProgressElement", Some("progress"))]
+    #[case("HTMLMeterElement", Some("meter"))]
+    #[case("HTMLOptionElement", Some("option"))]
+    #[case("HTMLOptGroupElement", Some("optgroup"))]
+    #[case("HTMLOutputElement", Some("output"))]
+    #[case("HTMLEmbedElement", Some("embed"))]
+    #[case("HTMLObjectElement", Some("object"))]
+    #[case("HTMLMapElement", Some("map"))]
+    #[case("HTMLAreaElement", Some("area"))]
+    #[case("HTMLBaseElement", Some("base"))]
+    #[case("HTMLLinkElement", Some("link"))]
+    #[case("HTMLMetaElement", Some("meta"))]
+    #[case("HTMLScriptElement", Some("script"))]
+    #[case("HTMLStyleElement", Some("style"))]
+    #[case("HTMLSlotElement", Some("slot"))]
+    #[case("HTMLSourceElement", Some("source"))]
+    #[case("HTMLTrackElement", Some("track"))]
+    #[case("HTMLTimeElement", Some("time"))]
+    #[case("HTMLDataElement", Some("data"))]
+    #[case("HTMLHtmlElement", Some("html"))]
+    #[case("HTMLParamElement", Some("param"))]
+    #[case("HTMLMenuElement", Some("menu"))]
+    #[case("HTMLBodyElement", Some("body"))]
+    #[case("HTMLHeadElement", Some("head"))]
+    #[case("HTMLBRElement", Some("br"))]
+    #[case("HTMLTemplateElement", Some("template"))]
+    #[case("HTMLTitleElement", Some("title"))]
+    #[case("HTMLTableCaptionElement", Some("caption"))]
+    #[case("HTMLTableDataCellElement", Some("td"))]
+    #[case("HTMLTableHeaderCellElement", Some("th"))]
+    // One DOM type serves several tags, so the type names none of them.
+    #[case("HTMLTableSectionElement", None)] // thead, tbody, tfoot
+    #[case("HTMLTableCellElement", None)] // td, th
+    #[case("HTMLTableColElement", None)] // col, colgroup
+    #[case("HTMLHeadingElement", None)] // h1 to h6
     #[case("SVGSVGElement", Some("svg"))]
     #[case("SVGCircleElement", Some("circle"))]
     #[case("SVGPathElement", Some("path"))]

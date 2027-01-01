@@ -3893,6 +3893,90 @@ expression: "answer(&project(true), None)"
         }
       }
     ],
+    "Tables": [
+      {
+        "name": "table",
+        "required": false,
+        "type": {
+          "kind": "named",
+          "name": "Omit",
+          "args": [
+            {
+              "kind": "htmlAttributes",
+              "element": "table",
+              "omitted": []
+            },
+            {
+              "kind": "stringLiteral",
+              "value": "color"
+            }
+          ]
+        }
+      },
+      {
+        "name": "row",
+        "required": false,
+        "type": {
+          "kind": "named",
+          "name": "Omit",
+          "args": [
+            {
+              "kind": "htmlAttributes",
+              "element": "tr",
+              "omitted": []
+            },
+            {
+              "kind": "stringLiteral",
+              "value": "color"
+            }
+          ]
+        }
+      },
+      {
+        "name": "qualified",
+        "required": false,
+        "type": {
+          "kind": "named",
+          "name": "Omit",
+          "args": [
+            {
+              "kind": "htmlAttributes",
+              "element": "tr",
+              "omitted": []
+            },
+            {
+              "kind": "stringLiteral",
+              "value": "color"
+            }
+          ]
+        }
+      },
+      {
+        "name": "section",
+        "required": false,
+        "type": {
+          "kind": "named",
+          "name": "Omit",
+          "args": [
+            {
+              "kind": "named",
+              "name": "HTMLAttributes",
+              "args": [
+                {
+                  "kind": "named",
+                  "name": "HTMLTableSectionElement",
+                  "args": []
+                }
+              ]
+            },
+            {
+              "kind": "stringLiteral",
+              "value": "color"
+            }
+          ]
+        }
+      }
+    ],
     "Terminals": [
       {
         "name": "node",
