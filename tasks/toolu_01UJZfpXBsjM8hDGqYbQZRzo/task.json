@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01UJZfpXBsjM8hDGqYbQZRzo",
+  "agent_id": "af631ed906758774a",
+  "task_description": "S7d PR 2g: omitted keys and parity",
+  "token_usage": {
+    "input_tokens": 264,
+    "cache_creation_tokens": 259334,
+    "cache_read_tokens": 23703571,
+    "output_tokens": 87858,
+    "api_call_count": 132
+  },
+  "started_at": "2027-01-01T00:30:35.415843-08:00",
+  "completed_at": "2027-01-01T01:30:07.768114-08:00"
+}
