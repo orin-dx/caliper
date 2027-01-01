@@ -1079,7 +1079,7 @@ impl Converter {
                     // merge lays out, with the keys removed on the way to it.
                     if !below_react
                         && whole
-                        && let Some(PropType::HtmlAttributes { element, .. }) = self.html_family(&info, origin).await?
+                        && let Some(element) = self.layer_element(&info, origin).await?
                         && !react.iter().any(|(_, _, seen, _)| *seen == element)
                     {
                         react.push((origin.name.clone(), origin.file.clone(), element, omitted.clone()));
@@ -2063,6 +2063,31 @@ impl Converter {
     /// through its first argument. The element comes from the interface's name where it names one (`AnchorHTMLAttributes`
     /// is `a`), else from its type argument (`HTMLAttributes<HTMLSpanElement>` is `span`); a type argument that names no
     /// known element leaves the type unrecognized, since `div` would be a guess.
+    /// The element of the attribute layer `info` is: [`Self::html_family`]'s, and for an attribute type whose argument
+    /// names no one element (`HTMLAttributes<HTMLElement>`, `HTMLHeadingElement` for `h1` to `h6`), directly or as
+    /// `DetailedHTMLProps`' first argument, the one its name stands for (`div`, [`html_element_for`]), as the structural
+    /// resolver names it. A layer's element only groups its attributes; a prop's type is never named from a guess.
+    async fn layer_element(&self, info: &TypeInfo, origin: &Origin) -> Result<Option<String>, CallError> {
+        if let Some(PropType::HtmlAttributes { element, .. }) = self.html_family(info, origin).await? {
+            return Ok(Some(element));
+        }
+        if !origin.in_react() {
+            return Ok(None);
+        }
+        let attributes = match origin.alias {
+            false => Some(origin.clone()),
+            true if origin.name == "DetailedHTMLProps" && !info.alias_type_arguments.is_empty() => {
+                let arguments = self.alias_arguments(info.id).await?;
+                match arguments.first() {
+                    Some(first) => self.origin(first).await?.filter(|inner| inner.in_react() && !inner.alias),
+                    None => None,
+                }
+            }
+            true => None,
+        };
+        Ok(attributes.and_then(|attributes| html_element_for(&attributes.name)).map(str::to_string))
+    }
+
     async fn html_family(&self, info: &TypeInfo, origin: &Origin) -> Result<Option<PropType>, CallError> {
         if !origin.in_react() {
             return Ok(None);

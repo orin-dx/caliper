@@ -1300,14 +1300,15 @@ fn a_run_that_loads_no_dependency_lays_out_the_react_layer_from_the_checkers_ans
         )]
     );
     // One the entry lacks (a form the structural pass declines) is added, named as the checker names the type.
+    // `DetailedHTMLProps` is `ClassAttributes & E`, so it holds `ref`.
     assert_eq!(
         run(Vec::new(), facts.clone(), THIN),
         vec![(
             "DetailedHTMLProps".to_string(),
             strings(&["color"]),
             Some("div".to_string()),
-            2,
-            strings(&["id", "title"])
+            3,
+            strings(&["id", "ref", "title"])
         )]
     );
     // `ref` is held only by the types that include `ClassAttributes`.
@@ -1347,11 +1348,38 @@ fn a_run_that_loads_no_dependency_lays_out_the_react_layer_from_the_checkers_ans
             strings(&["color", "id", "key", "title"])
         )]
     );
-    // Two element layers: each keeps the members the structural answer gave it, and takes its omitted keys.
+    // Two element layers: each keeps the members the structural answer gave it, and takes its omitted keys; the first
+    // takes the names none holds (here only `ref`, which `HTMLChakraProps` does not hold).
     let two = ReactFacts {
         layers: vec![react_fact(&["color"]), ReactLayerFact { html_element: "a".into(), ..react_fact(&[]) }],
         ..facts
     };
+    // With none from the structural answer (MUI's `th` and `td` cell), the first holds them all.
+    assert_eq!(
+        run(Vec::new(), two.clone(), THIN),
+        vec![
+            (
+                "DetailedHTMLProps".to_string(),
+                strings(&["color"]),
+                Some("div".to_string()),
+                3,
+                strings(&["id", "ref", "title"])
+            ),
+            ("DetailedHTMLProps".to_string(), Vec::new(), Some("a".to_string()), 0, Vec::new()),
+        ]
+    );
+    let mut given = structural();
+    given[0].members.retain(|name| name != "title");
+    assert_eq!(
+        run(given, two.clone(), THIN)[0],
+        (
+            "HTMLChakraProps".to_string(),
+            strings(&["color"]),
+            Some("div".to_string()),
+            4,
+            strings(&["color", "id", "key", "title"])
+        )
+    );
     assert_eq!(
         run(structural(), two, THIN),
         vec![
