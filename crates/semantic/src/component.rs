@@ -55,6 +55,23 @@ fn is_react_declared(property: &SymbolInfo) -> bool {
     files().any(|file| declaration_origin(file) == Origin::React) && files().all(|file| file.contains("/node_modules/"))
 }
 
+/// [`is_react_declared`], unless the run lays out the React layers from the answer (`checker_layers`,
+/// `CollapseContext::checker_layers`): there the structural answer read none of a package's declarations and lists none
+/// of them (`SemanticTarget::react_wanted`), so the property is React's only as a run that reads them would decide it.
+/// It is the component's API when a dependency declares it too (a library's own `onClick` or `ref`: ambient only when
+/// every declaration is, ADR 0028, A2) or when it is required (`ProviderProps.value` of a context provider), as
+/// relevance lists a required member whatever declares it.
+fn is_react_owned(property: &SymbolInfo, checker_layers: bool) -> bool {
+    use caliper_docgen_core::origin::{Origin, declaration_origin};
+    is_react_declared(property)
+        && !(checker_layers
+            && (property.flags & flag::SYMBOL_OPTIONAL == 0
+                || property
+                    .declarations
+                    .iter()
+                    .any(|declaration| declaration_origin(declared_in(declaration)) != Origin::React)))
+}
+
 fn fallback(reason: &str) -> Result<Answer, CallError> {
     Ok(Answer::Fallback(reason.to_string()))
 }
@@ -192,16 +209,14 @@ pub(crate) async fn props_of_type(
     let properties = rpc.properties(props_type.id).await?;
     // Every `@types/react` property, asked for or not: a run that lays out the React layers from the answer holds them
     // there (`ReactFacts::names`).
-    let react_names: Vec<String> = properties
-        .iter()
-        .filter(|property| is_react_declared(property))
-        .map(|property| property.name.clone())
-        .collect();
+    let checker_layers = target.layering.as_ref().is_some_and(|layering| layering.cx.checker_layers());
+    let react_owned = |property: &SymbolInfo| is_react_owned(property, checker_layers);
+    let react_names: Vec<String> =
+        properties.iter().filter(|property| react_owned(property)).map(|property| property.name.clone()).collect();
     let own: Vec<SymbolInfo> = properties
         .into_iter()
         .filter(|property| {
-            !is_react_declared(property)
-                || target.react_wanted.as_ref().is_none_or(|wanted| wanted.contains(&property.name))
+            !react_owned(property) || target.react_wanted.as_ref().is_none_or(|wanted| wanted.contains(&property.name))
         })
         .collect();
     // Only a source the props type reaches whole can be left to a layer the answer adds (`Layering::kept` is asked with
@@ -211,7 +226,7 @@ pub(crate) async fn props_of_type(
     let omits = omits_of(converter, composed.omits).await?;
     let whole = converter.as_parents(whole).await?;
     let generated = converter.as_parents(generated).await?;
-    let react = match target.layering.as_ref().is_some_and(|layering| layering.cx.checker_layers()) {
+    let react = match checker_layers {
         true => react_facts(converter, composed.react, react_names).await?,
         false => ReactFacts::default(),
     };
@@ -223,7 +238,7 @@ pub(crate) async fn props_of_type(
     let asked: Vec<Asked<'_>> = own
         .iter()
         .map(|property| {
-            let react_declared = is_react_declared(property);
+            let react_declared = react_owned(property);
             Asked {
                 property,
                 description: !react_declared && !target.described.contains(&property.name),
@@ -261,7 +276,7 @@ pub(crate) async fn props_of_type(
             tags: declared.tags,
             parent: declared.parent,
             declarations: declared.declarations,
-            react_declared: is_react_declared(property),
+            react_declared: react_owned(property),
         });
         converter.keep_prop(key, prop.clone());
         if let Some(slot) = props.get_mut(*index) {
@@ -429,7 +444,9 @@ async fn leave_to_layers(
     // they are declared is not asked first.
     let Some(layering) = target.layering.as_ref().filter(|layering| {
         layering.may_layer()
-            && own.iter().any(|property| !is_react_declared(property) && !layering.lists(&property.name))
+            && own.iter().any(|property| {
+                !is_react_owned(property, layering.cx.checker_layers()) && !layering.lists(&property.name)
+            })
     }) else {
         let slots = vec![None; own.len()];
         return Ok((own, slots));
@@ -445,7 +462,7 @@ async fn leave_to_layers(
                 property.name.as_str(),
                 declared.parent.as_ref(),
                 declared.declarations.as_slice(),
-                is_react_declared(property),
+                is_react_owned(property, layering.cx.checker_layers()),
             )
         })
         .collect();

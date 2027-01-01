@@ -729,7 +729,10 @@ pub(crate) fn merge_answer(
         react_layers(entry, &semantic.react);
     }
     listed_props_leave_layers(entry, true);
-    crate::relevance::narrow(entry);
+    match cx.checker_layers() {
+        true => crate::relevance::narrow_by_every_declaration(entry),
+        false => crate::relevance::narrow(entry),
+    }
     MergedAnswer { props, structural_left }
 }
 
