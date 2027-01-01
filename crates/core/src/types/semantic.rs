@@ -729,7 +729,9 @@ pub(crate) fn layer_checker_props<'a>(
     let of_entry = layer_notable(entry);
     let (layers, made) = checker_sources(
         &*entry,
-        props.iter().map(|prop| (prop.name.as_str(), prop.parent.as_ref(), prop.react_declared)),
+        props
+            .iter()
+            .map(|prop| (prop.name.as_str(), prop.parent.as_ref(), prop.declarations.as_slice(), prop.react_declared)),
         whole,
         cx,
     );
@@ -899,7 +901,15 @@ impl Layering {
     /// all is decided by its own filter first. `whole` is the answer's [`SemanticComponent::whole`]: only those sources
     /// can be left to a layer the answer adds, as in the merge.
     pub fn kept(&self, props: &[(&str, Option<&PropParent>, bool)], whole: &[PropParent]) -> Vec<bool> {
-        let (layers, made) = checker_sources(&self.facts, props.iter().copied(), whole, self.cx);
+        // The checker does not state the other declarations here, so a source only they name counts fewer members
+        // than in the merge: the merge collapses no less, and keeps no prop this leaves unconverted.
+        let others: &[PropParent] = &[];
+        let (layers, made) = checker_sources(
+            &self.facts,
+            props.iter().map(|(name, parent, react_declared)| (*name, *parent, others, *react_declared)),
+            whole,
+            self.cx,
+        );
         let layered: Held<'_> = self
             .facts
             .members
@@ -954,23 +964,28 @@ impl Structural for LayerFacts {
 }
 
 /// The layers a checker's answer adds to `structural`'s, and the notable props they hold, to move to
-/// `notableInherited` ([`layer_checker_props`]'s second rule). `props` are the answer's, by name, `parent` and whether
-/// `@types/react` declares it, in its order. Only a source in `whole` can become a layer (the second rule).
+/// `notableInherited` ([`layer_checker_props`]'s second rule). `props` are the answer's, by name, `parent`, the
+/// interfaces of its other declarations and whether `@types/react` declares it, in its order. Only a source in `whole`
+/// can become a layer (the second rule).
 fn checker_sources<'p>(
     structural: &impl Structural,
-    props: impl Iterator<Item = (&'p str, Option<&'p PropParent>, bool)>,
+    props: impl Iterator<Item = (&'p str, Option<&'p PropParent>, &'p [PropParent], bool)>,
     whole: &[PropParent],
     cx: CollapseContext,
 ) -> (Vec<InheritedLayer>, Vec<(String, PropParent)>) {
-    // Each source the answer names (a prop's `parent` is an interface), in the order it first names it, with the
-    // members of it that reach the component, each once.
+    // Each source the answer names (a prop's `parent` or another declaration's interface), in the order it first names
+    // it, with the members of it that reach the component, each once: a member another source declares first reaches
+    // too (Chakra's `Conditions` shares names with `SystemProperties`), as the structural resolver counts it.
     let mut sources: Vec<(&'p PropParent, Vec<String>)> = Vec::new();
-    for (name, parent, react_declared) in props {
+    for (name, parent, declarations, react_declared) in props {
         let Some(parent) = parent.filter(|_| !react_declared) else { continue };
-        match sources.iter_mut().find(|(source, _)| *source == parent) {
-            Some((_, names)) if !names.iter().any(|member| member == name) => names.push(name.to_string()),
-            Some(_) => {}
-            None => sources.push((parent, vec![name.to_string()])),
+        let others = declarations.iter().filter(|source| *source != parent);
+        for source in std::iter::once(parent).chain(others) {
+            match sources.iter_mut().find(|(seen, _)| *seen == source) {
+                Some((_, names)) if !names.iter().any(|member| member == name) => names.push(name.to_string()),
+                Some(_) => {}
+                None => sources.push((source, vec![name.to_string()])),
+            }
         }
     }
     let notable_names = crate::react_types::notable_html_attrs("");
