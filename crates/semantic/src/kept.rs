@@ -33,7 +33,7 @@ use crate::SemanticRequest;
 pub(crate) const FILE: &str = "checker-answers.msgpack";
 
 /// Bump when the file's layout changes in a way the fingerprint would not show.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 /// The largest kept answer read back: `gate-large`'s is about 10 MB.
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
@@ -1098,7 +1098,7 @@ mod tests {
         let mut mutated = a.clone();
         mutated.targets[0].layering = Some(Layering {
             facts: LayerFacts::default(),
-            cx: CollapseContext { mode: CollapseInheritedProps::All, generated_keys: false },
+            cx: CollapseContext { mode: CollapseInheritedProps::All, generated_keys: false, undecided: false },
         });
         assert_ne!(base, request_key(&mutated));
     }

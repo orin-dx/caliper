@@ -174,7 +174,14 @@ fn apply_semantic_backend(
 ) {
     let Some((project_root, tsconfig)) = semantic_setup(options) else {
         let outcome = caliper_docgen_core::types::semantic::SemanticOutcome::unavailable("no project directory");
-        caliper_docgen_core::types::semantic::merge_semantic(output, outcome);
+        // With the run's context, so that what the structural pass kept for the checker (`keeps_undecided`) is settled.
+        let cx = caliper_docgen_core::types::options::CollapseContext::of(options);
+        caliper_docgen_core::types::semantic::merge_semantic_in(
+            output,
+            outcome,
+            caliper_docgen_core::types::semantic::ResolverFacts::Used,
+            cx,
+        );
         return;
     };
     let cx = caliper_docgen_core::types::options::CollapseContext::of(options);

@@ -60,6 +60,11 @@ pub fn push_known_opaque_diagnostic(
     });
 }
 
+/// Whether `name` is a style library's alias of `ComponentPropsWithoutRef` (`HTMLChakraProps<'button'>`).
+pub(crate) fn is_html_alias(name: &str) -> bool {
+    matches!(name, "HTMLChakraProps" | "HTMLArkProps" | "HTMLStyledProps")
+}
+
 /// Attempt to resolve a named generic type as a known pattern.
 ///
 /// Called by the resolver when it encounters a type like `SxProps<Theme>`
@@ -96,7 +101,7 @@ pub fn resolve_known(
 
         // ── Chakra / Ark / Styled System ────────────────────────────────────
         // HTMLChakraProps<'button'> → same as ComponentPropsWithoutRef<'button'>
-        "HTMLChakraProps" | "HTMLArkProps" | "HTMLStyledProps" => html_attrs_from_first_arg(args),
+        name if is_html_alias(name) => html_attrs_from_first_arg(args),
 
         // ── React standard ───────────────────────────────────────────────────
         "PropsWithChildren" => props_with_children(args),

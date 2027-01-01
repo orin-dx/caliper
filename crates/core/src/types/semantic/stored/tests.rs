@@ -133,6 +133,7 @@ fn an_outcome_reads_back_equal_with_its_props_shared_as_they_were() {
                         file_name: "/p/node_modules/@types/react/index.d.ts".into(),
                         html_element: "div".into(),
                         omitted: vec!["color".into(), "translate".into()],
+                        without_ref: true,
                     }],
                     names: vec!["id".into(), "title".into()],
                 },

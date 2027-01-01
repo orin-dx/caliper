@@ -1161,9 +1161,9 @@ impl Converter {
         for key in members {
             if key.flags & flag::STRING_LITERAL != 0
                 && let Some(text) = key.value.as_ref().and_then(|value| value.as_str())
-                // React's own `Omit<Props, 'ref'>` (`PropsWithoutRef`) is no key the props type's author removed: the layer's
-                // type name says whether it takes `ref`, and `key` is no attribute of an element.
-                && !matches!(text, "ref" | "key")
+                // `key` is no attribute of an element. `ref` is kept: React's `PropsWithoutRef` removes it, and the layer
+                // says so (`ReactLayerFact::without_ref`) rather than by its omitted keys.
+                && text != "key"
                 && !all.iter().any(|seen| seen == text)
             {
                 all.push(text.to_string());

@@ -183,8 +183,12 @@ pub struct ReactLayerFact {
     pub file_name: String,
     /// The element whose attributes it is (`div`).
     pub html_element: String,
-    /// The keys of the `Omit`s the type is under, each once, in the order they name them.
+    /// The keys of the `Omit`s the type is under, each once, in the order they name them. Not `ref`: see `without_ref`.
     pub omitted: Vec<String>,
+    /// The type is under React's `PropsWithoutRef` (an `Omit` of `ref`), as `ComponentPropsWithoutRef<'div'>` and a
+    /// library's `HTMLChakraProps<'div'>` are, which the checker's own name for the type (`DetailedHTMLProps`) does
+    /// not say.
+    pub without_ref: bool,
 }
 
 /// A component the backend left to the structural result, and why.
@@ -713,10 +717,15 @@ pub(crate) fn merge_answer(
     MergedAnswer { props, structural_left }
 }
 
+/// The name of the type a layer under `PropsWithoutRef` has in a run that loads the dependencies: a library's alias
+/// (`HTMLChakraProps`) is read down to the React type it is declared as.
+const WITHOUT_REF: &str = "ComponentPropsWithoutRef";
+
 /// Lays out `entry`'s React layers from what the checker says of the props type ([`ReactFacts`]), where the structural
 /// answer read React's declarations only for the forms it can follow and named a library's alias of the rest. A layer
-/// the entry has for the same element keeps its name and file and takes the keys the props type omits; one it has not
-/// is added, named as the checker names the type. The names the element layer holds are every `@types/react` property
+/// the entry has for the same element keeps its name (a library's alias of `ComponentPropsWithoutRef` takes that name,
+/// as reading the library's declaration gives it) and file and takes the keys the props type omits; one it has not is
+/// added, named as the checker names the type (`ComponentPropsWithoutRef` under `PropsWithoutRef`). The names the element layer holds are every `@types/react` property
 /// of the props type, in name order (the listing takes out those it lists, [`listed_props_leave_layers`]): that is so
 /// when the props type names one element layer, which alone they can belong to. With several, each keeps the members the
 /// structural answer gave it.
@@ -739,15 +748,19 @@ fn react_layers(entry: &mut ComponentEntry, react: &ReactFacts) {
         match entry.inheritance.iter_mut().find(|layer| layer.html_element.as_deref() == Some(&*fact.html_element)) {
             Some(layer) => {
                 layer.omitted.clone_from(&fact.omitted);
+                if fact.without_ref && crate::known::is_html_alias(&layer.type_name) {
+                    layer.type_name = WITHOUT_REF.to_string();
+                }
                 if alone {
                     layer.members = held(&layer.type_name);
                     layer.total_props = u32::try_from(layer.members.len()).unwrap_or(u32::MAX);
                 }
             }
             None => {
-                let members = held(&fact.type_name);
+                let type_name = if fact.without_ref { WITHOUT_REF.to_string() } else { fact.type_name.clone() };
+                let members = held(&type_name);
                 entry.inheritance.push(InheritedLayer {
-                    type_name: fact.type_name.clone(),
+                    type_name,
                     file_name: fact.file_name.clone(),
                     omitted: fact.omitted.clone(),
                     html_element: Some(fact.html_element.clone()),
@@ -1575,6 +1588,13 @@ pub fn merge_semantic_in(
             .iter()
             .filter_map(|semantic| Some((output.components.get(&semantic.key)?, semantic.props.as_slice()))),
     );
+    // What the run kept for the checker to answer ([`crate::pipeline::keeps_undecided`]), before its answer is merged.
+    let undecided: Vec<String> = match cx.settles_aliases() {
+        true => {
+            output.components.iter().filter(|(_, entry)| nothing_to_show(entry)).map(|(key, _)| key.clone()).collect()
+        }
+        false => Vec::new(),
+    };
     let mut merged_keys = Vec::new();
     let (mut unread_keys, mut unread_props) = (Vec::new(), 0);
     let mut scratch = MergeScratch::default();
@@ -1587,6 +1607,12 @@ pub fn merge_semantic_in(
             unread_keys.push(semantic.key.clone());
         }
         merged_keys.push(semantic.key);
+    }
+    let mut diagnostics = diagnostics;
+    if !undecided.is_empty() {
+        let gone = settle_aliases(output, &undecided);
+        merged_keys.retain(|key| !gone.contains(key));
+        forget_keys(&mut diagnostics, &gone);
     }
     // The whole-project merge drops every structural prop the checker did not return, so none is left over.
     let answered: Vec<Superseding<'_>> =
@@ -1626,6 +1652,61 @@ pub fn merge_semantic_in(
         diagnostic.affects = keys;
         output.diagnostics.push(diagnostic);
     }
+}
+
+/// Whether `entry` is an imported-member alias or a factory's result with no props and no layer: a component whose
+/// package the structural pass cannot read has nothing to document, and a run publishes it only once the checker
+/// has given it props ([`settle_aliases`]).
+pub(crate) fn nothing_to_show(entry: &ComponentEntry) -> bool {
+    matches!(
+        entry.detected_by,
+        crate::types::collected::DetectionRule::ImportedMemberAlias
+            | crate::types::collected::DetectionRule::FactoryResult
+    ) && entry.props.is_empty()
+        && entry.inheritance.is_empty()
+}
+
+/// Removes from `output` the `undecided` components the run kept for the checker and it left with nothing to show, as
+/// the structural pass does for the ones it reads nothing of ([`crate::pipeline::keeps_undecided`]), and those that
+/// name another component the project declares (`export const Alert = InternalAlert`, which is that component and not
+/// a second one, though the checker gives it the same props). Returns the keys it removed.
+fn settle_aliases(output: &mut ExtractionOutput, undecided: &[String]) -> Vec<String> {
+    let declared: Vec<&str> = output
+        .components
+        .iter()
+        .filter(|(key, _)| !undecided.contains(key))
+        .map(|(_, entry)| entry.display_name.as_str())
+        .collect();
+    let gone: Vec<String> = undecided
+        .iter()
+        .filter(|key| {
+            output
+                .components
+                .get(*key)
+                .is_some_and(|entry| nothing_to_show(entry) || declared.contains(&entry.display_name.as_str()))
+        })
+        .cloned()
+        .collect();
+    for key in &gone {
+        output.components.remove(key);
+    }
+    if !gone.is_empty() {
+        output.stats.components_extracted = u32::try_from(output.components.len()).unwrap_or(u32::MAX);
+        forget_keys(&mut output.diagnostics, &gone);
+    }
+    gone
+}
+
+/// Takes the components `gone` out of what `diagnostics` affect, and drops a diagnostic that was about them alone.
+fn forget_keys(diagnostics: &mut Vec<Diagnostic>, gone: &[String]) {
+    if gone.is_empty() {
+        return;
+    }
+    diagnostics.retain_mut(|diagnostic| {
+        let before = diagnostic.affects.len();
+        diagnostic.affects.retain(|key| !gone.contains(key));
+        before == 0 || !diagnostic.affects.is_empty()
+    });
 }
 
 #[cfg(test)]

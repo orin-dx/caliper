@@ -940,7 +940,7 @@ impl Revision {
     /// to no component (parse errors, unreadable files, library warnings) and the public enums, as a batch run reports
     /// them. A lazy revision publishes no components, so it is the batch output with those left out.
     fn with_run_wide_output(mut self, options: &PipelineOptions) -> Revision {
-        self.output = Arc::new(self.assemble(options, |_| None).0);
+        self.output = Arc::new(self.assemble(options, false, |_| None).0);
         self
     }
 

@@ -288,7 +288,8 @@ async fn react_facts(
             type_name: parent.name,
             file_name: parent.file_name,
             html_element,
-            omitted: omitted.to_vec(),
+            without_ref: omitted.iter().any(|key| key == "ref"),
+            omitted: omitted.iter().filter(|key| *key != "ref").cloned().collect(),
         })
         .collect();
     Ok(ReactFacts { layers, names })

@@ -1,4 +1,4 @@
-import type { HTMLAttributes, RefAttributes } from 'react'
+import type { HTMLAttributes, PropsWithoutRef, RefAttributes, RefObject } from 'react'
 
 interface DivProps<T> extends HTMLAttributes<HTMLDivElement> {
   value: T
@@ -49,5 +49,21 @@ export function Omitting(props: Omit<HTMLAttributes<HTMLDivElement>, 'id' | 'tit
 }
 
 export function Picking(props: Pick<HTMLAttributes<HTMLDivElement>, 'id'>) {
+  return null
+}
+
+interface RefDiv extends HTMLAttributes<HTMLDivElement> {
+  ref?: RefObject<HTMLDivElement>
+}
+
+export function Unreffed(props: PropsWithoutRef<RefDiv> & { size?: number }) {
+  return null
+}
+
+export function Reffed(props: RefDiv & { size?: number }) {
+  return null
+}
+
+export function OmittingOne(props: Omit<HTMLAttributes<HTMLDivElement>, 'id'> & { size?: number }) {
   return null
 }

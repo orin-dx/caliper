@@ -127,3 +127,45 @@ fn an_alias_of_a_memoized_component_has_the_props_of_the_component_it_wraps() {
     assert_eq!(fast.props.keys().collect::<Vec<_>>(), ["size"]);
     assert_eq!(fast.props["size"].description, "Pixels.");
 }
+
+#[test]
+fn a_run_that_loads_no_dependency_keeps_its_aliases_for_the_checker_only_where_it_merges_the_checkers_answer() {
+    use caliper_docgen_core::pipeline::{extract_with_early_roots, keeps_undecided};
+
+    let project = project();
+    let options = |load_dependencies: bool, thin_fallback: bool, checker: bool| PipelineOptions {
+        load_dependencies,
+        thin_fallback,
+        checker,
+        ..PipelineOptions {
+            src_dirs: vec![project.root.join("src")],
+            cache_dir: Some(project.root.join(".cache")),
+            html_attributes: HtmlAttributeMode::None,
+            ..Default::default()
+        }
+    };
+    let aliases = |output: &ExtractionOutput| -> Vec<String> {
+        output
+            .components
+            .iter()
+            .filter(|(_, entry)| entry.detected_by == DetectionRule::ImportedMemberAlias)
+            .map(|(_, entry)| entry.display_name.clone())
+            .collect()
+    };
+    // The packages are not read: without the checker the aliases have nothing to show and are not published.
+    assert_eq!(aliases(&extract(&options(false, false, true))), Vec::<String>::new());
+    // Where the caller merges the checker's answer (`extract_with_early_roots`), they wait for it, empty.
+    let thin = options(false, false, true);
+    assert!(keeps_undecided(&thin));
+    let output = extract_with_early_roots(&thin, |_| {});
+    // `Alert` is one of them: the checker is what tells it is the project's own `Alert`, and the merge drops it then.
+    assert_eq!(aliases(&output), ["Alert", "Fast", "Item", "Row"]);
+    assert!(output.components["Item"].props.is_empty() && output.components["Item"].inheritance.is_empty());
+    assert_eq!(output.stats.components_extracted, 5);
+    // Not when the run loads dependencies (the aliases have their props), has no checker, or is the thin fallback.
+    for (load, fallback, checker) in [(true, false, true), (false, false, false), (false, true, true)] {
+        assert!(!keeps_undecided(&options(load, fallback, checker)));
+    }
+    assert_eq!(aliases(&extract_with_early_roots(&options(true, false, true), |_| {})), ["Fast", "Item", "Row"]);
+    assert_eq!(aliases(&extract_with_early_roots(&options(false, false, false), |_| {})), Vec::<String>::new());
+}

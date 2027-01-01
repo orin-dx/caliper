@@ -54,8 +54,11 @@ fn an_instantiated_generic_interface_composes_what_its_generic_type_extends() {
             ("Direct", &names(&["HTMLAttributes"])),
             ("Mixed", &names(&["HTMLAttributes"])),
             ("Omitting", &names(&["HTMLAttributes"])),
+            ("OmittingOne", &names(&["HTMLAttributes"])),
             ("Picking", &names(&["HTMLAttributes"])),
             ("Plainly", &names(&["HTMLAttributes"])),
+            ("Reffed", &names(&["HTMLAttributes"])),
+            ("Unreffed", &names(&["HTMLAttributes"])),
         ])
     );
 
@@ -70,8 +73,11 @@ fn an_instantiated_generic_interface_composes_what_its_generic_type_extends() {
             ("Direct", &["HTMLAttributes".to_string()][..]),
             ("Mixed", &["HTMLAttributes".to_string()][..]),
             ("Omitting", &["HTMLAttributes".to_string()][..]),
+            ("OmittingOne", &["HTMLAttributes".to_string()][..]),
             ("Picking", &["HTMLAttributes".to_string()][..]),
             ("Plainly", &["HTMLAttributes".to_string()][..]),
+            ("Reffed", &["HTMLAttributes".to_string()][..]),
+            ("Unreffed", &["HTMLAttributes".to_string()][..]),
         ])
     );
 }
@@ -97,6 +103,7 @@ fn a_run_that_loads_no_dependency_gets_the_react_layers_of_the_props_type_from_t
     let layers: Vec<_> =
         direct.layers.iter().map(|l| (l.type_name.as_str(), l.html_element.as_str(), &l.omitted)).collect();
     assert_eq!(layers, vec![("HTMLAttributes", "div", &Vec::<String>::new())]);
+    assert!(!direct.layers[0].without_ref);
     assert!(direct.layers[0].file_name.ends_with("/@types/react/index.d.ts"), "{}", direct.layers[0].file_name);
     assert!(direct.names.iter().all(|name| name != "value"), "a prop the project declares is no React name");
 
@@ -108,6 +115,19 @@ fn a_run_that_loads_no_dependency_gets_the_react_layers_of_the_props_type_from_t
     assert_eq!(omitted, vec!["id".to_string(), "title".to_string()]);
     assert_eq!(omitting.names.len() + 2, direct.names.len());
     assert!(omitting.names.iter().all(|name| name != "id" && name != "title"));
+
+    // A single key (not a union) is one omitted key.
+    assert_eq!(react(&thin, "OmittingOne").layers[0].omitted, vec!["id".to_string()]);
+
+    // `PropsWithoutRef` (what `ComponentPropsWithoutRef` is) removes `ref`: the layer says so and names no omitted key.
+    let layer = |key: &str| {
+        let facts = react(&thin, key);
+        assert_eq!(facts.layers.len(), 1, "{key}");
+        let layer = &facts.layers[0];
+        (layer.type_name.clone(), layer.html_element.clone(), layer.omitted.clone(), layer.without_ref)
+    };
+    assert_eq!(layer("Unreffed"), ("HTMLAttributes".to_string(), "div".to_string(), Vec::new(), true));
+    assert_eq!(layer("Reffed"), ("HTMLAttributes".to_string(), "div".to_string(), Vec::new(), false));
 
     // A `Pick` selects members: the element's layer is not the props type's, and the name is the one picked.
     let picking = react(&thin, "Picking");

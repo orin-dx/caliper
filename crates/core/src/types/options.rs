@@ -119,15 +119,23 @@ pub struct CollapseContext {
     /// resolver keeps it. A run that loads dependencies keeps the listing the structural answer gives a component it
     /// reads nothing of, until the checker's layering replaces it (S7d PR 4).
     pub generated_keys: bool,
+    /// Whether the run kept an imported-member alias or factory result with nothing to show structurally for the
+    /// checker to answer ([`crate::pipeline::keeps_undecided`]): the merge drops the ones the checker leaves empty.
+    /// A run that loads no dependency and is not the thin fallback, which keeps the ones that name a callee.
+    pub undecided: bool,
 }
 
 impl CollapseContext {
     /// Collapses nothing the structural answer did not: what a merge whose caller gives no options uses.
-    pub const OFF: Self = Self { mode: CollapseInheritedProps::None, generated_keys: false };
+    pub const OFF: Self = Self { mode: CollapseInheritedProps::None, generated_keys: false, undecided: false };
 
     /// The run's choices.
     pub fn of(options: &PipelineOptions) -> Self {
-        Self { mode: options.collapse_inherited_props, generated_keys: !options.load_dependencies }
+        Self {
+            mode: options.collapse_inherited_props,
+            generated_keys: !options.load_dependencies,
+            undecided: !options.load_dependencies && !options.thin_fallback,
+        }
     }
 
     /// Whether a source only the checker read collapses: `reaching` of its members reach the component
@@ -148,6 +156,12 @@ impl CollapseContext {
     /// names a library's alias of them (`HTMLChakraProps`) rather than what it omits.
     pub fn checker_layers(self) -> bool {
         self.generated_keys
+    }
+
+    /// Whether the merge drops an imported-member alias or factory result that has nothing to show once the checker
+    /// has answered (`undecided`).
+    pub(crate) fn settles_aliases(self) -> bool {
+        self.undecided
     }
 
     /// Whether a source only the checker read, of which the props type copies its members as a generated key set
@@ -344,7 +358,7 @@ mod tests {
             (CollapseInheritedProps::Dependencies, [true, false, true]),
             (CollapseInheritedProps::All, [true, false, true]),
         ] {
-            let cx = CollapseContext { mode, generated_keys: true };
+            let cx = CollapseContext { mode, generated_keys: true, undecided: false };
             assert_eq!([dependency, react, project].map(|file| cx.collapses_generated(file)), expected, "{mode:?}");
         }
     }
