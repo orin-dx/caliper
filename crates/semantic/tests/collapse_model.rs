@@ -3,11 +3,13 @@
 //! whose components inherit sources of every origin (the project, a package loaded as a dependency or not loaded),
 //! size (each side of the 30-prop ambient and the 200-prop thresholds) and wrapper (none, `Omit`, `Pick`) is resolved
 //! by the structural lane alone and by the checker lane (the structural answer with the checker's merged over it).
-//! Both must give each component the same inheritance layers, and, wherever the structural lane can read the source,
-//! the same props. A fourth origin is a package source only the checker can see: a package component's props reached
-//! through `PropsOf<typeof Widget>` (an `infer` conditional, as `ComponentProps` is), which the structural lane does not follow; there the checker supplies the
-//! source's reaching members and the layers must be what the structural lane would give (the one decision,
-//! `CollapseInheritedProps::collapses`, asked with the members that reach the component, counted alike in both lanes).
+//! Both must give each component the same inheritance layers, except a package's the structural lane does not load,
+//! which the checker lays out as when it is loaded (a dependency's source is one by its path); and, wherever the
+//! structural lane can read the source, the same props. A fourth origin is a package source only the checker can see: a
+//! package component's props reached through `PropsOf<typeof Widget>` (an `infer` conditional, as `ComponentProps`
+//! is), which the structural lane does not follow; there the checker supplies the source's reaching members and the
+//! layers must be what the structural lane would give (the one decision, `CollapseInheritedProps::collapses`, asked
+//! with the members that reach the component, counted alike in both lanes).
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -138,6 +140,8 @@ fn shown_twice(output: &ExtractionOutput, lane: &str) -> Vec<String> {
 fn the_structural_and_the_checker_lane_give_the_same_layers_and_props() {
     let (_dir, root) = project();
     let mut checked = 0;
+    // The checker lane's output with dependencies loaded, by collapse and HTML mode: what it gives without them.
+    let mut loaded: Vec<((CollapseInheritedProps, HtmlAttributeMode), ExtractionOutput)> = Vec::new();
     for load_dependencies in [true, false] {
         for collapse in
             [CollapseInheritedProps::Dependencies, CollapseInheritedProps::All, CollapseInheritedProps::None]
@@ -174,7 +178,28 @@ fn the_structural_and_the_checker_lane_give_the_same_layers_and_props() {
                 for (name, _, _, package) in SOURCES {
                     for key in [format!("With{name}"), format!("Omit{name}"), format!("Pick{name}")] {
                         let case = format!("{key} load={load_dependencies} {collapse:?} {html_attributes:?}");
-                        assert_eq!(layers(&checker, &key), layers(&structural, &key), "layers of {case}");
+                        if load_dependencies || !package {
+                            assert_eq!(layers(&checker, &key), layers(&structural, &key), "layers of {case}");
+                        } else {
+                            // A package's source is a dependency's by its path: the checker lays it out as with
+                            // dependencies loaded. Compared are the package's layers, without the keys an `Omit` took,
+                            // which only the structural lane records; React's layers come from the structural lane.
+                            let with_loaded = loaded
+                                .iter()
+                                .find(|(modes, _)| *modes == (collapse, html_attributes))
+                                .map(|(_, output)| output)
+                                .expect("the loaded run comes first");
+                            let unomitted = |layers: Layers| -> BTreeSet<_> {
+                                let package = |file: &String| file.contains("/node_modules/pkg/");
+                                layers
+                                    .into_iter()
+                                    .filter(|(_, file, _, _)| package(file))
+                                    .map(|(name, file, total, _)| (name, file, total))
+                                    .collect()
+                            };
+                            let expected = unomitted(layers(with_loaded, &key));
+                            assert_eq!(unomitted(layers(&checker, &key)), expected, "layers of {case}");
+                        }
                         // A package type the structural lane does not load is read by the checker alone.
                         if load_dependencies || !package {
                             assert_eq!(props(&checker, &key), props(&structural, &key), "props of {case}");
@@ -191,7 +216,7 @@ fn the_structural_and_the_checker_lane_give_the_same_layers_and_props() {
                     let (_, _, count, _) = SOURCES.iter().find(|s| s.0 == *name).unwrap();
                     let ambient = name.ends_with("DOMEvents") || name.ends_with("DOMAttributes");
                     let threshold = if ambient { 30 } else { 200 };
-                    let collapses = load_dependencies && collapse != CollapseInheritedProps::None && *count > threshold;
+                    let collapses = collapse != CollapseInheritedProps::None && *count > threshold;
                     let pkg = root.join("node_modules/pkg/index.d.ts").to_string();
                     let expected: Layers = if collapses {
                         [(name.to_string(), pkg, u32::try_from(*count).unwrap(), Vec::new())].into()
@@ -210,6 +235,9 @@ fn the_structural_and_the_checker_lane_give_the_same_layers_and_props() {
                     assert!(listed.contains("w"), "{case}: {listed:?}");
                     assert_eq!(listed.len(), if collapses { 1 } else { count + 1 }, "props of {case}");
                     checked += 1;
+                }
+                if load_dependencies {
+                    loaded.push(((collapse, html_attributes), checker));
                 }
             }
         }
