@@ -50,6 +50,7 @@ struct StoredComponent {
     props: Vec<u32>,
     composes: Option<Vec<String>>,
     whole: Vec<(String, String)>,
+    generated: Vec<(String, String)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -195,6 +196,11 @@ impl SemanticOutcome {
                 props: held,
                 composes: component.composes.clone(),
                 whole: component.whole.iter().map(|source| (source.name.clone(), source.file_name.clone())).collect(),
+                generated: component
+                    .generated
+                    .iter()
+                    .map(|source| (source.name.clone(), source.file_name.clone()))
+                    .collect(),
             });
         }
         let stored = Stored {
@@ -238,6 +244,11 @@ impl SemanticOutcome {
                     composes: component.composes,
                     whole: component
                         .whole
+                        .into_iter()
+                        .map(|(name, file_name)| PropParent { name, file_name })
+                        .collect(),
+                    generated: component
+                        .generated
                         .into_iter()
                         .map(|(name, file_name)| PropParent { name, file_name })
                         .collect(),

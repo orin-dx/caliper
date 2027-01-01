@@ -850,8 +850,14 @@ async fn answer_file(
             other => other,
         };
         match answered {
-            Ok(Answer::Props(component::Props { props, composes, whole, diagnostic })) => {
-                outcome.components.push(SemanticComponent { key: target.key.clone(), props, composes, whole });
+            Ok(Answer::Props(component::Props { props, composes, whole, generated, diagnostic })) => {
+                outcome.components.push(SemanticComponent {
+                    key: target.key.clone(),
+                    props,
+                    composes,
+                    whole,
+                    generated,
+                });
                 outcome.diagnostics.extend(diagnostic);
             }
             Ok(Answer::Fallback(reason)) => outcome.fallbacks.push(fallback_of(target, &reason)),

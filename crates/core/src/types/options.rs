@@ -129,6 +129,14 @@ impl CollapseContext {
         let dependency = is_dependency_file(file);
         (dependency || !in_node_modules(file)) && self.mode.collapses(dependency, file, type_name, reaching)
     }
+
+    /// Whether a source only the checker read, of which the props type copies its members as a generated key set
+    /// (`SemanticComponent::generated`), collapses: under any mode but `none`, whatever its size, as relevance leaves a
+    /// generated member out of the listing in the structural answer. Never a file of `node_modules` that is not a
+    /// dependency's.
+    pub(crate) fn collapses_generated(self, file: &str) -> bool {
+        self.mode != CollapseInheritedProps::None && (is_dependency_file(file) || !in_node_modules(file))
+    }
 }
 
 /// Whether `file` is a dependency's: in `node_modules`, and neither React's types (`crate::origin::Origin::React`,
@@ -145,13 +153,40 @@ pub(crate) fn is_dependency_file(file: &str) -> bool {
 /// or a project source under [`CollapseInheritedProps::All`]. Storybook's react-component-meta hides a dependency
 /// source contributing more than this many props, whatever it contains; here an API source is hidden only past
 /// [`LARGE_API_SOURCE`].
-pub(crate) const COLLAPSE_THRESHOLD: usize = 30;
+pub const COLLAPSE_THRESHOLD: usize = 30;
 
 /// Any other source collapses past this many props by default: a dependency source that is not ambient by name, or a
 /// project source. It is a style system, not an API. Chakra v3's `SystemProperties` declares 705 and, listed, took a
 /// four-component app from 516 KB to 1.96 MB; the largest source that is an API in the pinned corpora and in apps on
 /// Chakra, Mantine and MUI declares 75 (`docs/measurement.md`, "Collapse by relevance").
-pub(crate) const LARGE_API_SOURCE: usize = 200;
+pub const LARGE_API_SOURCE: usize = 200;
+
+/// What the number and the sources of the keys a mapped type copies from interfaces (`keyof Conditions`) say of whether
+/// they are a generated set ([`generated_keys`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeneratedKeys {
+    /// Too few to be generated: a recipe's few variant keys.
+    No,
+    /// Generated, by their number or because React's own declare them.
+    Yes,
+    /// Generated only when they are a table: every member required and of one declared type (Chakra's `Conditions`, 130
+    /// selectors each `string`). A props interface of the same size is the component's API, whose members are optional
+    /// or typed apart.
+    IfTable,
+}
+
+/// Whether `copied` keys of interfaces, past [`COLLAPSE_THRESHOLD`], are a generated set, by the nature of the key
+/// interfaces and never by their names. `ambient` says every interface is an ambient source's (`Origin::is_ambient`). The
+/// one owner of the rule: the structural resolver and the checker's answer (`SemanticComponent::generated`) both ask it.
+pub fn generated_keys(copied: usize, ambient: bool) -> GeneratedKeys {
+    if copied <= COLLAPSE_THRESHOLD {
+        GeneratedKeys::No
+    } else if copied > LARGE_API_SOURCE || ambient {
+        GeneratedKeys::Yes
+    } else {
+        GeneratedKeys::IfTable
+    }
+}
 
 /// Whether `path` is inside a `node_modules` directory.
 pub(crate) fn in_node_modules(path: &str) -> bool {

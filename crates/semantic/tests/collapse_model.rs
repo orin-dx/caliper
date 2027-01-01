@@ -616,6 +616,57 @@ fn a_checker_only_source_collapses_only_where_it_is_proven_to_reach_whole() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A mapped type over the keys of an interface of 130 members, past the 30 an ambient source collapses at and under the
+/// 200 any other does, copies a generated key set when they are a table (every member required, of one declared type:
+/// Chakra's `Conditions`); the structural pass marks the props `copied_from_large_keys` and relevance leaves them out
+/// of the listing. The checker's answer says the same (`SemanticComponent::generated`), so the source collapses in its
+/// lane. The same 130 members of an API (optional, or typed apart) copied alike, or reached by `extends`, are listed.
+#[test]
+fn a_mapped_type_over_a_generated_key_table_collapses_in_the_checker_lane_and_an_api_of_its_size_is_listed() {
+    let table = |prefix: &str, optional: &str, typed_apart: bool| -> String {
+        (0..130)
+            .map(|i| {
+                format!("{prefix}{i}{optional}: {}; ", if typed_apart && i % 2 == 1 { "number" } else { "string" })
+            })
+            .collect()
+    };
+    let package = format!(
+        "export interface Conditions {{ {} }}\nexport interface Api {{ {} }}\nexport interface Typed {{ {} }}\n\
+         export declare function WidgetConditions(props: Conditions): null;\n\
+         export declare function WidgetApi(props: Api): null;\n\
+         export declare function WidgetTyped(props: Typed): null;\n",
+        table("c", "", false),
+        table("a", "?", false),
+        table("t", "", true),
+    );
+    let text = "import { WidgetConditions, WidgetApi, WidgetTyped } from 'pkg';\n\
+         type PropsOf<T> = T extends (props: infer P) => unknown ? P : never;\n\
+         type SeenConditions = PropsOf<typeof WidgetConditions>;\n\
+         type SeenApi = PropsOf<typeof WidgetApi>;\n\
+         type SeenTyped = PropsOf<typeof WidgetTyped>;\n\
+         type Opt<T> = { [K in keyof T]?: T[K] };\n\
+         export function OnlyConditionsMapped(props: Opt<SeenConditions>) { return null; }\n\
+         export function OnlyConditionsDirect(props: SeenConditions) { return null; }\n\
+         export function OnlyApiMapped(props: Opt<SeenApi>) { return null; }\n\
+         export function OnlyTypedMapped(props: Opt<SeenTyped>) { return null; }\n"
+        .to_string();
+    let (_dir, _structural, checker) = both_lanes(&package, &[("Components.tsx", text)]);
+    let ends = |key: &str, source: &str, prefix: &str| {
+        let entry = &checker.components[key];
+        let layers: Vec<(String, u32)> = entry
+            .inheritance
+            .iter()
+            .filter(|layer| layer.type_name == source)
+            .map(|layer| (layer.type_name.clone(), layer.total_props))
+            .collect();
+        (layers, entry.props.keys().filter(|prop| prop.starts_with(prefix)).count())
+    };
+    assert_eq!(ends("OnlyConditionsMapped", "Conditions", "c"), (vec![("Conditions".to_string(), 130)], 0));
+    assert_eq!(ends("OnlyConditionsDirect", "Conditions", "c"), (vec![], 130));
+    assert_eq!(ends("OnlyApiMapped", "Api", "a"), (vec![], 130));
+    assert_eq!(ends("OnlyTypedMapped", "Typed", "t"), (vec![], 130));
+}
+
 /// The red team's repros of change 267 (`redteam-collapse.md`), in both lanes:
 /// - D1: a prop a project file declares is the component's own, never React's, so an own prop of a React name beside an
 ///   element layer is kept (`OwnOverReact`, `KeyRef`); a dependency's redeclaration of a React name stays React's, left

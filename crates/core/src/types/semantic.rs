@@ -147,6 +147,13 @@ pub struct SemanticComponent {
     /// not here. A source the structural answer does not read collapses only when it is here (`layer_checker_props`):
     /// not proven, it is listed.
     pub whole: Vec<PropParent>,
+    /// The interfaces whose members a mapped type in the props type copies as a generated key set, each as a prop's
+    /// `parent` names it: the keys of interfaces past [`COLLAPSE_THRESHOLD`](crate::types::options::COLLAPSE_THRESHOLD)
+    /// that are generated themselves or a table ([`generated_keys`](crate::types::options::generated_keys)), the fact the
+    /// structural pass reads as `copied_from_large_keys`. A source of them the props type reaches whole collapses in the
+    /// merge whatever its size, as relevance leaves a generated member out of the listing (Chakra's `Conditions`, 130
+    /// members under the 200 a style system collapses at).
+    pub generated: Vec<PropParent>,
 }
 
 /// A component the backend left to the structural result, and why.
@@ -647,7 +654,7 @@ pub(crate) fn merge_answer(
         }
     };
     // The props of a collapsed source are its layer's, not listed again.
-    let (own, notable) = layer_checker_props(entry, own, &semantic.whole, cx);
+    let (own, notable) = layer_checker_props(entry, own, (&semantic.whole, &semantic.generated), cx);
     let structural_left = opaque.iter().any(|name| !own.iter().any(|answered| answered.name == *name));
     let read_here;
     let local = syntax.is_none();
@@ -722,7 +729,7 @@ pub(crate) fn listed_props_leave_layers(entry: &mut ComponentEntry, merged: bool
 pub(crate) fn layer_checker_props<'a>(
     entry: &mut ComponentEntry,
     props: Vec<&'a Arc<SemanticProp>>,
-    whole: &[PropParent],
+    sources: (&[PropParent], &[PropParent]),
     cx: CollapseContext,
 ) -> (Vec<&'a Arc<SemanticProp>>, Vec<(String, PropParent)>) {
     // The notable members of the layers the entry has (rule 1), then those of the layers made here (rule 2).
@@ -732,7 +739,7 @@ pub(crate) fn layer_checker_props<'a>(
         props
             .iter()
             .map(|prop| (prop.name.as_str(), prop.parent.as_ref(), prop.declarations.as_slice(), prop.react_declared)),
-        whole,
+        sources,
         cx,
     );
     entry.inheritance.extend(layers);
@@ -898,16 +905,16 @@ impl Layering {
     /// For each prop of a checker's answer, by name, `parent` and whether `@types/react` declares it, in the answer's
     /// order: whether the merge (`layer_checker_props`) keeps it. The same decision from the same inputs, read from the
     /// [`LayerFacts`] instead of the entry. An `@types/react` prop is always reported kept: whether the merge sees it at
-    /// all is decided by its own filter first. `whole` is the answer's [`SemanticComponent::whole`]: only those sources
-    /// can be left to a layer the answer adds, as in the merge.
-    pub fn kept(&self, props: &[(&str, Option<&PropParent>, bool)], whole: &[PropParent]) -> Vec<bool> {
-        // The checker does not state the other declarations here, so a source only they name counts fewer members
-        // than in the merge: the merge collapses no less, and keeps no prop this leaves unconverted.
-        let others: &[PropParent] = &[];
+    /// all is decided by its own filter first. `sources` are the answer's [`SemanticComponent::whole`] and
+    /// [`SemanticComponent::generated`]: only a source in `whole` can be left to a layer the answer adds, as in the
+    /// merge, which counts its members over every declaration too (the other interfaces of a prop's `declarations`).
+    pub fn kept(&self, props: &[KeptProp<'_>], sources: (&[PropParent], &[PropParent])) -> Vec<bool> {
         let (layers, made) = checker_sources(
             &self.facts,
-            props.iter().map(|(name, parent, react_declared)| (*name, *parent, others, *react_declared)),
-            whole,
+            props
+                .iter()
+                .map(|(name, parent, declarations, react_declared)| (*name, *parent, *declarations, *react_declared)),
+            sources,
             self.cx,
         );
         let layered: Held<'_> = self
@@ -923,13 +930,17 @@ impl Layering {
             .collect();
         props
             .iter()
-            .map(|(name, parent, react_declared)| {
+            .map(|(name, parent, _, react_declared)| {
                 *react_declared
                     || keeps(name, *parent, (&self.facts.notable, &made), self.facts.listed.contains(*name), &layered)
             })
             .collect()
     }
 }
+
+/// A checker's prop as [`Layering::kept`] is asked about it: its name, its `parent`, the interfaces of its other
+/// declarations, and whether `@types/react` declares it.
+pub type KeptProp<'a> = (&'a str, Option<&'a PropParent>, &'a [PropParent], bool);
 
 /// The type a checker's prop has when the checker did not convert it, because the merge leaves it to a collapsed layer
 /// ([`Layering::kept`]): its name and `parent` are all a layer reads. It is never merged as a prop's type.
@@ -970,7 +981,7 @@ impl Structural for LayerFacts {
 fn checker_sources<'p>(
     structural: &impl Structural,
     props: impl Iterator<Item = (&'p str, Option<&'p PropParent>, &'p [PropParent], bool)>,
-    whole: &[PropParent],
+    (whole, generated): (&[PropParent], &[PropParent]),
     cx: CollapseContext,
 ) -> (Vec<InheritedLayer>, Vec<(String, PropParent)>) {
     // Each source the answer names (a prop's `parent` or another declaration's interface), in the order it first names
@@ -996,7 +1007,8 @@ fn checker_sources<'p>(
         // type reaches it whole. Not proven (a selection on the way, or nothing said), it is listed.
         if structural.reads(source)
             || !whole.contains(source)
-            || !cx.collapses(&source.file_name, &source.name, members.len())
+            || !(cx.collapses(&source.file_name, &source.name, members.len())
+                || generated.contains(source) && cx.collapses_generated(&source.file_name))
         {
             continue;
         }
