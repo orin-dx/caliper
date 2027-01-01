@@ -13,7 +13,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
-use super::{ReactFacts, SemanticComponent, SemanticFallback, SemanticOutcome, SemanticProp};
+use super::{ReactFacts, SemanticComponent, SemanticFallback, SemanticOutcome, SemanticProp, SourceOmits};
 use crate::types::diagnostic::Diagnostic;
 use crate::types::output::{
     BigIntValue, CallSignature, EnumMemberValue, FunctionParam, ObjectField, OpaqueDetail, OpaqueReason, PropParent,
@@ -51,6 +51,7 @@ struct StoredComponent {
     composes: Option<Vec<String>>,
     whole: Vec<(String, String)>,
     generated: Vec<(String, String)>,
+    omits: Vec<((String, String), Vec<String>)>,
     react: ReactFacts,
 }
 
@@ -202,6 +203,11 @@ impl SemanticOutcome {
                     .iter()
                     .map(|source| (source.name.clone(), source.file_name.clone()))
                     .collect(),
+                omits: component
+                    .omits
+                    .iter()
+                    .map(|omits| ((omits.source.name.clone(), omits.source.file_name.clone()), omits.keys.clone()))
+                    .collect(),
                 react: component.react.clone(),
             });
         }
@@ -253,6 +259,11 @@ impl SemanticOutcome {
                         .generated
                         .into_iter()
                         .map(|(name, file_name)| PropParent { name, file_name })
+                        .collect(),
+                    omits: component
+                        .omits
+                        .into_iter()
+                        .map(|((name, file_name), keys)| SourceOmits { source: PropParent { name, file_name }, keys })
                         .collect(),
                     react: component.react,
                 })

@@ -27,6 +27,7 @@ pub fn semantic_component(key: &str, props: Vec<Arc<SemanticProp>>) -> SemanticC
         composes: Some(Vec::new()),
         whole: Vec::new(),
         generated: Vec::new(),
+        omits: Vec::new(),
         react: Default::default(),
     }
 }

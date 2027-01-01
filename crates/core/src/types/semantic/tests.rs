@@ -78,6 +78,7 @@ fn button(props: Vec<Arc<SemanticProp>>) -> SemanticComponent {
         composes: Some(Vec::new()),
         whole,
         generated: Vec::new(),
+        omits: Vec::new(),
         react: Default::default(),
     }
 }
@@ -558,6 +559,7 @@ fn merged_props_that_come_out_equal_are_one_allocation() {
         composes: Some(Vec::new()),
         whole: Vec::new(),
         generated: Vec::new(),
+        omits: Vec::new(),
         react: Default::default(),
     };
     let tone_on_button = button(vec![semantic_prop("tone", "", true)]);
@@ -583,6 +585,7 @@ fn an_answer_merges_into_the_entry_its_key_names_not_the_first_with_the_same_fil
         composes: Some(Vec::new()),
         whole: Vec::new(),
         generated: Vec::new(),
+        omits: Vec::new(),
         react: Default::default(),
     };
     let fallback = SemanticFallback { key: "Card".to_string(), reason: "why".to_string(), transient: false };
@@ -674,6 +677,7 @@ fn one_checker_prop_over_different_structural_props_merges_into_each_its_own() {
         composes: None,
         whole: Vec::new(),
         generated: Vec::new(),
+        omits: Vec::new(),
         react: Default::default(),
     };
     let outcome = SemanticOutcome {
@@ -992,9 +996,9 @@ fn following_the_layers_twice_gives_the_same_props_and_layers() {
     let mut props = vec![semantic_prop("label", "", false)];
     props.extend(from_source("on", 31, "GlobalDOMEvents", DOM));
     let whole = [PropParent { name: "GlobalDOMEvents".to_string(), file_name: DOM.to_string() }];
-    let (once, _) = layer_checker_props(entry, props.iter().collect(), (&whole, &[]), LOADED);
+    let (once, _) = layer_checker_props(entry, props.iter().collect(), (&whole, &[]), &[], LOADED);
     let layers = entry.inheritance.clone();
-    let (twice, _) = layer_checker_props(entry, once.clone(), (&whole, &[]), LOADED);
+    let (twice, _) = layer_checker_props(entry, once.clone(), (&whole, &[]), &[], LOADED);
     assert_eq!(once, twice);
     assert_eq!(entry.inheritance, layers);
     assert_eq!(once.iter().map(|prop| prop.name.as_str()).collect::<Vec<_>>(), ["label"]);
@@ -1442,4 +1446,42 @@ fn a_run_that_did_not_keep_them_for_the_checker_leaves_every_component_in_place(
             ["Button", "Card", "Card (/src/index.tsx)", "Hidden", "Made", "Quiet"]
         );
     }
+}
+
+#[test]
+fn a_layer_the_answer_adds_for_a_source_of_the_project_records_the_keys_omitted_on_the_way_to_it() {
+    // The structural resolver records the keys of the `Omit`s around a source in the layer it makes (`SystemProperties`
+    // of Chakra's own source: `asChild`, `variant`); the answer's props cannot say them, so the answer does
+    // (`SemanticComponent::omits`). Only a source of the project's own, as the structural resolver reads those in every
+    // run; a generated key set's layer has none, and a run that loads dependencies keeps the layers it had.
+    let project = PropParent { name: "Styles".to_string(), file_name: "/p/src/styles.ts".to_string() };
+    let dependency =
+        PropParent { name: "Styles".to_string(), file_name: "/p/node_modules/lib/dist/styles.d.ts".to_string() };
+    let run = |source: &PropParent, generated: bool, cx: CollapseContext| {
+        let mut out = output();
+        let mut props = vec![semantic_prop("label", "", false)];
+        props.extend(from_source("s", 240, &source.name, &source.file_name));
+        let component = SemanticComponent {
+            whole: vec![source.clone()],
+            generated: if generated { vec![source.clone()] } else { Vec::new() },
+            omits: vec![SourceOmits {
+                source: source.clone(),
+                keys: vec!["asChild".to_string(), "variant".to_string()],
+            }],
+            ..button(props)
+        };
+        let outcome = SemanticOutcome { components: vec![component], ..Default::default() };
+        merge_semantic_in(&mut out, outcome, ResolverFacts::Used, cx);
+        let entry = out.components.remove("Button").unwrap();
+        entry
+            .inheritance
+            .iter()
+            .map(|layer| (layer.file_name.clone(), layer.total_props, layer.omitted.clone()))
+            .collect::<Vec<_>>()
+    };
+    let keys = vec!["asChild".to_string(), "variant".to_string()];
+    assert_eq!(run(&project, false, THIN), vec![(project.file_name.clone(), 240, keys)]);
+    assert_eq!(run(&dependency, false, THIN), vec![(dependency.file_name.clone(), 240, Vec::new())]);
+    assert_eq!(run(&project, true, THIN), vec![(project.file_name.clone(), 240, Vec::new())]);
+    assert_eq!(run(&project, false, LOADED), vec![(project.file_name.clone(), 240, Vec::new())]);
 }

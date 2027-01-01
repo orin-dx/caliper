@@ -228,13 +228,14 @@ async fn answer_layered(
             }
         };
         match read {
-            Ok(component::Props { props, composes, whole, generated, react, diagnostic }) => {
+            Ok(component::Props { props, composes, whole, generated, omits, react, diagnostic }) => {
                 outcome.components.push(SemanticComponent {
                     key: target.key.clone(),
                     props,
                     composes,
                     whole,
                     generated,
+                    omits,
                     react,
                 });
                 outcome.diagnostics.extend(diagnostic);

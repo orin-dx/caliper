@@ -264,6 +264,8 @@ pub(crate) struct Composed {
     pub(crate) whole: Vec<(String, String)>,
     /// The interfaces a mapped type in it copies as a generated key set.
     pub(crate) generated: Vec<(String, String)>,
+    /// For each of `whole` with any, the keys the `Omit`s on the way to it remove ([`Converter::with_keys`]).
+    pub(crate) omits: Vec<(String, String, Arc<[String]>)>,
     /// Each element attribute type it keeps every member of, as (name, file, element, omitted keys).
     pub(crate) react: Vec<(String, String, String, Arc<[String]>)>,
 }
@@ -1054,6 +1056,7 @@ impl Converter {
         let mut names: Vec<String> = Vec::new();
         let mut react: Vec<(String, String, String, Arc<[String]>)> = Vec::new();
         let mut reached: Vec<(String, String)> = Vec::new();
+        let mut omits: Vec<(String, String, Arc<[String]>)> = Vec::new();
         let mut generated: Vec<(String, String)> = Vec::new();
         let mut selected: Vec<(String, String)> = Vec::new();
         let mut known = true;
@@ -1114,6 +1117,9 @@ impl Converter {
                 let into = if whole { &mut reached } else { &mut selected };
                 let key = (source.name, source.file);
                 if !into.contains(&key) {
+                    if whole && !omitted.is_empty() {
+                        omits.push((key.0.clone(), key.1.clone(), omitted.clone()));
+                    }
                     into.push(key);
                 }
             }
@@ -1151,12 +1157,17 @@ impl Converter {
             pending.extend(parts.into_iter().rev().map(|part| (part, whole, below_react, omitted.clone())));
         }
         reached.retain(|source| !selected.contains(source));
-        Ok(Composed { names: known.then_some(names), whole: reached, generated, react })
+        omits.retain(|(name, file, _)| {
+            reached.iter().any(|(reached_name, reached_file)| reached_name == name && reached_file == file)
+        });
+        Ok(Composed { names: known.then_some(names), whole: reached, generated, omits, react })
     }
 
-    /// `omitted` and the string literals of `keys` (the second argument of an `Omit`, a union of them), each once.
+    /// The string literals of `keys` (the second argument of an `Omit`, a union of them), each once, then `omitted`,
+    /// the keys of the `Omit`s this one is inside, without those. The walk meets the outer `Omit` first and the structural
+    /// resolver records the keys of an `Omit` in the layers of the type it wraps, so the inner one's come first there.
     async fn with_keys(&self, omitted: Arc<[String]>, keys: &TypeInfo) -> Result<Arc<[String]>, CallError> {
-        let mut all = omitted.to_vec();
+        let mut all: Vec<String> = Vec::new();
         let members = if keys.flags & flag::UNION != 0 { self.members(keys).await? } else { vec![keys.clone()] };
         for key in members {
             if key.flags & flag::STRING_LITERAL != 0
@@ -1169,6 +1180,8 @@ impl Converter {
                 all.push(text.to_string());
             }
         }
+        let inner = all.len();
+        all.extend(omitted.iter().filter(|outer| !all[..inner].contains(outer)).cloned().collect::<Vec<_>>());
         Ok(all.into())
     }
 

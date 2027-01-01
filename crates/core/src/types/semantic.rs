@@ -155,9 +155,24 @@ pub struct SemanticComponent {
     /// merge whatever its size, as relevance leaves a generated member out of the listing (Chakra's `Conditions`, 130
     /// members under the 200 a style system collapses at).
     pub generated: Vec<PropParent>,
+    /// The keys the `Omit`s on the way to a source in `whole` remove, for each that has any. A collapsed layer the
+    /// answer adds records them as the structural resolver records them in a layer it makes (`InheritedLayer::omitted`),
+    /// which the answer's props cannot say: an omitted key is no prop of it.
+    pub omits: Vec<SourceOmits>,
     /// What the checker says of the React layers of the props type: see [`ReactFacts`]. A run that loads no dependency
     /// builds them from it (`CollapseContext::checker_layers`).
     pub react: ReactFacts,
+}
+
+/// The keys removed on the way to one source a props type reaches whole ([`SemanticComponent::omits`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceOmits {
+    /// The source, as a prop's `parent` names it.
+    pub source: PropParent,
+    /// The keys of the `Omit`s on the way to it, each once, the innermost `Omit`'s first: the order the structural
+    /// resolver appends them to a layer (it records the keys of an `Omit` in the layers of the type it wraps, so the
+    /// `Omit`s inside come first). Within one `Omit`, the checker's order for a union of keys.
+    pub keys: Vec<String>,
 }
 
 /// What the checker says of the React layers of a props type, so that a run that loads no dependency does not need
@@ -689,7 +704,7 @@ pub(crate) fn merge_answer(
         }
     };
     // The props of a collapsed source are its layer's, not listed again.
-    let (own, notable) = layer_checker_props(entry, own, (&semantic.whole, &semantic.generated), cx);
+    let (own, notable) = layer_checker_props(entry, own, (&semantic.whole, &semantic.generated), &semantic.omits, cx);
     let structural_left = opaque.iter().any(|name| !own.iter().any(|answered| answered.name == *name));
     let read_here;
     let local = syntax.is_none();
@@ -824,6 +839,7 @@ pub(crate) fn layer_checker_props<'a>(
     entry: &mut ComponentEntry,
     props: Vec<&'a Arc<SemanticProp>>,
     sources: (&[PropParent], &[PropParent]),
+    omits: &[SourceOmits],
     cx: CollapseContext,
 ) -> (Vec<&'a Arc<SemanticProp>>, Vec<(String, PropParent)>) {
     // The notable members of the layers the entry has (rule 1), then those of the layers made here (rule 2).
@@ -834,6 +850,7 @@ pub(crate) fn layer_checker_props<'a>(
             .iter()
             .map(|prop| (prop.name.as_str(), prop.parent.as_ref(), prop.declarations.as_slice(), prop.react_declared)),
         sources,
+        omits,
         cx,
     );
     entry.inheritance.extend(layers);
@@ -1017,6 +1034,7 @@ impl Layering {
                 .iter()
                 .map(|(name, parent, declarations, react_declared)| (*name, *parent, *declarations, *react_declared)),
             sources,
+            &[],
             self.cx,
         );
         let layered: Held<'_> = self
@@ -1095,6 +1113,7 @@ fn checker_sources<'p>(
     structural: &impl Structural,
     props: impl Iterator<Item = (&'p str, Option<&'p PropParent>, &'p [PropParent], bool)>,
     (whole, generated): (&[PropParent], &[PropParent]),
+    omits: &[SourceOmits],
     cx: CollapseContext,
 ) -> (Vec<InheritedLayer>, Vec<(String, PropParent)>) {
     // Each source the answer names (a prop's `parent` or another declaration's interface), in the order it first names
@@ -1125,6 +1144,11 @@ fn checker_sources<'p>(
         {
             continue;
         }
+        // The layer of a generated key set has none (Chakra's `Conditions`: the map is not under the `Omit`).
+        let omitted = match cx.records_omitted(&source.file_name) && !generated.contains(source) {
+            true => omits.iter().find(|omits| omits.source == *source).map(|omits| omits.keys.clone()),
+            false => None,
+        };
         notable.extend(
             members
                 .iter()
@@ -1136,7 +1160,7 @@ fn checker_sources<'p>(
         layers.push(InheritedLayer {
             type_name: source.name.clone(),
             file_name: source.file_name.clone(),
-            omitted: Vec::new(),
+            omitted: omitted.unwrap_or_default(),
             html_element: None,
             total_props: u32::try_from(members.len()).unwrap_or(u32::MAX),
             members,
