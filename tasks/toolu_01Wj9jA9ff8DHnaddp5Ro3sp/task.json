@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01Wj9jA9ff8DHnaddp5Ro3sp",
+  "agent_id": "a122d97fb3633f7dd",
+  "task_description": "Parse-stack fallback diagnostic",
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 98381,
+    "cache_read_tokens": 985084,
+    "output_tokens": 9646,
+    "api_call_count": 14
+  },
+  "started_at": "2026-12-31T16:41:39.337151-08:00",
+  "completed_at": "2026-12-31T16:48:50.855672-08:00"
+}

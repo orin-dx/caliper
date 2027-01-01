@@ -1,0 +1,200 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB7BHEVDVHSS9YWX6CE3MCM0",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2027-01-01T00:49:21.684172Z",
+  "branch": "ci/trusted-publishing",
+  "checkpoints_count": 2,
+  "save_step_count": 6,
+  "files_touched": [
+    ".github/workflows/callisto-release.yml"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "9864a4e69b6e",
+  "previous_checkpoint_id": "01MB7AT7GBCH2X61NWBETA1YP1",
+  "checkpoint_transcript_start": 14691,
+  "transcript_lines_at_start": 14691,
+  "compact_transcript_start": 1024,
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 14186,
+    "cache_read_tokens": 1588402,
+    "output_tokens": 5424,
+    "api_call_count": 7,
+    "subagent_tokens": {
+      "input_tokens": 114,
+      "cache_creation_tokens": 239206,
+      "cache_read_tokens": 6638601,
+      "output_tokens": 30566,
+      "api_call_count": 54
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1406,
+    "cache_creation_tokens": 3479482,
+    "cache_read_tokens": 156128343,
+    "output_tokens": 369843,
+    "api_call_count": 689,
+    "subagent_tokens": {
+      "input_tokens": 5629,
+      "cache_creation_tokens": 12481761,
+      "cache_read_tokens": 405064799,
+      "output_tokens": 1725275,
+      "api_call_count": 2791
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 893,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 887,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_013m3aj71PMnqeKshK4h6ori",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:check"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9140,
+        "end": 9141,
+        "entry_ids": [
+          "a8bc8ead-f958-4b99-8fe7-8565070bcf74"
+        ],
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:check",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01KhdyL4qXmRzzX2W3m1KLch",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9152,
+        "end": 9153,
+        "entry_ids": [
+          "5360e824-3723-4fa3-b207-1ca2c6501255"
+        ],
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01QsaNm6inLGg5yRXxKyJ9yE",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:fix"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9945,
+        "end": 9946,
+        "entry_ids": [
+          "593182bb-f8da-48c0-9e37-bf53801c5b79"
+        ],
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:fix",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 129
+  },
+  "summary": {
+    "intent": "Check whether the S7d PR 2 sub-agent was still working and continue the project by starting the next queued work items in parallel.",
+    "outcome": "Confirmed S7d PR 2 was still progressing and launched two new workers (trail 710 trusted publishing, trail 711 parse-stack fallback diagnostic). None had reported by the end; the only modified file was .github/workflows/callisto-release.yml.",
+    "learnings": {
+      "repo": [
+        "Work is tracked as numbered 'trails' with matching branches (e.g. trail 710 on ci/trusted-publishing, trail 711 on fix/parse-stack-fallback-diagnostic, trail 319/change 383 for S7d PR 2).",
+        "Sub-agents run in isolated git worktrees under .claude/worktrees/agent-<id> on worktree-agent-<id> branches.",
+        "S7d PR 2 must keep default output identical to main on Chakra and gate-large fixtures; skipping dependency loading reduces gate-large props from 517,560 to 88,397.",
+        "Parse-stack fallback: when a parse cannot get its big-stack thread it silently falls back to a 2 MiB stack; the fix adds a diagnostic and regression test.",
+        "Trusted publishing for npm and crates.io requires the user to manually register caliper as a trusted publisher; workers must not publish or run releases.",
+        "Parallel worker limit is three."
+      ],
+      "code": [
+        {
+          "path": ".github/workflows/callisto-release.yml",
+          "finding": "Modified during the session, likely by the trusted-publishing worker (OIDC credentials and build attestations for .node addons and CLI binaries)."
+        }
+      ],
+      "workflow": [
+        "Keep parallel workers on disjoint file sets (the parse-stack fix avoids S7d PR 2's files) to prevent conflicts.",
+        "A sub-agent notification with status 'completed' can be interim: it may still be waiting on background work and will report later via SubagentHandback.",
+        "Report unverified worker results explicitly until they report."
+      ]
+    },
+    "friction": [
+      "The user saw the sub-agent 'spinning' for a long time with no clear visibility into progress, so the assistant had to inspect its activity.",
+      "The parse-stack worker's notification arrived as 'completed' but was really interim, which is confusing."
+    ],
+    "open_items": [
+      "Review and publish the results of the S7d PR 2, trail 710 and trail 711 workers once they report.",
+      "Merge #570 (0.13.0 release), which is waiting on the user.",
+      "Register caliper as a trusted publisher on npm and crates.io after the trusted-publishing PR is ready.",
+      "S7d PR 2 remaining: lane-agreement test, docs and changeset, mapped `whole`, React layer, `body_reads`, `react_wanted`, aliases.",
+      "S7d PR 3 (checker answering union and generic props types).",
+      "S7d PR 4 (breaking switch), which needs user approval first."
+    ]
+  }
+}
