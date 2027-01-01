@@ -63,3 +63,7 @@ export function Unreffed(props: PropsWithoutRef<RefDiv> & { size?: number }) {
 export function Reffed(props: RefDiv & { size?: number }) {
   return null
 }
+
+export function OmittingOne(props: Omit<HTMLAttributes<HTMLDivElement>, 'id'> & { size?: number }) {
+  return null
+}

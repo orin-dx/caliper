@@ -54,6 +54,7 @@ fn an_instantiated_generic_interface_composes_what_its_generic_type_extends() {
             ("Direct", &names(&["HTMLAttributes"])),
             ("Mixed", &names(&["HTMLAttributes"])),
             ("Omitting", &names(&["HTMLAttributes"])),
+            ("OmittingOne", &names(&["HTMLAttributes"])),
             ("Picking", &names(&["HTMLAttributes"])),
             ("Plainly", &names(&["HTMLAttributes"])),
             ("Reffed", &names(&["HTMLAttributes"])),
@@ -72,6 +73,7 @@ fn an_instantiated_generic_interface_composes_what_its_generic_type_extends() {
             ("Direct", &["HTMLAttributes".to_string()][..]),
             ("Mixed", &["HTMLAttributes".to_string()][..]),
             ("Omitting", &["HTMLAttributes".to_string()][..]),
+            ("OmittingOne", &["HTMLAttributes".to_string()][..]),
             ("Picking", &["HTMLAttributes".to_string()][..]),
             ("Plainly", &["HTMLAttributes".to_string()][..]),
             ("Reffed", &["HTMLAttributes".to_string()][..]),
@@ -113,6 +115,9 @@ fn a_run_that_loads_no_dependency_gets_the_react_layers_of_the_props_type_from_t
     assert_eq!(omitted, vec!["id".to_string(), "title".to_string()]);
     assert_eq!(omitting.names.len() + 2, direct.names.len());
     assert!(omitting.names.iter().all(|name| name != "id" && name != "title"));
+
+    // A single key (not a union) is one omitted key.
+    assert_eq!(react(&thin, "OmittingOne").layers[0].omitted, vec!["id".to_string()]);
 
     // `PropsWithoutRef` (what `ComponentPropsWithoutRef` is) removes `ref`: the layer says so and names no omitted key.
     let layer = |key: &str| {
