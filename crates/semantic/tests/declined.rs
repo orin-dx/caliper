@@ -113,7 +113,7 @@ fn a_props_type_that_does_not_resolve_is_none_and_says_so() {
         [(
             DiagnosticSeverity::Warning,
             DiagnosticCode::UnresolvableImport,
-            "`Unresolved`'s props type does not resolve in the TypeScript checker, so it has no props to document"
+            "The TypeScript checker reports an error in `Unresolved`'s props type, so it has no props to document"
         )]
     );
 }

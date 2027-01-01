@@ -249,16 +249,20 @@ pub(crate) async fn props_of_type(
 }
 
 /// A props type of `any` or `unknown` holds no props: the component answers with none, and a warning says why. The
-/// checker's error type (a name that does not resolve) is `any` to it too, and the warning says it did not resolve.
+/// checker's error type (a name that does not resolve, a type argument it rejects) is `any` to it too, and the warning
+/// says the checker reported an error.
 fn no_props(props_type: &TypeInfo, target: &Target) -> Props {
     let name = &target.display_name;
     let mut diagnostic = if props_type.is_error() {
         Diagnostic::new(
             DiagnosticSeverity::Warning,
             DiagnosticCode::UnresolvableImport,
-            format!("`{name}`'s props type does not resolve in the TypeScript checker, so it has no props to document"),
+            format!("The TypeScript checker reports an error in `{name}`'s props type, so it has no props to document"),
         )
-        .with_help("Check that every name in the props type is exported where it is imported from.")
+        .with_help(
+            "A name that does not resolve or a type argument the checker rejects types the props as an error; `tsc` on the \
+             file reports it.",
+        )
     } else {
         let written = if props_type.flags & flag::ANY != 0 { "any" } else { "unknown" };
         Diagnostic::new(
