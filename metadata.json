@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB9SKKWREZKWS7PTBMZK5CBY",
+  "strategy": "manual-commit",
+  "branch": "fix/s7d-thin-regressions-3",
+  "checkpoints_count": 1,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 6,
+    "cache_creation_tokens": 13822,
+    "cache_read_tokens": 1009902,
+    "output_tokens": 2524,
+    "api_call_count": 3,
+    "subagent_tokens": {
+      "input_tokens": 156,
+      "cache_creation_tokens": 188640,
+      "cache_read_tokens": 11842333,
+      "output_tokens": 68428,
+      "api_call_count": 78
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1394,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1388,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "f671e751b70cdf3df91f31c19522f7f469054c26"
+  ]
+}
