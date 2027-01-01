@@ -827,7 +827,11 @@ fn the_checker_lane_leaves_a_structurally_collapsed_layers_props_and_notable_one
     assert!(out.components["Button"].notable_inherited.contains_key("disabled"));
 }
 
-const LOADED: CollapseContext = CollapseContext { mode: crate::types::options::CollapseInheritedProps::Dependencies };
+const LOADED: CollapseContext =
+    CollapseContext { mode: crate::types::options::CollapseInheritedProps::Dependencies, generated_keys: false };
+
+/// [`LOADED`] for a run that does not load dependencies: a generated key set collapses.
+const THIN: CollapseContext = CollapseContext { generated_keys: true, ..LOADED };
 
 #[test]
 fn a_source_only_the_checker_read_collapses_by_the_members_that_reach_and_only_when_asked() {
@@ -1004,9 +1008,16 @@ fn a_source_the_props_type_copies_as_a_generated_key_set_collapses_under_the_siz
             entry.inheritance.iter().map(|layer| (layer.type_name.clone(), layer.total_props)).collect();
         (entry.props.len(), layers)
     };
-    assert_eq!(run(std::slice::from_ref(&conditions), LOADED), (1, vec![("Conditions".to_string(), 130)]));
-    assert_eq!(run(&[], LOADED), (131, vec![]));
-    assert_eq!(run(&[conditions], CollapseContext::OFF), (131, vec![]));
+    let said = std::slice::from_ref(&conditions);
+    assert_eq!(run(said, THIN), (1, vec![("Conditions".to_string(), 130)]));
+    assert_eq!(run(&[], THIN), (131, vec![]));
+    assert_eq!(
+        run(said, CollapseContext { mode: crate::types::options::CollapseInheritedProps::None, ..THIN }),
+        (131, vec![])
+    );
+    // A run that loads dependencies keeps the listing the structural answer gives a component it reads nothing of
+    // (gate-large's 550 empty structural answers): the default's output does not change until the flip (S7d PR 4).
+    assert_eq!(run(said, LOADED), (131, vec![]));
 }
 
 #[test]
@@ -1017,7 +1028,7 @@ fn a_generated_key_set_is_not_collapsed_unless_the_checker_proved_its_source_rea
     props.extend(from_source("_cond", 130, "Conditions", CONDITIONS));
     let component = SemanticComponent { whole: Vec::new(), generated: vec![conditions], ..button(props) };
     let outcome = SemanticOutcome { components: vec![component], ..Default::default() };
-    merge_semantic_in(&mut out, outcome, ResolverFacts::Used, LOADED);
+    merge_semantic_in(&mut out, outcome, ResolverFacts::Used, THIN);
     assert_eq!(out.components["Button"].props.len(), 131);
     assert!(out.components["Button"].inheritance.is_empty());
 }
@@ -1059,10 +1070,13 @@ fn the_pre_filter_leaves_a_generated_key_sets_members_to_its_layer() {
         .iter()
         .map(|prop| (prop.name.as_str(), prop.parent.as_ref(), prop.declarations.as_slice(), false))
         .collect();
-    let layering = Layering::of(&output().components["Button"], LOADED);
     let sources = std::slice::from_ref(&conditions);
-    assert_eq!(layering.kept(&answer, (sources, sources)), vec![false; 130]);
-    assert_eq!(layering.kept(&answer, (sources, &[])), vec![true; 130]);
+    let thin = Layering::of(&output().components["Button"], THIN);
+    assert_eq!(thin.kept(&answer, (sources, sources)), vec![false; 130]);
+    assert_eq!(thin.kept(&answer, (sources, &[])), vec![true; 130]);
+    // As the merge does: a run that loads dependencies lists them.
+    let loaded = Layering::of(&output().components["Button"], LOADED);
+    assert_eq!(loaded.kept(&answer, (sources, sources)), vec![true; 130]);
 }
 
 #[test]

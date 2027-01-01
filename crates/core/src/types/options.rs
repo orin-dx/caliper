@@ -112,15 +112,20 @@ impl CollapseInheritedProps {
 pub struct CollapseContext {
     /// The run's `collapseInheritedProps`.
     pub mode: CollapseInheritedProps,
+    /// Whether a generated key set the checker reports (`SemanticComponent::generated`) collapses. Only for a run that
+    /// does not load dependencies: there the structural answer reads none of a dependency's sources, so the checker's
+    /// answer is all there is. A run that loads them keeps the listing the structural answer gives a component it
+    /// reads nothing of, until the checker's layering replaces it (S7d PR 4).
+    pub generated_keys: bool,
 }
 
 impl CollapseContext {
     /// Collapses nothing the structural answer did not: what a merge whose caller gives no options uses.
-    pub const OFF: Self = Self { mode: CollapseInheritedProps::None };
+    pub const OFF: Self = Self { mode: CollapseInheritedProps::None, generated_keys: false };
 
     /// The run's choices.
     pub fn of(options: &PipelineOptions) -> Self {
-        Self { mode: options.collapse_inherited_props }
+        Self { mode: options.collapse_inherited_props, generated_keys: !options.load_dependencies }
     }
 
     /// Whether a source only the checker read collapses: `reaching` of its members reach the component
@@ -131,11 +136,14 @@ impl CollapseContext {
     }
 
     /// Whether a source only the checker read, of which the props type copies its members as a generated key set
-    /// (`SemanticComponent::generated`), collapses: under any mode but `none`, whatever its size, as relevance leaves a
+    /// (`SemanticComponent::generated`), collapses when the run asks for it (`generated_keys`) and under any mode but
+    /// `none`, whatever its size, as relevance leaves a
     /// generated member out of the listing in the structural answer. Never a file of `node_modules` that is not a
     /// dependency's.
     pub(crate) fn collapses_generated(self, file: &str) -> bool {
-        self.mode != CollapseInheritedProps::None && (is_dependency_file(file) || !in_node_modules(file))
+        self.generated_keys
+            && self.mode != CollapseInheritedProps::None
+            && (is_dependency_file(file) || !in_node_modules(file))
     }
 }
 
@@ -321,7 +329,7 @@ mod tests {
             (CollapseInheritedProps::Dependencies, [true, false, true]),
             (CollapseInheritedProps::All, [true, false, true]),
         ] {
-            let cx = CollapseContext { mode };
+            let cx = CollapseContext { mode, generated_keys: true };
             assert_eq!([dependency, react, project].map(|file| cx.collapses_generated(file)), expected, "{mode:?}");
         }
     }
@@ -329,7 +337,9 @@ mod tests {
     #[test]
     fn a_dependency_s_source_is_one_by_its_path_whether_or_not_the_run_loads_dependencies() {
         let cx = CollapseContext::of(&PipelineOptions { load_dependencies: false, ..Default::default() });
-        assert_eq!(cx, CollapseContext::of(&PipelineOptions::default()));
+        let loading = CollapseContext::of(&PipelineOptions::default());
+        // Only what a generated key set does differs: `collapses` reads no loading flag.
+        assert_eq!((cx.mode, cx.generated_keys, loading.generated_keys), (loading.mode, true, false));
         let decide = |file: &str| cx.collapses(file, "SystemProperties", LARGE_API_SOURCE + 1);
         assert_eq!(
             [
