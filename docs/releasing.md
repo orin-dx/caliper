@@ -13,26 +13,38 @@ How a change becomes a published release, and what to check afterwards. Callisto
 | `plan` | Derives the release from the merged commit; records whether it has crates, npm packages and CLI assets | none |
 | `package-cargo` | Compiles every crate of the release, because `execute` publishes crates with `--no-verify` | none |
 | `build` | Builds the napi addons and CLI binary for each of four targets; archives and uploads the CLI asset | none |
-| `attest` | Attests the exact asset bytes; has no checkout and runs no command | `id-token`, `attestations: write` |
+| `attest` | Attests the CLI archives, the `.node` addons and the raw CLI binaries; has no checkout and runs no command | `id-token`, `attestations: write` |
 | `pack-npm` | Places the platform binaries, builds the Vite plugin and Storybook addon, and packs every npm package | none |
 | `assemble` | Writes the artifact manifest that binds the assets to the plan and seals the npm tarballs | none |
-| `execute` | Publishes crates and the sealed npm tarballs, tags, uploads the assets and publishes the GitHub Release; verifies every attestation first | registry tokens |
+| `execute` | Publishes crates and the sealed npm tarballs, tags, uploads the assets and publishes the GitHub Release; verifies every attestation first | `id-token` (OIDC trusted publishing) |
 | `drain` | Starts the next unfinished release, if any, once `execute` succeeds | `actions: write` |
 
-`execute` is the only job with registry credentials. `execute` publishes npm tarballs with `--ignore-scripts`, so `prepublishOnly` never runs: `pack-npm` builds the Vite plugin and the Storybook addon (`pnpm build`) before it packs. `package-cargo`, `attest` and `pack-npm` are skipped when the plan has no crate, no asset or no npm package, and `assemble` when it has no asset and no npm package.
+No job holds a long-lived registry token: `execute` is the only job that publishes, and the only one besides `attest` with `id-token: write`. npm reads the OIDC token itself (npm 11.5.1 or newer, from Node 24) and publishes with provenance; `rust-lang/crates-io-auth-action` exchanges it for a crates.io token that is revoked when the job ends. `execute` publishes npm tarballs with `--ignore-scripts`, so `prepublishOnly` never runs: `pack-npm` builds the Vite plugin and the Storybook addon (`pnpm build`) before it packs. `package-cargo`, `attest` and `pack-npm` are skipped when the plan has no crate, no asset or no npm package, and `assemble` when it has no asset and no npm package.
 
 The workflow runs on every push to `main`, daily at 05:23 UTC, and on manual dispatch. Every run first asks `callisto release pending` for the oldest merged release commit whose tags or GitHub Release are missing, and finishes that one before anything newer. When none is unfinished, a push to a release commit releases it and any other run refreshes the release pull request.
 
 The workflow file must stay named `callisto-release.yml`. Callisto verifies each asset's attestation against that exact workflow path (`gh attestation verify --signer-workflow <repo>/.github/workflows/callisto-release.yml`), and the path is fixed in Callisto 0.24.0.
+
+## Trusted publishing
+
+Each registry must name this repository and the workflow file `callisto-release.yml`, with no environment, as a trusted publisher. A mismatch fails the publish, and npm reports it as a misleading E404.
+
+| Registry | Where | Packages |
+| --- | --- | --- |
+| npm | each package's Settings, Trusted publisher, GitHub Actions: organization `orin-dx`, repository `caliper`, workflow `callisto-release.yml` | `caliper-docgen`, `caliper-docgen-napi`, `caliper-docgen-vite-plugin`, `caliper-docgen-storybook`, the four `caliper-docgen-<platform>` and the four `caliper-docgen-napi-<platform>` packages |
+| crates.io | each crate's Settings, Trusted Publishing, GitHub: owner `orin-dx`, repository `caliper`, workflow `callisto-release.yml` | `caliper-docgen-core`, `caliper-docgen-semantic`, `caliper-docgen` |
+
+A package that has never been published needs a one-time token publish first, because a trusted publisher attaches to an existing package or crate. Add a new package's trusted publisher before its first release.
 
 ## What a release produces
 
 | Output | Where | Notes |
 | --- | --- | --- |
 | Crates | crates.io | `caliper-docgen-core`, `-semantic`, `caliper-docgen` |
-| npm packages | npm, with provenance | CLI wrapper and its four platform packages, napi binding and its platform packages, Vite plugin, Storybook addon |
+| npm packages | npm, with provenance, published by OIDC | CLI wrapper and its four platform packages, napi binding and its platform packages, Vite plugin, Storybook addon |
 | Tags | this repository | One per package, such as `cargo/caliper-docgen@x.y.z` and `npm/caliper-docgen@x.y.z` |
 | GitHub Release | this repository | One per version, on the tag `cargo/caliper-docgen@x.y.z`; notes are the `## x.y.z` section of `crates/cli/CHANGELOG.md` |
+| Build attestations | GitHub | Every CLI archive, `.node` addon and raw CLI binary; `gh attestation verify <file> --repo orin-dx/caliper --signer-workflow orin-dx/caliper/.github/workflows/callisto-release.yml` |
 | CLI binaries | the GitHub Release | `caliper-docgen-<target>.tar.gz` for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`; each holds the binary at the archive root |
 
 Tag names do not change. The Homebrew tap reads the `npm/caliper-docgen@x.y.z` tag (`CONTRIBUTING.md`, Releases).
