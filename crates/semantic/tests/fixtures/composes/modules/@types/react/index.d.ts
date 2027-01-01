@@ -37,6 +37,8 @@ interface IntrinsicProps {
 
 export type ElementType<P = any> = keyof IntrinsicProps | ComponentType<P>;
 
+export type PropsWithoutRef<P> = P extends any ? ('ref' extends keyof P ? Omit<P, 'ref'> : P) : P;
+
 export type ComponentPropsWithoutRef<E> = E extends keyof IntrinsicProps
   ? IntrinsicProps[E]
   : E extends ComponentType<infer P>

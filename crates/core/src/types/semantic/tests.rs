@@ -1252,6 +1252,7 @@ fn react_fact(omitted: &[&str]) -> ReactLayerFact {
         file_name: REACT.to_string(),
         html_element: "div".to_string(),
         omitted: omitted.iter().map(|name| name.to_string()).collect(),
+        without_ref: false,
     }
 }
 
@@ -1316,6 +1317,21 @@ fn a_run_that_loads_no_dependency_lays_out_the_react_layer_from_the_checkers_ans
             strings(&["id", "ref", "title"])
         )]
     );
+    // A props type under `PropsWithoutRef` (`ComponentPropsWithoutRef`, a library's alias of it) is named as reading the
+    // library's declaration names it: a library's alias takes the name, and a layer the entry lacks is named so.
+    let unreffed =
+        || ReactFacts { layers: vec![ReactLayerFact { without_ref: true, ..react_fact(&["color"]) }], ..facts.clone() };
+    let expected = |name: &str| {
+        vec![(name.to_string(), strings(&["color"]), Some("div".to_string()), 2, strings(&["id", "title"]))]
+    };
+    assert_eq!(run(structural(), unreffed(), THIN), expected("ComponentPropsWithoutRef"));
+    assert_eq!(run(Vec::new(), unreffed(), THIN), expected("ComponentPropsWithoutRef"));
+    // A name the source wrote (React's own, or one of a type that is not such an alias) is kept.
+    for written in ["React.ComponentPropsWithoutRef", "React.HTMLAttributes", "Props"] {
+        let layers = vec![element_layer(written, &[], &["color", "id", "key", "title"])];
+        assert_eq!(run(layers, unreffed(), THIN)[0].0, written);
+    }
+    assert_eq!(run(structural(), unreffed(), LOADED)[0].0, "HTMLChakraProps");
     // A run that loads dependencies keeps the structural layers: the default's output does not change until the flip.
     assert_eq!(
         run(structural(), facts.clone(), LOADED),

@@ -183,8 +183,12 @@ pub struct ReactLayerFact {
     pub file_name: String,
     /// The element whose attributes it is (`div`).
     pub html_element: String,
-    /// The keys of the `Omit`s the type is under, each once, in the order they name them.
+    /// The keys of the `Omit`s the type is under, each once, in the order they name them. Not `ref`: see `without_ref`.
     pub omitted: Vec<String>,
+    /// The type is under React's `PropsWithoutRef` (an `Omit` of `ref`), as `ComponentPropsWithoutRef<'div'>` and a
+    /// library's `HTMLChakraProps<'div'>` are, which the checker's own name for the type (`DetailedHTMLProps`) does
+    /// not say.
+    pub without_ref: bool,
 }
 
 /// A component the backend left to the structural result, and why.
@@ -713,10 +717,15 @@ pub(crate) fn merge_answer(
     MergedAnswer { props, structural_left }
 }
 
+/// The name of the type a layer under `PropsWithoutRef` has in a run that loads the dependencies: a library's alias
+/// (`HTMLChakraProps`) is read down to the React type it is declared as.
+const WITHOUT_REF: &str = "ComponentPropsWithoutRef";
+
 /// Lays out `entry`'s React layers from what the checker says of the props type ([`ReactFacts`]), where the structural
 /// answer read React's declarations only for the forms it can follow and named a library's alias of the rest. A layer
-/// the entry has for the same element keeps its name and file and takes the keys the props type omits; one it has not
-/// is added, named as the checker names the type. The names the element layer holds are every `@types/react` property
+/// the entry has for the same element keeps its name (a library's alias of `ComponentPropsWithoutRef` takes that name,
+/// as reading the library's declaration gives it) and file and takes the keys the props type omits; one it has not is
+/// added, named as the checker names the type (`ComponentPropsWithoutRef` under `PropsWithoutRef`). The names the element layer holds are every `@types/react` property
 /// of the props type, in name order (the listing takes out those it lists, [`listed_props_leave_layers`]): that is so
 /// when the props type names one element layer, which alone they can belong to. With several, each keeps the members the
 /// structural answer gave it.
@@ -739,15 +748,19 @@ fn react_layers(entry: &mut ComponentEntry, react: &ReactFacts) {
         match entry.inheritance.iter_mut().find(|layer| layer.html_element.as_deref() == Some(&*fact.html_element)) {
             Some(layer) => {
                 layer.omitted.clone_from(&fact.omitted);
+                if fact.without_ref && crate::known::is_html_alias(&layer.type_name) {
+                    layer.type_name = WITHOUT_REF.to_string();
+                }
                 if alone {
                     layer.members = held(&layer.type_name);
                     layer.total_props = u32::try_from(layer.members.len()).unwrap_or(u32::MAX);
                 }
             }
             None => {
-                let members = held(&fact.type_name);
+                let type_name = if fact.without_ref { WITHOUT_REF.to_string() } else { fact.type_name.clone() };
+                let members = held(&type_name);
                 entry.inheritance.push(InheritedLayer {
-                    type_name: fact.type_name.clone(),
+                    type_name,
                     file_name: fact.file_name.clone(),
                     omitted: fact.omitted.clone(),
                     html_element: Some(fact.html_element.clone()),
