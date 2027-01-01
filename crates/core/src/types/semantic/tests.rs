@@ -858,6 +858,43 @@ fn a_source_only_the_checker_read_collapses_by_the_members_that_reach_and_only_w
 }
 
 #[test]
+fn a_member_another_source_declares_first_still_reaches_the_source_it_is_a_member_of() {
+    // 20 members only `GlobalDOMEvents` declares, and 15 that `Other` declares first and it declares again (Chakra's
+    // `Conditions` beside `SystemProperties`): 35 of its members reach, past the 30 an ambient source collapses at. The
+    // 15 are `Other`'s props, listed, so the layer keeps the other 20 names.
+    let mut out = output();
+    let other = PropParent { name: "Other".to_string(), file_name: "/p/node_modules/other/index.d.ts".to_string() };
+    let events = PropParent { name: "GlobalDOMEvents".to_string(), file_name: DOM.to_string() };
+    let mut props = vec![semantic_prop("label", "", false)];
+    props.extend(from_source("on", 20, "GlobalDOMEvents", DOM));
+    props.extend((0..15).map(|i| {
+        Arc::new(SemanticProp {
+            name: format!("shared{i}"),
+            parent: Some(other.clone()),
+            declarations: vec![other.clone(), events.clone()],
+            ..(*semantic_prop("", "", false)).clone()
+        })
+    }));
+    let mut component = button(props);
+    component.whole.push(events);
+    let outcome = SemanticOutcome { components: vec![component], ..Default::default() };
+    merge_semantic_in(&mut out, outcome, ResolverFacts::Used, LOADED);
+    let entry = &out.components["Button"];
+    let shared: Vec<String> = (0..15).map(|i| format!("shared{i}")).collect();
+    assert_eq!(entry.props.keys().filter(|name| *name != "label").cloned().collect::<Vec<_>>(), {
+        let mut sorted = shared;
+        sorted.sort();
+        sorted
+    });
+    let layers: Vec<_> = entry
+        .inheritance
+        .iter()
+        .map(|layer| (layer.type_name.as_str(), layer.total_props, layer.members.len()))
+        .collect();
+    assert_eq!(layers, [("GlobalDOMEvents", 20, 20)]);
+}
+
+#[test]
 fn a_layer_holds_a_prop_by_its_source_and_name_not_by_its_name_alone() {
     // The structural layer `GlobalDOMEvents` names `on0`; the checker's `on0` is declared by another source. It is
     // that source's prop, kept beside the layer; the layer's own `on1` is still left to it.

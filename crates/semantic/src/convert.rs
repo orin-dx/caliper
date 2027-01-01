@@ -25,6 +25,7 @@
 //! members the project did not declare: its own are listed whole.
 
 use std::borrow::Borrow;
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -846,6 +847,8 @@ struct State {
     readonly: Answers<(u64, Listing), Arc<[bool]>>,
     /// Where props are declared ([`crate::declared`]), kept for the snapshot like the rest.
     declared: crate::declared::Memo,
+    /// The classes and interfaces a mapped type keeps whole ([`Converter::mapped_sources`]), by its handle.
+    mapped_sources: Answers<u64, Arc<[TypeInfo]>>,
     /// A map's property count by [`MapKey`]: a map without `as` has one property per key of its constraint and a cut reads
     /// only that count, so a [`settled_count`] list stands for every map of its key (docs/type-checker-integration.md,
     /// "Condition maps", says when that is exact). The handles are valid inside this snapshot only.
@@ -1020,10 +1023,11 @@ impl Converter {
     /// the answer's props). A lib `Pick` selects: what it applies to is reached, but not whole, and stays so however
     /// else it is reached. A React type's bases are walked on the same edges, so a source outside React that only a
     /// React type reaches (csstype's, through `CSSProperties`) is reached whole when every edge to it is; a React type
-    /// whose bases the checker cannot be asked for proves none, so what lies beneath it is listed. Any other type is not
-    /// looked into: a mapped type, a project alias of one (TypeScript names the type by the outermost alias, and the lib
-    /// writes `Omit` as a `Pick`, so under a project alias the two cannot be told apart), a conditional, a union. What it
-    /// holds is not proven to reach whole, and the merge does not collapse it (`SemanticComponent::whole`).
+    /// whose bases the checker cannot be asked for proves none, so what lies beneath it is listed. A mapped type without
+    /// an `as` clause, under any alias, reaches the classes and interfaces whose every key it has ([`Self::mapped_sources`]);
+    /// one over fewer keys (a project alias of `Omit`, which the lib writes as a `Pick`) proves nothing. Any other type
+    /// is not looked into: a conditional, a union. What it holds is not proven to reach whole, and the merge does not
+    /// collapse it (`SemanticComponent::whole`).
     pub(crate) async fn composes(
         &self,
         props_type: &TypeInfo,
@@ -1078,6 +1082,14 @@ impl Converter {
                     into.push(key);
                 }
             }
+            // A mapped type that keeps every member of a class or interface (Chakra's `{ [K in keyof Conditions]?: V }`)
+            // reaches it as an intersection reaches its members. It names no React type of the props type's own: the
+            // names list is what the props type writes, and a map over a React type is not `composes`.
+            if info.object_flags & flag::OBJECT_MAPPED != 0 {
+                let sources = self.mapped_sources(&info).await?;
+                pending.extend(sources.iter().rev().map(|source| (source.clone(), whole, true)));
+                continue;
+            }
             let parts = if info.flags & flag::INTERSECTION != 0 {
                 self.parts(info.id, Parts::Members).await?
             } else {
@@ -1096,6 +1108,45 @@ impl Converter {
         }
         reached.retain(|source| !selected.contains(source));
         Ok((known.then_some(names), reached))
+    }
+
+    /// The classes and interfaces a mapped type without an `as` clause keeps every member of: each that declares the
+    /// original of one of its properties (a homomorphic map's properties keep their originals' declarations) and whose
+    /// every property is one of the map's. A map over some of a type's keys (`Pick`, a project alias of `Omit`) or over
+    /// keys of its own (no declaration to follow) proves nothing of it, and what it holds is listed.
+    async fn mapped_sources(&self, info: &TypeInfo) -> Result<Arc<[TypeInfo]>, CallError> {
+        if info.object_flags & flag::OBJECT_MAPPED == 0 || info.name_type.is_some() {
+            return Ok(Arc::from([]));
+        }
+        self.state
+            .mapped_sources
+            .get(info.id, || async {
+                let props = self.rpc.properties(info.id).await?;
+                let declarations: Vec<&str> =
+                    props.iter().filter_map(|prop| prop.declarations.first().map(String::as_str)).collect();
+                let mut originals: Vec<SymbolInfo> = Vec::new();
+                for original in self.rpc.symbols_of_declarations(&declarations).await?.into_iter().flatten() {
+                    if original.parent.is_some() && !originals.iter().any(|seen| seen.parent == original.parent) {
+                        originals.push(original);
+                    }
+                }
+                let keys: BTreeSet<(&str, Option<&str>)> =
+                    props.iter().map(|prop| (prop.name.as_str(), prop.member.as_deref())).collect();
+                let mut sources = Vec::new();
+                for original in originals {
+                    let Some(parent) = self.rpc.parent_of_symbol(&original.reference).await? else { continue };
+                    let source = self.rpc.declared_type_of_symbol(&parent.reference).await?;
+                    if source.object_flags & (flag::OBJECT_CLASS | flag::OBJECT_INTERFACE) == 0 {
+                        continue;
+                    }
+                    let members = self.rpc.properties(source.id).await?;
+                    if members.iter().all(|member| keys.contains(&(member.name.as_str(), member.member.as_deref()))) {
+                        sources.push(source);
+                    }
+                }
+                Ok(Arc::from(sources))
+            })
+            .await
     }
 
     /// The base types of `info` for a traversal that wants their names and not their arguments. The checker states the

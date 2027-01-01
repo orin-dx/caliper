@@ -1256,6 +1256,18 @@ impl Rpc {
         self.scoped(Ask::TargetOfType { object_id: type_id }).await
     }
 
+    /// The symbol each declaration declares, by the declarations' node handles, in one round trip.
+    pub(crate) async fn symbols_of_declarations(
+        &self,
+        declarations: &[&str],
+    ) -> Result<Vec<Option<SymbolInfo>>, CallError> {
+        let requests = declarations
+            .iter()
+            .map(|declaration| Ask::SymbolOfDeclaration { location: Location(declaration) })
+            .collect();
+        self.batch(requests).await?.iter().map(|answer| decode(answer)).collect()
+    }
+
     pub(crate) async fn parent_of_symbol(&self, symbol: &SymbolRef) -> Result<Option<SymbolInfo>, CallError> {
         self.scoped(Ask::ParentOfSymbol { symbol }).await
     }
