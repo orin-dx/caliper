@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Props types the checker once left to the structural result (a union, a bare type parameter with no default, `any`,
-//! `unknown`) against the built-in checker: each gets the answer TypeScript itself gives.
+//! `unknown`, one that does not resolve) against the built-in checker: each gets the answer TypeScript itself gives.
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -96,5 +96,24 @@ fn props_typed_any_or_unknown_are_none_and_say_so() {
         let message = format!("`{name}` takes props of type `{written}`, so it has no props to document");
         assert_eq!(said, [(DiagnosticSeverity::Warning, DiagnosticCode::OpaqueType, message.as_str())], "{name}");
     }
-    assert_eq!(outcome().diagnostics.len(), 3, "{:?}", outcome().diagnostics);
+    assert_eq!(outcome().diagnostics.len(), 4, "{:?}", outcome().diagnostics);
+}
+
+#[test]
+fn a_props_type_that_does_not_resolve_is_none_and_says_so() {
+    assert_eq!(props("Unresolved"), []);
+    let said: Vec<_> = outcome()
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.affects == ["Unresolved".to_string()])
+        .map(|diagnostic| (diagnostic.severity.clone(), diagnostic.code.clone(), diagnostic.message.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [(
+            DiagnosticSeverity::Warning,
+            DiagnosticCode::UnresolvableImport,
+            "`Unresolved`'s props type does not resolve in the TypeScript checker, so it has no props to document"
+        )]
+    );
 }

@@ -1,4 +1,5 @@
 import type * as React from "react";
+import { Nowhere } from "./nowhere";
 
 interface ButtonProps {
   kind: "button";
@@ -40,5 +41,10 @@ export function Anything(props: React.ComponentProps<React.FC<any>>) {
 
 /** Props that are `unknown` once the checker reads them. */
 export function Unknowing(props: React.ComponentProps<React.FC<unknown>>) {
+  return null;
+}
+
+/** Props whose type names a component that does not resolve. */
+export function Unresolved(props: React.ComponentProps<typeof Nowhere>) {
   return null;
 }
