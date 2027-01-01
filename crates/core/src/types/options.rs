@@ -302,6 +302,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keys_are_a_generated_set_by_their_number_and_their_sources_at_each_edge_of_the_thresholds() {
+        let at = |copied, ambient| generated_keys(copied, ambient);
+        assert_eq!(at(COLLAPSE_THRESHOLD, true), GeneratedKeys::No);
+        assert_eq!(at(COLLAPSE_THRESHOLD + 1, false), GeneratedKeys::IfTable);
+        assert_eq!(at(COLLAPSE_THRESHOLD + 1, true), GeneratedKeys::Yes);
+        assert_eq!(at(LARGE_API_SOURCE, false), GeneratedKeys::IfTable);
+        assert_eq!(at(LARGE_API_SOURCE + 1, false), GeneratedKeys::Yes);
+    }
+
+    #[test]
+    fn a_generated_key_set_collapses_under_any_mode_but_none_except_in_a_react_file() {
+        let dependency = "/p/node_modules/@chakra-ui/react/dist/conditions.d.ts";
+        let react = "/p/node_modules/@types/react/index.d.ts";
+        let project = "/p/src/conditions.ts";
+        for (mode, expected) in [
+            (CollapseInheritedProps::None, [false, false, false]),
+            (CollapseInheritedProps::Dependencies, [true, false, true]),
+            (CollapseInheritedProps::All, [true, false, true]),
+        ] {
+            let cx = CollapseContext { mode };
+            assert_eq!([dependency, react, project].map(|file| cx.collapses_generated(file)), expected, "{mode:?}");
+        }
+    }
+
+    #[test]
     fn a_dependency_s_source_is_one_by_its_path_whether_or_not_the_run_loads_dependencies() {
         let cx = CollapseContext::of(&PipelineOptions { load_dependencies: false, ..Default::default() });
         assert_eq!(cx, CollapseContext::of(&PipelineOptions::default()));
