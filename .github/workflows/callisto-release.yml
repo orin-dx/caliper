@@ -13,7 +13,8 @@ on:
         required: false
         type: string
 
-# Registry credentials exist only inside `execute`.
+# Only `attest` and `execute` hold `id-token: write`: `attest` signs provenance, `execute` publishes to the registries by
+# OIDC trusted publishing. No long-lived registry token is read anywhere.
 permissions: {}
 
 # Per-commit group: a shared group would drop a queued release merge.
@@ -487,25 +488,49 @@ jobs:
           retention-days: 7
 
   # Holds the OIDC token, so it has no checkout and runs no command: only the attestation action sees the build output.
+  # Attests the exact bytes of every shipped binary: the CLI archives on the GitHub Release, and the `.node` addons and
+  # raw CLI binaries that `pack-npm` places in the npm platform packages.
   attest:
     name: Attest the exact asset bytes
     needs: [plan, build]
-    if: needs.plan.outputs.has_artifacts == 'true'
+    if: needs.plan.outputs.has_artifacts == 'true' || needs.plan.outputs.has_npm == 'true'
     timeout-minutes: 15
     runs-on: ubuntu-latest
     permissions:
-      # Build provenance for the GitHub Release assets.
+      # Build provenance for the release assets and the npm platform binaries.
       attestations: write
       id-token: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - if: needs.plan.outputs.has_artifacts == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-asset-*
           merge-multiple: true
           path: ${{ runner.temp }}/release-assets
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      # Callisto verifies this attestation against the asset before it uploads the GitHub Release.
+      - if: needs.plan.outputs.has_artifacts == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/release-assets/*
+      # The same artifacts `pack-npm` downloads, so the attested bytes are the published bytes.
+      - if: needs.plan.outputs.has_npm == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: napi-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/napi-artifacts
+      - if: needs.plan.outputs.has_npm == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/cli-artifacts
+      - if: needs.plan.outputs.has_npm == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/napi-artifacts/*.node
+            ${{ runner.temp }}/cli-artifacts/cli-*/caliper-docgen
 
   # No registry credentials: the packages' `prepack` and `prepare` scripts run here, and `execute` publishes these exact
   # tarballs with --ignore-scripts, so `prepublishOnly` never runs and the TypeScript packages are built in this job.
@@ -590,11 +615,11 @@ jobs:
   assemble:
     name: Assemble the sealed release files
     needs: [release-candidate, plan, build, attest, pack-npm]
-    # `attest` and `pack-npm` are skipped by design when the release has no slots or no npm package;
-    # a failed or cancelled one must still block.
+    # `attest` runs whenever `has_manifest` is true; `pack-npm` is skipped by design when the release has no npm package.
+    # A failed or cancelled one must still block.
     if: >-
       !cancelled() && needs.plan.outputs.has_manifest == 'true' && needs.build.result == 'success' &&
-      (needs.attest.result == 'success' || (needs.attest.result == 'skipped' && needs.plan.outputs.has_artifacts != 'true')) &&
+      needs.attest.result == 'success' &&
       (needs.pack-npm.result == 'success' || (needs.pack-npm.result == 'skipped' && needs.plan.outputs.has_npm != 'true'))
     timeout-minutes: 15
     runs-on: ubuntu-latest
@@ -661,9 +686,11 @@ jobs:
       group: release-execute
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    # Merging the release PR is the approval; no environment gate.
+    # Merging the release PR is the approval; no environment gate. The trusted publishers on npm and crates.io name this
+    # repository and `callisto-release.yml` with no environment, so keep the workflow file name.
     permissions:
       contents: write
+      # The only publishing job: npm reads the OIDC token itself, and `crates-io-auth-action` exchanges it for a token.
       id-token: write
       # `gh attestation verify` of the release assets.
       attestations: read
@@ -713,32 +740,31 @@ jobs:
           if [[ "$HAS_MANIFEST" == true ]]; then
             cmp "$intent_dir/release-intent.json" "$build_dir/release-intent/release-intent.json"
           fi
-      - name: Require registry credentials
-        env:
-          HAS_NPM: ${{ needs.plan.outputs.has_npm }}
-          HAS_CARGO: ${{ needs.plan.outputs.has_cargo }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: |
-          missing=0
-          if [[ "$HAS_NPM" == true && -z "$NPM_TOKEN" ]]; then
-            echo "::error::secret NPM_TOKEN is empty; set it before the release can publish"
-            missing=1
-          fi
-          if [[ "$HAS_CARGO" == true && -z "$CARGO_REGISTRY_TOKEN" ]]; then
-            echo "::error::secret CARGO_REGISTRY_TOKEN is empty; set it before the release can publish"
-            missing=1
-          fi
-          exit "$missing"
-      # npm and pnpm both read the user-level .npmrc.
-      - name: Authenticate with the npm registry
+      # npm trusted publishing needs npm 11.5.1 or newer; Node 24 ships it. No registry URL or token is configured, so npm
+      # detects the OIDC environment and publishes with provenance (`NPM_CONFIG_PROVENANCE`).
+      - name: Set up Node for npm trusted publishing
         if: needs.plan.outputs.has_npm == 'true'
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Require npm 11.5.1 or newer
+        if: needs.plan.outputs.has_npm == 'true'
+        run: |
+          set -euo pipefail
+          version=$(npm --version)
+          if [[ "$(printf '%s\n' 11.5.1 "$version" | sort -V | head -n 1)" != 11.5.1 ]]; then
+            echo "::error::npm $version cannot publish with OIDC; trusted publishing needs 11.5.1 or newer"
+            exit 1
+          fi
+      # A crates.io token that lives until the job ends (at most 30 minutes) and is revoked then.
+      - name: Exchange the OIDC token for a crates.io token
+        id: crates-auth
+        if: needs.plan.outputs.has_cargo == 'true'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
       - name: Execute verified release
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-auth.outputs.token }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
