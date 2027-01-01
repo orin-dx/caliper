@@ -1,0 +1,33 @@
+{
+  "checker": {
+    "k": "union",
+    "members": [
+      {
+        "k": "prim",
+        "name": "undefined"
+      },
+      {
+        "k": "lit",
+        "value": "button",
+        "of": "string"
+      },
+      {
+        "k": "lit",
+        "value": "link",
+        "of": "string"
+      }
+    ]
+  },
+  "text": "\"button\" | \"link\" | undefined",
+  "facts": {
+    "description": "",
+    "tags": {},
+    "default": null,
+    "required": false,
+    "parent": {
+      "name": "ButtonProps",
+      "file": "objects/44-union-props.tsx"
+    },
+    "order": null
+  }
+}

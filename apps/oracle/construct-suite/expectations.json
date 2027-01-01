@@ -138,6 +138,7 @@
     "objects/41-destructured-default": {"verdicts":["identical","spelled"]},
     "objects/42-default-props": {"verdicts":["identical","spelled"]},
     "objects/43-code-default-over-tag": {"verdicts":["identical","spelled"]},
+    "objects/44-union-props": {"verdicts":["identical","spelled"]},
     "react/01-reactnode": {"verdicts":["identical","spelled"]},
     "react/02-children-reactnode": {"verdicts":["identical","spelled"]},
     "react/03-reactelement": {"verdicts":["identical","spelled"]},

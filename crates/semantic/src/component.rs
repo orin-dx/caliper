@@ -1,14 +1,18 @@
 //! One component's props from the checker: the export's call signature, its first parameter's type, that type's
 //! properties.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
-use caliper_docgen_core::types::ComponentExport;
-use caliper_docgen_core::types::PropParent;
 use caliper_docgen_core::types::semantic::{PropInterner, SemanticProp, unconverted_type};
+use caliper_docgen_core::types::{
+    ComponentExport, Diagnostic, DiagnosticCode, DiagnosticSeverity, PropParent, PropType,
+};
+use rustc_hash::FxHashMap;
 
 use crate::Target;
-use crate::convert::{Converter, PropKey, declared_in, without_undefined};
+use crate::convert::{Converter, PropKey, declared_in, union_of, without_undefined};
 use crate::declared::Asked;
 use crate::instantiate::{self, Instantiation};
 use crate::rpc::{CallError, Rpc, SignatureKind, SymbolInfo, TypeInfo, flag};
@@ -28,6 +32,8 @@ pub(crate) struct Props {
     pub(crate) composes: Option<Vec<String>>,
     /// See [`caliper_docgen_core::types::semantic::SemanticComponent::whole`].
     pub(crate) whole: Vec<PropParent>,
+    /// What the answer says about itself: that its props type holds no props to read (`any`, `unknown`).
+    pub(crate) diagnostic: Option<Diagnostic>,
 }
 
 /// What `@types/react` declares (`key`, `ref`, `children` on `PropsWithChildren`, HTML attributes) and the project does
@@ -138,6 +144,15 @@ pub(crate) async fn props_of(
     }
 
     let props_type = rpc.type_of_symbol(&first.reference).await?;
+    // `function Row<P extends Base>(props: P)`: no default names the instantiation a story renders, and `<Row />` infers
+    // nothing for `P`, so TypeScript instantiates it at its constraint, or `unknown` when it has none. The instantiation
+    // written without type arguments is that one (`Parameters` reads a generic signature at its constraints).
+    if props_type.flags & flag::TYPE_PARAMETER != 0 && !signature.type_parameters.is_empty() {
+        if !export.members.is_empty() {
+            return fallback("a generic sub-component reached through its parent's property is not instantiated");
+        }
+        return Ok(Answer::Instantiate(Instantiation { export: export.name, arguments: Vec::new() }));
+    }
     Ok(props_of_type(rpc, converter, interner, &props_type, target).await?.map_or_else(Answer::Fallback, Answer::Props))
 }
 
@@ -149,8 +164,19 @@ pub(crate) async fn props_of_type(
     props_type: &TypeInfo,
     target: &Target,
 ) -> Result<Result<Props, String>, CallError> {
-    if props_type.flags & (flag::ANY | flag::UNKNOWN | flag::UNION | flag::TYPE_PARAMETER) != 0 {
-        return Ok(Err("props type is any, unknown, generic or a union".to_string()));
+    // The structural result names what did not resolve (`Cannot resolve type 'Missing'`); the checker's error type
+    // says only that something did not.
+    if props_type.is_error() {
+        return Ok(Err("props type does not resolve".to_string()));
+    }
+    if props_type.flags & (flag::ANY | flag::UNKNOWN) != 0 {
+        return Ok(Ok(no_props(props_type, target)));
+    }
+    if props_type.flags & flag::UNION != 0 {
+        return union_props(rpc, converter, interner, props_type, target).await;
+    }
+    if props_type.flags & flag::TYPE_PARAMETER != 0 {
+        return Ok(Err("props type is an open type parameter".to_string()));
     }
 
     let own: Vec<SymbolInfo> = rpc
@@ -224,7 +250,97 @@ pub(crate) async fn props_of_type(
     let mut converted = props.into_iter();
     let props: Vec<Arc<SemanticProp>> =
         layered.into_iter().filter_map(|slot| slot.or_else(|| converted.next().flatten())).collect();
-    Ok(Ok(Props { props, composes, whole }))
+    Ok(Ok(Props { props, composes, whole, diagnostic: None }))
+}
+
+/// A props type of `any` or `unknown` holds no props: the component answers with none, and a warning says why.
+fn no_props(props_type: &TypeInfo, target: &Target) -> Props {
+    let written = if props_type.flags & flag::ANY != 0 { "any" } else { "unknown" };
+    let mut diagnostic = Diagnostic::new(
+        DiagnosticSeverity::Warning,
+        DiagnosticCode::OpaqueType,
+        format!("`{}` takes props of type `{written}`, so it has no props to document", target.display_name),
+    )
+    .with_help("Type the component's props parameter with an interface or an object type.");
+    diagnostic.affects = vec![target.key.clone()];
+    Props { props: Vec::new(), composes: Some(Vec::new()), whole: Vec::new(), diagnostic: Some(diagnostic) }
+}
+
+/// The props of a union props type (`ButtonProps | LinkProps`), as the structural result merges them: every prop of
+/// any member with props, in the order the members first declare them, typed as the union of its distinct types, and
+/// required only when every such member requires it. A member that is not an object type (`undefined`, `string`) has
+/// no props and says nothing about presence. Members are read with no layering, so no prop is left to a layer one
+/// member collapses and another lists, and the union reaches no interface whole.
+fn union_props<'a>(
+    rpc: &'a Rpc,
+    converter: &'a Converter,
+    interner: &'a PropInterner,
+    props_type: &'a TypeInfo,
+    target: &'a Target,
+) -> Read<'a> {
+    Box::pin(async move {
+        let member_target = Target { layering: None, ..target.clone() };
+        let mut variants = Vec::new();
+        for member in converter.members(props_type).await? {
+            if member.flags & (flag::OBJECT | flag::INTERSECTION) == 0 {
+                continue;
+            }
+            match props_of_type(rpc, converter, interner, &member, &member_target).await? {
+                Ok(props) if props.props.is_empty() => {}
+                Ok(props) => variants.push(props),
+                Err(reason) => return Ok(Err(format!("a member of the props union: {reason}"))),
+            }
+        }
+        Ok(Ok(merge_variants(interner, variants)))
+    })
+}
+
+/// The props a props type holds, or why the component keeps its structural result, boxed where reading recurses.
+type Read<'a> = Pin<Box<dyn Future<Output = Result<Result<Props, String>, CallError>> + Send + 'a>>;
+
+/// One prop across the members of a union props type.
+struct Variant {
+    first: Arc<SemanticProp>,
+    types: Vec<PropType>,
+    seen: usize,
+    required: bool,
+}
+
+fn merge_variants(interner: &PropInterner, variants: Vec<Props>) -> Props {
+    let mut merged: Vec<Variant> = Vec::new();
+    let mut at: FxHashMap<String, usize> = FxHashMap::default();
+    let mut composes: Option<Vec<String>> = Some(Vec::new());
+    for variant in &variants {
+        match (&mut composes, &variant.composes) {
+            (Some(all), Some(names)) => {
+                all.extend(names.iter().filter(|name| !all.contains(name)).cloned().collect::<Vec<_>>());
+            }
+            (composes, _) => *composes = None,
+        }
+        for prop in &variant.props {
+            let index = *at.entry(prop.name.clone()).or_insert_with(|| {
+                merged.push(Variant { first: prop.clone(), types: Vec::new(), seen: 0, required: true });
+                merged.len() - 1
+            });
+            let Some(entry) = merged.get_mut(index) else { continue };
+            if !entry.types.contains(&prop.prop_type) {
+                entry.types.push(prop.prop_type.clone());
+            }
+            entry.seen += 1;
+            entry.required &= prop.required;
+        }
+    }
+    let props = merged
+        .into_iter()
+        .map(|Variant { first, types, seen, required }| {
+            let required = required && seen == variants.len();
+            if types.len() == 1 && required == first.required {
+                return first;
+            }
+            interner.share(SemanticProp { prop_type: union_of(types), required, ..SemanticProp::clone(&first) })
+        })
+        .collect();
+    Props { props, composes, whole: Vec::new(), diagnostic: None }
 }
 
 /// Of a component's props `own`, in order, those to convert, and a slot per prop of `own`: `Some` for one the merge

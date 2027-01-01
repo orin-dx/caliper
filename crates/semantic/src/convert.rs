@@ -1663,6 +1663,11 @@ impl Converter {
     }
 
     /// The members of a union, intersection or template literal, and how many there are.
+    /// A union's or intersection's members, as the checker lists them.
+    pub(crate) async fn members(&self, info: &TypeInfo) -> Result<Vec<TypeInfo>, CallError> {
+        self.parts(info.id, Parts::Members).await
+    }
+
     async fn members_of(&self, info: &TypeInfo) -> Result<(Vec<TypeInfo>, usize), CallError> {
         let members = self.parts(info.id, Parts::Members).await?;
         let total = members.len();
@@ -2211,7 +2216,7 @@ fn simple(info: &TypeInfo) -> Option<PropType> {
 
 /// A union of converted members: `false | true` is `boolean`, a union inside a union is flattened, a repeated member
 /// is kept once, and a union of one is that member.
-fn union_of(converted: Vec<PropType>) -> PropType {
+pub(crate) fn union_of(converted: Vec<PropType>) -> PropType {
     let mut flat = Vec::with_capacity(converted.len());
     for member in converted {
         match member {
