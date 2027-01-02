@@ -1,0 +1,58 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MBACAAAYET5EPBG4JMW6VA30",
+  "strategy": "manual-commit",
+  "branch": "refactor/s7e-1-thin-parity",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "crates/core/src/react_types.rs",
+    "crates/core/src/relevance/mod.rs",
+    "crates/core/src/resolver/collected.rs",
+    "crates/core/src/resolver/named.rs",
+    "crates/core/src/resolver/thin.rs",
+    "crates/core/src/types/semantic/tests.rs",
+    "crates/core/tests/thin_fallback.rs",
+    "crates/semantic/tests/thin_parity.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 18,
+    "cache_creation_tokens": 105045,
+    "cache_read_tokens": 2159396,
+    "output_tokens": 2937,
+    "api_call_count": 9,
+    "subagent_tokens": {
+      "input_tokens": 58,
+      "cache_creation_tokens": 45775,
+      "cache_read_tokens": 7462481,
+      "output_tokens": 11766,
+      "api_call_count": 28
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1716,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1710,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "094e719aed9ad1f72a2f660c9976b23a3fbb4b17"
+  ]
+}

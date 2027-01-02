@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01B9k22L5rsEzDQQ328EYBjV",
+  "agent_id": "ace69be7f477a4222",
+  "task_description": "Expose exclude_prefixes on all surfaces",
+  "token_usage": {
+    "input_tokens": 132,
+    "cache_creation_tokens": 175271,
+    "cache_read_tokens": 7677711,
+    "output_tokens": 26634,
+    "api_call_count": 65
+  },
+  "started_at": "2027-01-01T20:38:42.152068-08:00",
+  "completed_at": "2027-01-01T20:54:22.792193-08:00"
+}
