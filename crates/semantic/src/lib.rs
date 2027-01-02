@@ -1410,6 +1410,30 @@ mod tests {
         assert_eq!(outcome, resolve(request));
     }
 
+    /// A flag a test can wait on, for a state another thread reaches: no polling loop, no sleep.
+    #[derive(Default)]
+    struct Flag {
+        raised: std::sync::Mutex<bool>,
+        changed: std::sync::Condvar,
+    }
+
+    impl Flag {
+        fn raise(&self) {
+            *self.raised.lock().unwrap() = true;
+            self.changed.notify_all();
+        }
+
+        fn is_raised(&self) -> bool {
+            *self.raised.lock().unwrap()
+        }
+
+        /// Blocks until raised or `timeout` passes; whether it is raised.
+        fn wait(&self, timeout: Duration) -> bool {
+            let guard = self.raised.lock().unwrap();
+            *self.changed.wait_timeout_while(guard, timeout, |raised| !*raised).unwrap().0
+        }
+    }
+
     /// Stands in for the checker: numbers each snapshot a `createSnapshot` or `updateSnapshot` makes, refuses every
     /// question about them, and records which were released, the most alive at once, every request in the order
     /// handled and whether the session was closed.
@@ -1419,7 +1443,7 @@ mod tests {
         released: Arc<Mutex<Vec<u64>>>,
         peak: Arc<AtomicU64>,
         handled: Arc<Mutex<Vec<String>>>,
-        closed: Arc<std::sync::atomic::AtomicBool>,
+        closed: Arc<Flag>,
         /// The snapshot whose rooting anew (`updateSnapshot` with `reconfigurePrograms`) is refused.
         refuse_rooting: Option<u64>,
     }
@@ -1462,7 +1486,7 @@ mod tests {
         fn discard(&self, _method: &str, _answer: &str) {}
 
         fn close(&self) {
-            self.closed.store(true, Ordering::Release);
+            self.closed.raise();
         }
     }
 
@@ -1500,10 +1524,7 @@ mod tests {
 
         let (_, taken) = resolve_taking(request.clone(), None, Some(early));
 
-        let waited = std::time::Instant::now();
-        while !seen.closed.load(Ordering::Acquire) && waited.elapsed() < Duration::from_secs(10) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        seen.closed.wait(Duration::from_secs(10));
         (taken, seen)
     }
 
@@ -1521,7 +1542,7 @@ mod tests {
         assert_eq!(*seen.made.lock().unwrap(), (1..=8).collect::<Vec<u64>>());
         assert_eq!(released, (1..=8).collect::<Vec<u64>>());
         assert_eq!(seen.peak.load(Ordering::Relaxed), 8);
-        assert!(seen.closed.load(Ordering::Acquire));
+        assert!(seen.closed.is_raised());
     }
 
     /// A lane whose rooting is refused, whichever it is: the run stops that checker, whose shutdown takes every snapshot
@@ -1536,7 +1557,7 @@ mod tests {
             let (taken, seen) = through_an_early_fake(&request, Some(refused));
 
             assert_eq!(taken, Taken::Rebuilt, "lane {refused}");
-            assert!(seen.closed.load(Ordering::Acquire), "lane {refused}: the checker was not stopped");
+            assert!(seen.closed.is_raised(), "lane {refused}: the checker was not stopped");
             assert_eq!(*seen.released.lock().unwrap(), Vec::<u64>::new(), "lane {refused}");
             let handled = seen.handled.lock().unwrap().clone();
             let at = handled.iter().position(|method| method == "refused").unwrap();
