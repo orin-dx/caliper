@@ -872,6 +872,12 @@ mod tests {
     }
 
     #[test]
+    fn a_block_michi_refuses_is_named_and_not_dropped() {
+        let err = michi_core::toon::ToonError::InvalidFieldName { name: "name".into() };
+        assert_eq!(render_error("props", &err), "props: \"not rendered: field \\\"name\\\" appears more than once\"");
+    }
+
+    #[test]
     fn a_discriminated_union_names_its_discriminant() {
         let mut entry = entry_with(
             vec![
