@@ -148,8 +148,9 @@ pub struct ExtractArgs {
     #[arg(long, hide = true, conflicts_with = "no_checker")]
     pub no_structural_fallback: bool,
 
-    /// The thin structural fallback (ADR 0026, slice S7c): structural resolution covers module-level, non-generic
-    /// project declarations only; every other form is `opaque` (`needsChecker`) with a diagnostic. Where the checker answers, its answer is unchanged
+    /// The thin structural fallback (ADR 0026, slice S7c) under `--no-checker`: structural resolution covers
+    /// module-level, non-generic project declarations only; every other form is `opaque` (`needsChecker`) with a
+    /// diagnostic. A run with the checker always resolves this way
     #[arg(long, hide = true, conflicts_with = "no_structural_fallback")]
     pub thin_fallback: bool,
 }

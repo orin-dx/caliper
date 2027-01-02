@@ -15,7 +15,9 @@ pub fn cmd_inspect(args: crate::InspectArgs, config: ConfigSource<'_>) -> Result
         extra_builtins: &[],
         collapse_inherited_props: args.collapse_inherited_props.map(Into::into),
     })?;
-    let mut output = caliper_docgen_core::pipeline::extract(&options);
+    // The checker's answer is merged over a thin structural pass, as `extract`'s is.
+    let structural = if args.no_checker { options.clone() } else { options.for_checker_run() };
+    let mut output = caliper_docgen_core::pipeline::extract(&structural);
     apply_checker(&options, args.no_checker, Some(&args.component), &mut output);
 
     let component = output.components.get(&args.component).ok_or_else(|| {

@@ -149,9 +149,9 @@ fn a_run_keeps_its_aliases_for_the_checker_only_where_it_merges_the_checkers_ans
         drop(session.initialize());
         assert_eq!(session.component_keys(), expected, "lazy: {lazy}");
     }
-    // Not when the run has no checker, or is the thin fallback.
-    for (fallback, checker) in [(false, false), (true, true)] {
-        assert!(!keeps_undecided(&options(fallback, checker)));
+    // Not when the run has no checker; a run with the checker keeps them whichever structural pass it asks for.
+    for (fallback, checker, keeps) in [(false, false, false), (true, false, false), (true, true, true)] {
+        assert_eq!(keeps_undecided(&options(fallback, checker)), keeps, "{fallback} {checker}");
     }
     assert_eq!(aliases(&extract_with_early_roots(&options(false, false), |_| {})), Vec::<String>::new());
 }

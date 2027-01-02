@@ -202,6 +202,7 @@ pub fn extract_with_early_roots(
     on_roots: impl FnOnce(Vec<Utf8PathBuf>),
 ) -> ExtractionOutput {
     crate::extractor::use_big_stack_global_pool();
+    let options = &options.for_checker_run();
     revision::Revision::cold_output_early(options, Some(Box::new(on_roots)), keeps_undecided(options))
 }
 

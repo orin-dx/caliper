@@ -117,7 +117,7 @@ pub struct CollapseContext {
     pub generated_keys: bool,
     /// Whether the run kept an imported-member alias or factory result with nothing to show structurally for the
     /// checker to answer ([`crate::pipeline::keeps_undecided`]): the merge drops the ones the checker leaves empty.
-    /// A run that is not the thin fallback, which keeps the ones that name a callee.
+    /// Every run but [`Self::OFF`].
     pub undecided: bool,
 }
 
@@ -127,7 +127,7 @@ impl CollapseContext {
 
     /// The run's choices.
     pub fn of(options: &PipelineOptions) -> Self {
-        Self { mode: options.collapse_inherited_props, generated_keys: true, undecided: !options.thin_fallback }
+        Self { mode: options.collapse_inherited_props, generated_keys: true, undecided: true }
     }
 
     /// Whether a source only the checker read collapses: `reaching` of its members reach the component
@@ -262,7 +262,8 @@ pub struct PipelineOptions {
     pub checker: bool,
     /// Resolve structurally only module-level, non-generic project declarations, loading no dependency (ADR 0026, slice
     /// S7c): every other form is `opaque` with [`OpaqueReason::NeedsChecker`](crate::types::OpaqueReason::NeedsChecker)
-    /// and a diagnostic. Off by default; `extract --thin-fallback` turns it on.
+    /// and a diagnostic. Off by default; a run that merges the checker's answer turns it on
+    /// ([`Self::for_checker_run`]), and `extract --no-checker --thin-fallback` asks it of a run without.
     pub thin_fallback: bool,
 }
 
@@ -285,6 +286,19 @@ impl Default for PipelineOptions {
 }
 
 impl PipelineOptions {
+    /// Whether the structural pass is the thin fallback: whenever the checker runs (ADR 0026, S7e), which answers every
+    /// form the thin fallback declines, and without it only when [`Self::thin_fallback`] asks.
+    pub fn thin(&self) -> bool {
+        self.checker || self.thin_fallback
+    }
+
+    /// These options for the structural pass of a run that merges the checker's answer over it (`extract`, `check` and
+    /// `inspect` with the checker): the thin fallback whenever the checker runs ([`Self::thin`]). A bare
+    /// [`crate::pipeline::extract`] resolves as [`Self::thin_fallback`] says, the full resolver by default.
+    pub fn for_checker_run(&self) -> Self {
+        Self { thin_fallback: self.thin(), ..self.clone() }
+    }
+
     /// Where the parse cache (and `extract`'s kept checker answer) live: `cache_dir` when set, else
     /// `node_modules/.cache/caliper-docgen` under the nearest ancestor of the first source directory that has a
     /// `node_modules` or a `package.json`, so running from another directory neither misses the project's cache nor
@@ -355,8 +369,8 @@ mod tests {
     fn a_dependency_s_source_is_one_by_its_path() {
         let cx = CollapseContext::of(&PipelineOptions::default());
         let thin = CollapseContext::of(&PipelineOptions { thin_fallback: true, ..Default::default() });
-        // Every run lays out what only the checker read; only the thin fallback settles no alias.
-        assert_eq!((cx.generated_keys, cx.undecided, thin.generated_keys, thin.undecided), (true, true, true, false));
+        // Every run lays out what only the checker read and settles its aliases, the thin fallback's too.
+        assert_eq!((cx.generated_keys, cx.undecided, thin.generated_keys, thin.undecided), (true, true, true, true));
         let decide = |file: &str| cx.collapses(file, "SystemProperties", LARGE_API_SOURCE + 1);
         assert_eq!(
             [

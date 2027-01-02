@@ -705,6 +705,7 @@ pub(crate) fn merge_answer(
     };
     // The props of a collapsed source are its layer's, not listed again.
     let omits = without_react_names(&semantic.omits, &semantic.react.names);
+    let structural_layers = entry.inheritance.len();
     let (own, notable) = layer_checker_props(entry, own, (&semantic.whole, &semantic.generated), &omits, cx);
     let structural_left = opaque.iter().any(|name| !own.iter().any(|answered| answered.name == *name));
     let read_here;
@@ -726,7 +727,7 @@ pub(crate) fn merge_answer(
     }
     move_notable(entry, &notable);
     if cx.checker_layers() && !expanded && policy.html_attributes != crate::types::options::HtmlAttributeMode::None {
-        react_layers(entry, &semantic.react);
+        react_layers(entry, &semantic.react, structural_layers);
     }
     listed_props_leave_layers(entry, true);
     match cx.checker_layers() {
@@ -759,13 +760,14 @@ const WITHOUT_REF: &str = "ComponentPropsWithoutRef";
 /// answer read React's declarations only for the forms it can follow and named a library's alias of the rest. A layer
 /// the entry has for the same element keeps its name (a library's alias of `ComponentPropsWithoutRef` takes that name,
 /// as reading the library's declaration gives it) and file and takes the keys the props type omits; one it has not is
-/// added, named as the checker names the type (`ComponentPropsWithoutRef` under `PropsWithoutRef`).
+/// added after the `structural_layers` the entry had before the merge and ahead of those the answer added for the
+/// project's own sources, named as the checker names the type (`ComponentPropsWithoutRef` under `PropsWithoutRef`).
 ///
 /// The names the element layers hold are every `@types/react` property of the props type, in name order (the listing
 /// takes out those it lists, [`listed_props_leave_layers`]). With one element layer they are all its own. With several
 /// (MUI's table cell is `th` and `td` attributes), each keeps the members the structural answer gave it and the first
 /// takes the names none holds, as the structural resolver gives a name to the first layer declaring it.
-fn react_layers(entry: &mut ComponentEntry, react: &ReactFacts) {
+fn react_layers(entry: &mut ComponentEntry, react: &ReactFacts, structural_layers: usize) {
     // `key` is no attribute of an element (React declares it on every component, not on the element).
     let mut names: Vec<String> = react.names.iter().filter(|name| *name != "key").cloned().collect();
     names.sort_unstable();
@@ -783,6 +785,7 @@ fn react_layers(entry: &mut ComponentEntry, react: &ReactFacts) {
         let takes_ref = matches!(bare, "ComponentProps" | "ComponentPropsWithRef" | "HTMLProps" | "DetailedHTMLProps");
         names.iter().filter(|name| takes_ref || *name != "ref").cloned().collect()
     };
+    let mut added = 0;
     for (index, fact) in react.layers.iter().enumerate() {
         let first = index == 0;
         match entry.inheritance.iter_mut().find(|layer| layer.html_element.as_deref() == Some(&*fact.html_element)) {
@@ -804,15 +807,26 @@ fn react_layers(entry: &mut ComponentEntry, react: &ReactFacts) {
             None => {
                 let type_name = if fact.without_ref { WITHOUT_REF.to_string() } else { fact.type_name.clone() };
                 let members = if first { held(&type_name) } else { Vec::new() };
-                entry.inheritance.push(InheritedLayer {
-                    type_name,
-                    file_name: fact.file_name.clone(),
-                    omitted: fact.omitted.clone(),
-                    html_element: Some(fact.html_element.clone()),
-                    total_props: u32::try_from(members.len()).unwrap_or(u32::MAX),
-                    members,
-                    used: Vec::new(),
-                });
+                // Ahead of the layers the answer added for the project's own sources, behind a dependency's: the
+                // structural resolver reads the project's declarations, the element type first where a props type
+                // spreads it into its own (Chakra's `Omit<ComponentPropsWithoutRef<T>, …> & SystemProperties`), and no
+                // dependency's.
+                let at = (structural_layers + added..entry.inheritance.len())
+                    .find(|at| !crate::types::options::in_node_modules(&entry.inheritance[*at].file_name))
+                    .unwrap_or(entry.inheritance.len());
+                added += 1;
+                entry.inheritance.insert(
+                    at,
+                    InheritedLayer {
+                        type_name,
+                        file_name: fact.file_name.clone(),
+                        omitted: fact.omitted.clone(),
+                        html_element: Some(fact.html_element.clone()),
+                        total_props: u32::try_from(members.len()).unwrap_or(u32::MAX),
+                        members,
+                        used: Vec::new(),
+                    },
+                );
             }
         }
     }
@@ -1737,7 +1751,7 @@ fn settle_aliases(output: &mut ExtractionOutput, undecided: &[String]) -> Vec<St
             output
                 .components
                 .get(*key)
-                .is_some_and(|entry| nothing_to_show(entry) || declared.contains(&entry.display_name.as_str()))
+                .is_some_and(|entry| nothing_to_show(entry) || renames_declared(entry, &declared))
         })
         .cloned()
         .collect();
@@ -1749,6 +1763,15 @@ fn settle_aliases(output: &mut ExtractionOutput, undecided: &[String]) -> Vec<St
         forget_keys(&mut output.diagnostics, &gone);
     }
     gone
+}
+
+/// Whether `entry` is an alias of a component of its name that the project declares (`export const Alert =
+/// InternalAlert`): that component, not a second one. A factory's result is a component of its own whatever its name
+/// (`export const Row = createComponent<Props>()` beside another file's `Row`), which the thin fallback keeps with no
+/// props for the checker to answer.
+fn renames_declared(entry: &ComponentEntry, declared: &[&str]) -> bool {
+    entry.detected_by == crate::types::collected::DetectionRule::ImportedMemberAlias
+        && declared.contains(&entry.display_name.as_str())
 }
 
 /// Takes the components `gone` out of what `diagnostics` affect, and drops a diagnostic that was about them alone.

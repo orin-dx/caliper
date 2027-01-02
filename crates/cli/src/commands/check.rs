@@ -19,7 +19,9 @@ pub fn cmd_check(args: crate::CheckArgs, quiet: bool, config: ConfigSource<'_>) 
         collapse_inherited_props: args.collapse_inherited_props.map(Into::into),
     })?;
     let started_at = std::time::Instant::now();
-    let mut output = caliper_docgen_core::pipeline::extract(&options);
+    // The checker's answer is merged over a thin structural pass, as `extract`'s is.
+    let structural = if args.no_checker { options.clone() } else { options.for_checker_run() };
+    let mut output = caliper_docgen_core::pipeline::extract(&structural);
     apply_checker(&options, args.no_checker, None, &mut output);
     output.stats.duration_ms = u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
 

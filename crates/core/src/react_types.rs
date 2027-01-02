@@ -512,12 +512,23 @@ pub fn react_attribute_mode(
     if expanded { mode } else { crate::pipeline::HtmlAttributeMode::Curated }
 }
 
-/// The names `entry`, a structural answer, shows as typed rows: its `props` and its `notableInherited` (a curated
-/// attribute, a member the body reads). A name relevance puts forward that the answer holds only in a layer's `used`
-/// list stays a name in both lanes, so the lanes list the same rows. The one answer of which names are visible that
-/// both checker merges and the checker's request read.
+/// The names `entry`, a structural answer, shows as typed rows: its `props`, its `notableInherited` (a curated
+/// attribute, a member the body reads) and the props its body reads. A body read the answer holds in no layer is of a
+/// source only the checker reads (Chakra's `HTMLChakraProps<"div">`, which the thin fallback declines): it is a row, as
+/// relevance makes a read member of a source the structural pass reads. A name relevance puts forward that the answer
+/// holds only in a layer's `used` list stays a name in both lanes, so the lanes list the same rows. The one answer of
+/// which names are visible that both checker merges and the checker's request read.
 pub fn visible_rows(entry: &crate::types::ComponentEntry) -> std::collections::BTreeSet<String> {
-    entry.props.keys().chain(entry.notable_inherited.keys()).cloned().collect()
+    let layered = |name: &str| entry.inheritance.iter().any(|layer| layer.members.iter().any(|member| member == name));
+    let reads = entry.relevance.iter().flat_map(|placement| placement.reads()).filter(|name| !layered(name));
+    entry
+        .props
+        .keys()
+        .chain(entry.notable_inherited.keys())
+        .map(String::as_str)
+        .chain(reads)
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Whether a checker merge takes the checker's prop `name` under `mode` ([`react_attribute_mode`]): its own props
