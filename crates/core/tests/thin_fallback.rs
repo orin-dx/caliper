@@ -171,9 +171,9 @@ fn each_form_outside_the_subset_is_opaque_and_names_it() {
     assert_eq!(type_of(&thin, "Forms", "j"), size);
     assert_eq!(type_of(&full, "Forms", "j"), size);
     assert_eq!(type_of(&thin, "List", "label"), json!({ "kind": "string" }));
-    // One diagnostic per declined form.
-    // One diagnostic per declined form; `k` prints as `i` does, and a run reports a diagnostic once.
-    assert_eq!(thin_messages(&thin, DiagnosticSeverity::Info).len(), expected.len() + 2);
+    // One diagnostic per declined form, plus `ToneBox.tone`'s; `k` prints as `i` does, and a run reports a diagnostic
+    // once. `List.item` is read, so it declines nothing.
+    assert_eq!(thin_messages(&thin, DiagnosticSeverity::Info).len(), expected.len() + 1);
 
     // The full resolver reads them: the change is the thin fallback's alone.
     for (prop, ty) in &expected {
