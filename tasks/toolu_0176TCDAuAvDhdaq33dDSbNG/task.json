@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_0176TCDAuAvDhdaq33dDSbNG",
+  "agent_id": "abef07bff9dd4dd2c",
+  "task_description": "Tests for 4 surviving mutants from #602",
+  "token_usage": {
+    "input_tokens": 84,
+    "cache_creation_tokens": 116962,
+    "cache_read_tokens": 3416400,
+    "output_tokens": 22647,
+    "api_call_count": 40
+  },
+  "started_at": "2027-01-01T19:38:08.457063-08:00",
+  "completed_at": "2027-01-01T19:55:35.428309-08:00"
+}
