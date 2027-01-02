@@ -68,6 +68,8 @@ const MAX_MEMBERS: [usize; 2] = [500, 120];
 /// type of Mantine's core is 196 KB; Chakra's style props were 25 MB. The cut is reported as a depth truncation, since
 /// a limit kind of its own would change the output schema.
 const MAX_SIZE: usize = 256 * 1024 / MIN_TYPE_BYTES;
+/// How many properties of an object [`Converter::fields`] converts at once before it checks the size budget.
+const FIELD_CHUNK: usize = 64;
 /// The fewest bytes one type takes in the JSON output: `{"kind":"any"}`.
 const MIN_TYPE_BYTES: usize = 14;
 // One type past the budget is more than 256 KiB.
@@ -1971,7 +1973,7 @@ impl Converter {
 
         // Which of a signature's parameters are optional is read from the printed type here, and nowhere else.
         let Some(markers) = self.printed_markers(info.id, &calls, &constructs).await? else {
-            return self.unreadable_signatures(info.id).await;
+            return self.unreadable(info, boundary, cx).await;
         };
         let mut signatures = Vec::with_capacity(calls.len() + constructs.len());
         for (kind, group, printed) in
@@ -1981,7 +1983,7 @@ impl Converter {
                 let printed = printed.get(index).map(Vec::as_slice);
                 let Some((type_params, params, return_type)) = self.signature_parts(signature, printed, &inner).await?
                 else {
-                    return self.unreadable_signatures(info.id).await;
+                    return self.unreadable(info, boundary, cx).await;
                 };
                 signatures.push(CallSignature { kind, type_params, params, return_type });
             }
@@ -2244,12 +2246,20 @@ impl Converter {
                 .get(listed, || async { Ok(self.shared_types(self.rpc.types_of_symbols(&references).await?)) })
                 .await?
         };
-        let converted = self.convert_all(&types, cx).await?;
         let mut fields = Vec::with_capacity(properties.len() + indexes.len());
-        for (property, prop_type) in properties.iter().zip(converted) {
-            let required = property.flags & flag::SYMBOL_OPTIONAL == 0;
-            let prop_type = without_undefined(prop_type, !required);
-            fields.push(ObjectField::new(property.member_name().to_string(), prop_type, required, String::new()));
+        // Converted a chunk at a time, and no further once the fields are past the size budget: the object is cut then
+        // whatever its other members are ([`Self::convert`]), so converting them only costs memory (a Chakra provider's
+        // `value: Partial<Props>` of 700 style props took 490 MiB before its cut).
+        for (properties, types) in properties.chunks(FIELD_CHUNK).zip(types.chunks(FIELD_CHUNK)) {
+            let converted = self.convert_all(types, cx).await?;
+            for (property, prop_type) in properties.iter().zip(converted) {
+                let required = property.flags & flag::SYMBOL_OPTIONAL == 0;
+                let prop_type = without_undefined(prop_type, !required);
+                fields.push(ObjectField::new(property.member_name().to_string(), prop_type, required, String::new()));
+            }
+            if fields_past_size_budget(&fields, MAX_SIZE) {
+                return Ok(fields);
+            }
         }
         let mut sides: Vec<&TypeInfo> = Vec::with_capacity(indexes.len() * 2);
         for index in indexes {
@@ -2368,6 +2378,15 @@ impl Converter {
         }
         let stated = signature_markers(&self.display_expanded(id).await?);
         Ok(stated.filter(|stated| stated.calls.len() == calls.len() && stated.constructs.len() == constructs.len()))
+    }
+
+    /// A callable type whose signatures cannot be read ([`Self::unreadable_signatures`]): a dependency's interface is its
+    /// name, as a non-callable one is (MUI's `StorageManager`, which the checker prints by name, so no marker is read).
+    async fn unreadable(&self, info: &TypeInfo, boundary: Option<&Origin>, cx: &Cx) -> Result<PropType, CallError> {
+        match boundary {
+            Some(origin) => self.named_type(info, origin, cx).await,
+            None => self.unreadable_signatures(info.id).await,
+        }
     }
 
     /// A type whose signatures state parameters that cannot be told optional from required is not given a shape that
@@ -2881,6 +2900,31 @@ mod tests {
         assert!(matches!(style, PropType::Truncated { limit: TruncationLimit::Depth, .. }), "{style:?}");
         assert_eq!(calls.get("isReadonlySymbol"), None, "{calls:?}");
         assert_eq!(calls.get("readonly classified"), None, "{calls:?}");
+    }
+
+    /// An object cut by the size budget converts no property past the chunk that took it over: 300 properties, each a
+    /// union of 110 literals of its own (111 types), pass the budget in the third chunk of [`FIELD_CHUNK`], so the
+    /// members of 192 unions are asked, not 300. Converting them all is what a Chakra provider's `value:
+    /// Partial<Props>` spent 490 MiB on before its cut.
+    #[test]
+    fn an_object_past_the_size_budget_converts_no_property_after_the_chunk_that_passes_it() {
+        let unions: Vec<String> = (0..300)
+            .map(|union| {
+                let literals: Vec<String> = (0..110).map(|index| format!("'u{union}v{index}'")).collect();
+                format!("type L{union} = {};", literals.join(" | "))
+            })
+            .collect();
+        let properties: Vec<String> = (0..300).map(|index| format!("p{index}: L{index};")).collect();
+        let source = format!(
+            "{}\nexport function C(props: {{ style: {{ {} }} }}) {{ return null; }}\n",
+            unions.join("\n"),
+            properties.join(" ")
+        );
+        let (outcome, calls) = answered_with_calls(&source);
+        let [component] = outcome.components.as_slice() else { panic!("{outcome:?}") };
+        let style = &component.props.iter().find(|prop| prop.name == "style").unwrap().prop_type;
+        assert!(matches!(style, PropType::Truncated { limit: TruncationLimit::Depth, .. }), "{style:?}");
+        assert_eq!(calls.get("getTypesOfType"), Some(&(3 * FIELD_CHUNK as u64)), "{calls:?}");
     }
 
     /// One property fewer, 168 of them (18,649 types), and the object is kept and its fields are asked whether they are

@@ -10,14 +10,21 @@
 //! Every answer is kept for the snapshot, keyed by what it depends on: a declaration's symbol by the declaration, a
 //! parent's name by the parent, and a prop's JSDoc by its declarations, which is where the checker reads it, so the
 //! props a library's components share (an instantiation or an `Omit` makes a new symbol for each) are asked about once.
+//!
+//! An interface member with no description of its own takes the one its base types give the member of its name, as
+//! TypeScript's `getDocumentationComment` does (`findBaseOfDeclaration`) and the checker's answer does not: MUI's
+//! `PopoverProps` redeclares `onClose?: ModalProps['onClose']` undocumented over `StandardProps<ModalProps>`.
 
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 
 use caliper_docgen_core::types::PropParent;
 use rustc_hash::{FxHashMap, FxHashSet};
 use tokio::sync::OnceCell;
 
-use crate::asked::{BatchAnswers, Mine, Taken, Theirs};
+use crate::asked::{Answers, BatchAnswers, Mine, Taken, Theirs};
 use crate::convert::declared_in;
 use crate::rpc::{Ask, CallError, CompactSymbol, JsDocTag, Location, Rpc, SymbolInfo, SymbolRef, decode, flag};
 
@@ -56,7 +63,18 @@ pub(crate) struct Memo {
     parents: BatchAnswers<CompactSymbol, Option<String>>,
     /// The program's files by the path a declaration names: the path itself, and lower-cased.
     files: OnceCell<FxHashMap<String, String>>,
+    /// The description an interface's bases give a member it declares undocumented, by the interface and the name.
+    inherited: Answers<(CompactSymbol, String), String>,
+    /// An interface's base types, in the order it names them; none for a non-interface.
+    bases: Answers<CompactSymbol, Arc<[u64]>>,
 }
+
+/// How many bases deep [`inherited`] looks for a description: MUI's go two deep (`TextFieldProps` over
+/// `BaseTextFieldProps` over `FormControlProps`).
+const MAX_INHERITED_DEPTH: usize = 4;
+
+/// A future a recursive lookup boxes.
+type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<T, CallError>> + Send + 'a>>;
 
 /// The request a batch holds for one answer, so the answer is read in the shape its method returns, and kept.
 enum Pending {
@@ -173,6 +191,11 @@ pub(crate) async fn declared(rpc: &Rpc, memo: &Memo, asked: &[Asked<'_>]) -> Res
     let mut found = Vec::with_capacity(asked.len());
     for (prop, slots) in asked.iter().zip(&declares) {
         let key = jsdoc_key(prop.property);
+        let mut description =
+            if prop.description { memo.descriptions.peek(&key).unwrap_or_default() } else { String::new() };
+        if prop.description && description.is_empty() {
+            description = inherited_by_declarations(rpc, memo, &prop.property.name, slots, 0).await?;
+        }
         let mut interfaces = prop.property.declarations.iter().zip(slots).map(|(declaration, slot)| {
             let parent = slot.as_ref()?.0.as_ref()?;
             let name = parents.get(parent).cloned().flatten()?;
@@ -184,17 +207,83 @@ pub(crate) async fn declared(rpc: &Rpc, memo: &Memo, asked: &[Asked<'_>]) -> Res
         let parent = interfaces.next().flatten();
         let declarations = parent.iter().cloned().chain(interfaces.flatten()).collect();
         found.push(Declared {
-            description: if prop.description {
-                memo.descriptions.peek(&key).unwrap_or_default()
-            } else {
-                String::new()
-            },
+            description,
             tags: if prop.tags { memo.tags.peek(&key).unwrap_or_default() } else { BTreeMap::new() },
             parent,
             declarations,
         });
     }
     Ok(found)
+}
+
+/// The description the first of `declares` whose interface inherits one for `name` gives: each declaration's symbol by
+/// the interface it is a member of.
+async fn inherited_by_declarations(
+    rpc: &Rpc,
+    memo: &Memo,
+    name: &str,
+    declares: &[DeclaredSymbol],
+    depth: usize,
+) -> Result<String, CallError> {
+    for (parent, member) in declares.iter().flatten() {
+        let Some(parent) = parent else { continue };
+        let description = inherited(rpc, memo, parent, member, name, depth).await?;
+        if !description.is_empty() {
+            return Ok(description);
+        }
+    }
+    Ok(String::new())
+}
+
+/// What the bases of `interface` (the parent of `member`, named `name`) describe `name` as: the first base that has the
+/// property decides, its own description or, when it has none, the one its declarations inherit in turn.
+fn inherited<'a>(
+    rpc: &'a Rpc,
+    memo: &'a Memo,
+    interface: &'a CompactSymbol,
+    member: &'a SymbolRef,
+    name: &'a str,
+    depth: usize,
+) -> Boxed<'a, String> {
+    Box::pin(memo.inherited.get((interface.clone(), name.to_string()), move || async move {
+        let bases = memo.bases.get(interface.clone(), || base_types(rpc, member)).await?;
+        // TypeScript's `findBaseOfDeclaration`: the first base that has the property decides.
+        let mut found = None;
+        for base in bases.iter() {
+            found = rpc.property(*base, name).await?;
+            if found.is_some() {
+                break;
+            }
+        }
+        let Some(base) = found else { return Ok(String::new()) };
+        let answers = rpc.batch(vec![Ask::DocumentationComment { symbol: &base.reference }]).await?;
+        let description: String = answers.first().map(|answer| decode(answer)).transpose()?.unwrap_or_default();
+        if !description.is_empty() || depth + 1 >= MAX_INHERITED_DEPTH {
+            return Ok(description);
+        }
+        let declares: Vec<DeclaredSymbol> = if is_own_member(&base) {
+            vec![Some((base.parent.clone(), base.reference.clone()))]
+        } else {
+            let declarations: Vec<&str> = base.declarations.iter().map(String::as_str).collect();
+            rpc.symbols_of_declarations(&declarations)
+                .await?
+                .into_iter()
+                .map(|symbol| symbol.map(|symbol| (symbol.parent, symbol.reference)))
+                .collect()
+        };
+        inherited_by_declarations(rpc, memo, name, &declares, depth + 1).await
+    }))
+}
+
+/// The base types of the interface `member` is declared in; none when its parent is not an interface.
+async fn base_types(rpc: &Rpc, member: &SymbolRef) -> Result<Arc<[u64]>, CallError> {
+    let Some(interface) =
+        rpc.parent_of_symbol(member).await?.filter(|parent| parent.flags & flag::SYMBOL_INTERFACE != 0)
+    else {
+        return Ok(Arc::from([]));
+    };
+    let declared = rpc.declared_type_of_symbol(&interface.reference).await?;
+    Ok(rpc.base_types(declared.id).await?.iter().map(|base| base.id).collect())
 }
 
 /// Whether the property is the symbol its one declaration declares, a member of the parent it names: then that

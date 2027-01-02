@@ -1031,3 +1031,67 @@ fn a_packages_element_attributes_are_shown() {
     ])));
     assert!(visible(&thin, "MyFade").contains(&("onClick".to_string(), "layer".to_string())));
 }
+
+/// A package prop shows what TypeScript shows where the checker's answer alone would differ. An undocumented redeclaration of an inherited prop takes the base's description, as TypeScript's
+/// `getDocumentationComment` does (MUI's `Popover.onClose` over `ModalProps`, and `TextField.children`, whose only JSDoc
+/// is `@ignore`); one whose base has no JSDoc for it has none (`TablePaginationActions.ref`). A package's interface with
+/// only a call signature is named (`ThemeProvider.storageManager`), and an alias reached through an indexed access is the
+/// union it stands for, as every union is (`GlobalStyles.styles`).
+#[test]
+fn a_packages_props_show_inherited_descriptions_and_named_types() {
+    let package = "import type * as React from 'react';\n\
+         export interface Theme { main: string }\n\
+         export type Interpolation<T> = undefined | null | string | number | ((theme: T) => string);\n\
+         export interface SystemStylesProps<T> { /** The global styles. */ styles: Interpolation<T> }\n\
+         export interface StorageManager { (options: { key: string }): { get(fallback: string): string } }\n\
+         export interface ModalProps {\n\
+           /** Fired when the modal asks to close. */\n\
+           onClose?: { bivarianceHack(event: {}, reason: 'backdropClick' | 'escapeKeyDown'): void }['bivarianceHack'];\n\
+           /** The content of the component. */\n\
+           children?: React.ReactNode;\n\
+           open: boolean;\n\
+         }\n\
+         export type StandardProps<C, Removals extends keyof C = never> = Omit<C, 'classes' | Removals> & \
+         { ref?: React.Ref<unknown>; className?: string };\n\
+         export interface PopoverProps extends StandardProps<ModalProps, 'open'> {\n\
+           onClose?: ModalProps['onClose'] | undefined;\n\
+           /**\n   * @ignore\n   */\n\
+           children?: ModalProps['children'] | undefined;\n\
+           ref?: React.Ref<HTMLDivElement> | undefined;\n\
+           styles: SystemStylesProps<Theme>['styles'];\n\
+           storageManager?: StorageManager | null | undefined;\n\
+         }\n\
+         export declare const Popover: React.JSXElementConstructor<PopoverProps>;\n";
+    let text = "import type { ComponentProps } from 'react';\n\
+         import { Popover } from 'pkg';\n\
+         export function MyPopover(props: ComponentProps<typeof Popover>) { return null; }\n"
+        .to_string();
+    let (_dir, _, checker) = both_lanes(package, &[("Components.tsx", text)]);
+    let shown: Vec<(String, String, String)> = checker.components["MyPopover"]
+        .props
+        .values()
+        .map(|prop| (prop.name.clone(), serde_json::to_string(&prop.prop_type).unwrap(), prop.description.clone()))
+        .collect();
+    let on_close = r#"{"kind":"function","typeParams":[],"params":[{"name":"event","type":{"kind":"object","fields":[]}},{"name":"reason","type":{"kind":"union","members":[{"kind":"stringLiteral","value":"backdropClick"},{"kind":"stringLiteral","value":"escapeKeyDown"}]}}],"returnType":{"kind":"void"}}"#;
+    let reference = r#"{"kind":"union","members":[{"kind":"null"},{"kind":"named","name":"RefObject","args":[{"kind":"union","members":[{"kind":"null"},{"kind":"named","name":"HTMLDivElement","args":[]}]}]},{"kind":"function","typeParams":[],"params":[{"name":"instance","type":{"kind":"union","members":[{"kind":"null"},{"kind":"named","name":"HTMLDivElement","args":[]}]}}],"returnType":{"kind":"union","members":[{"kind":"void"},{"kind":"function","typeParams":[],"params":[],"returnType":{"kind":"union","members":[{"kind":"void"},{"kind":"truncated","text":"{ [UNDEFINED_VOID_ONLY]: never; }","limit":{"type":"depth"}}]}}]}}]}"#;
+    let expected = [
+        ("children", r#"{"kind":"reactNode"}"#, "The content of the component."),
+        ("className", r#"{"kind":"string"}"#, ""),
+        ("onClose", on_close, "Fired when the modal asks to close."),
+        // The base's `ref` has no JSDoc, so TypeScript gives none.
+        ("ref", reference, ""),
+        (
+            "storageManager",
+            r#"{"kind":"union","members":[{"kind":"null"},{"kind":"named","name":"StorageManager","args":[]}]}"#,
+            "",
+        ),
+        (
+            "styles",
+            r#"{"kind":"union","members":[{"kind":"undefined"},{"kind":"null"},{"kind":"string"},{"kind":"number"},{"kind":"function","typeParams":[],"params":[{"name":"theme","type":{"kind":"named","name":"Theme","args":[]}}],"returnType":{"kind":"string"}}]}"#,
+            "",
+        ),
+    ];
+    let expected: Vec<(String, String, String)> =
+        expected.iter().map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())).collect();
+    assert_eq!(shown, expected);
+}
