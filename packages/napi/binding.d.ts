@@ -68,6 +68,8 @@ export interface JsExtractOptions {
    * tests, snapshots).
    */
   exclude?: Array<string>
+  /** Component names to leave out of the output: a component whose name starts with any of these is skipped. */
+  excludePrefixes?: Array<string>
   /** `'full'` (the default) lists all of an element's attributes, `'curated'` a compact subset, `'none'` none. */
   htmlAttributes?: 'curated' | 'full' | 'none'
   /**

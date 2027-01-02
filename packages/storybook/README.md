@@ -34,6 +34,7 @@ Before answering, the provider compares every source file's mtime and size with 
 | --- | --- | --- |
 | `srcDirs` | `['src']` | Directories to extract from, relative to Storybook's working directory. |
 | `exclude` |  | Glob patterns to skip, gitignore-style and relative to each source directory: `**/*.fixture.tsx`, `legacy/`. A bare name such as `Button` matches only a file or folder named exactly that. |
+| `excludePrefixes` |  | Leave out components whose name starts with any of these prefixes: `['Internal']` skips `InternalPanel` and `InternalCard`. `exclude` skips files; this skips components by name. |
 | `tsconfigPath` |  | Path to `tsconfig.json` for path aliases and `customConditions`. |
 | `skipHtmlProps` | `false` | Leave out the HTML attributes a component inherits from its element. |
 | `htmlAttributes` | `'full'` | `'full'` makes all inherited HTML attributes known to resolution, `'curated'` keeps a compact subset (handlers, `aria-*`, `ref`, common attributes), and `'none'` omits them. Wins over `skipHtmlProps`. |

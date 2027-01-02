@@ -9,6 +9,7 @@ import type { CaliperStorybookOptions } from './index.js'
 const OPTION_KEY_SET = {
   srcDirs: true,
   exclude: true,
+  excludePrefixes: true,
   tsconfigPath: true,
   skipHtmlProps: true,
   htmlAttributes: true,

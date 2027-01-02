@@ -25,6 +25,7 @@ pub fn cmd_extract(args: crate::ExtractArgs, quiet: bool, config: ConfigSource<'
         html_attributes,
         config,
         extra_builtins: &args.extra_builtins,
+        exclude_prefixes: &args.exclude_prefixes,
         collapse_inherited_props: args.collapse_inherited_props.map(Into::into),
     })?;
     let mut options = options;

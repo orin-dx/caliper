@@ -4,6 +4,7 @@ export interface SessionOptions {
   /** Absolute source directories. */
   srcDirs: string[]
   exclude?: string[]
+  excludePrefixes?: string[]
   tsconfigPath?: string
   skipHtmlProps?: boolean
   htmlAttributes?: Napi.JsExtractOptions['htmlAttributes']
@@ -35,6 +36,7 @@ export function toNapiOptions(options: SessionOptions, lazy: boolean): Napi.JsEx
   return {
     srcDirs: options.srcDirs,
     exclude: options.exclude,
+    excludePrefixes: options.excludePrefixes,
     tsconfigPath: options.tsconfigPath,
     htmlAttributes: options.htmlAttributes ?? (options.skipHtmlProps ? 'none' : undefined),
     cache: options.cache,

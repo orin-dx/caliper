@@ -25,7 +25,7 @@ export default {
 | --- | --- | --- | --- | --- |
 | `srcDirs` | `string[]` | `['./src']` | `--src` | Directories to scan for `.ts`/`.tsx`/`.mts`/`.cts` files. |
 | `excludePatterns` | `string[]` | `[]` | — | Extra gitignore-style globs relative to each source directory (on top of built-in `.stories.`, `.test.`, `.spec.`, `__snapshots__`, `node_modules`). |
-| `excludePrefixes` | `string[]` | `[]` | — | Component name prefixes to skip. |
+| `excludePrefixes` | `string[]` | `[]` | `--exclude-prefixes` | Leave out components whose name starts with any of these prefixes (comma-separated on the command line, where a flag replaces the config's list): `['Internal']` skips `InternalPanel`. `excludePatterns` skips files; this skips components by name. `extract` only. |
 | `htmlAttributes` | `'full' \| 'curated' \| 'none'` | `'full'` | `--html-attributes` | Which inherited `@types/react` HTML attributes are known to resolution: all (`full`), a compact subset (`curated`), or none (`none`). |
 | `collapseInheritedProps` | `'dependencies' \| 'all' \| 'none'` | `'dependencies'` | `--collapse-inherited-props` | How inherited bulk is shown: `dependencies` lists own, API, and body/call-site-used props while collapsing unused DOM/ARIA/style-system sources (>30 ambient dependency props or >200 props from any source) into named layers; `all` also collapses project sources >30 props; `none` expands every inherited prop flat. |
 | `tsconfigPath` | `string` | nearest `tsconfig.json` | — | Explicit tsconfig used for path aliases and `customConditions`. |

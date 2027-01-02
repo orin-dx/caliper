@@ -13,6 +13,7 @@ pub fn cmd_inspect(args: crate::InspectArgs, config: ConfigSource<'_>) -> Result
         html_attributes: None,
         config,
         extra_builtins: &[],
+        exclude_prefixes: &[],
         collapse_inherited_props: args.collapse_inherited_props.map(Into::into),
     })?;
     let mut output = caliper_docgen_core::pipeline::extract(&options);

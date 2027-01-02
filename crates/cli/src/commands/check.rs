@@ -16,6 +16,7 @@ pub fn cmd_check(args: crate::CheckArgs, quiet: bool, config: ConfigSource<'_>) 
         html_attributes: None,
         config,
         extra_builtins: &[],
+        exclude_prefixes: &[],
         collapse_inherited_props: args.collapse_inherited_props.map(Into::into),
     })?;
     let started_at = std::time::Instant::now();

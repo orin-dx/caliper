@@ -200,6 +200,8 @@ pub struct JsExtractOptions {
     /// Extra gitignore-style glob patterns to exclude, relative to each source directory (on top of built-in: stories,
     /// tests, snapshots).
     pub exclude: Option<Vec<String>>,
+    /// Component names to leave out of the output: a component whose name starts with any of these is skipped.
+    pub exclude_prefixes: Option<Vec<String>>,
     /// `'full'` (the default) lists all of an element's attributes, `'curated'` a compact subset, `'none'` none.
     #[napi(ts_type = "'curated' | 'full' | 'none'")]
     pub html_attributes: Option<String>,
@@ -311,6 +313,9 @@ impl TryFrom<JsExtractOptions> for PipelineOptions {
 
         if let Some(exclude) = js.exclude {
             opts.exclude_patterns = exclude;
+        }
+        if let Some(prefixes) = js.exclude_prefixes {
+            opts.exclude_prefixes = prefixes;
         }
         if let Some(mode) = js.html_attributes.as_deref() {
             opts.html_attributes = caliper_docgen_core::pipeline::HtmlAttributeMode::parse(mode)
@@ -796,6 +801,7 @@ mod tests {
         JsExtractOptions {
             src_dirs: vec!["./src".into()],
             exclude: None,
+            exclude_prefixes: None,
             html_attributes: None,
             tsconfig_path: None,
             extra_builtins: None,
@@ -829,6 +835,8 @@ mod tests {
         let opts = PipelineOptions::try_from(base_options()).expect("should convert");
         let defaults = PipelineOptions::default();
 
+        assert_eq!(opts.exclude_patterns, defaults.exclude_patterns);
+        assert_eq!(opts.exclude_prefixes, defaults.exclude_prefixes);
         assert_eq!(opts.html_attributes, defaults.html_attributes);
         assert_eq!(opts.extra_builtins, defaults.extra_builtins);
         assert_eq!(opts.cache_dir, defaults.cache_dir);
@@ -836,6 +844,20 @@ mod tests {
         let off =
             PipelineOptions::try_from(JsExtractOptions { cache: Some(false), ..base_options() }).expect("convert");
         assert!(!off.use_cache, "`cache: false` turns it off");
+    }
+
+    #[test]
+    fn exclude_prefixes_reach_pipeline_options_as_given_beside_exclude() {
+        let js = JsExtractOptions {
+            exclude: Some(vec!["legacy/".into()]),
+            exclude_prefixes: Some(vec!["Internal".into(), "Private".into()]),
+            ..base_options()
+        };
+        let opts = PipelineOptions::try_from(js).expect("should convert");
+        assert_eq!(opts.exclude_prefixes, vec!["Internal".to_owned(), "Private".to_owned()]);
+        assert_eq!(opts.exclude_patterns, vec!["legacy/".to_owned()], "`exclude` stays the file patterns");
+        let empty = JsExtractOptions { exclude_prefixes: Some(vec![]), ..base_options() };
+        assert_eq!(PipelineOptions::try_from(empty).expect("convert").exclude_prefixes, Vec::<String>::new());
     }
 
     #[test]
@@ -1434,6 +1456,29 @@ mod tests {
         bad.html_attributes = Some("invalid".into());
         let err = extract_all(bad).await.expect_err("invalid htmlAttributes must error");
         assert_eq!(err.reason, "htmlAttributes is 'invalid', expected \"curated\", \"full\" or \"none\"");
+    }
+
+    #[tokio::test]
+    async fn extract_all_leaves_out_components_named_by_exclude_prefixes() {
+        let project = Project::with_button();
+        std::fs::write(
+            project.0.join("InternalPanel.tsx"),
+            "export function InternalPanel(props: { open: boolean }) { return null }\n",
+        )
+        .expect("write the excluded component");
+        let names = |json: String| -> Vec<String> {
+            let output: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+            output["components"].as_object().expect("components").keys().cloned().collect()
+        };
+        let base = JsExtractOptions { checker: Some(false), cache: Some(false), ..project.options() };
+        let all = extract_all(JsExtractOptions { checker: Some(false), cache: Some(false), ..project.options() })
+            .await
+            .expect("extract_all succeeds");
+        assert_eq!(names(all), ["Button".to_owned(), "InternalPanel".to_owned()]);
+        let kept = extract_all(JsExtractOptions { exclude_prefixes: Some(vec!["Internal".into()]), ..base })
+            .await
+            .expect("extract_all succeeds");
+        assert_eq!(names(kept), ["Button".to_owned()]);
     }
 
     #[test]

@@ -101,6 +101,41 @@ fn verbose_flags_at_every_level_leave_stdout_as_the_json_payload() {
 }
 
 #[test]
+fn extract_leaves_out_components_named_by_exclude_prefixes_from_the_flag_or_the_config() {
+    let dir = widget_dir();
+    for name in ["InternalPanel", "PrivateCard"] {
+        std::fs::write(
+            dir.path().join(format!("{name}.tsx")),
+            format!("export function {name}(props: {{ open: boolean }}) {{ return null; }}\n"),
+        )
+        .unwrap();
+    }
+    let src = dir.path().to_str().unwrap();
+    let components = |extra: &[&str]| -> Vec<String> {
+        let args = [&["extract", "--json", "--no-checker", "--no-config", "--src", src][..], extra].concat();
+        let parsed: serde_json::Value = serde_json::from_str(&stdout_of(&run(&args))).unwrap();
+        parsed["components"].as_object().unwrap().keys().cloned().collect()
+    };
+    let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+
+    assert_eq!(components(&[]), owned(&["InternalPanel", "PrivateCard", "Widget"]));
+    assert_eq!(components(&["--exclude-prefixes", "Internal"]), owned(&["PrivateCard", "Widget"]));
+    assert_eq!(components(&["--exclude-prefixes", "Internal,Private"]), owned(&["Widget"]));
+
+    let config = dir.path().join("docgen.config.json");
+    std::fs::write(&config, r#"{ "excludePrefixes": ["Private"] }"#).unwrap();
+    let with_config = |extra: &[&str]| -> Vec<String> {
+        let args =
+            [&["extract", "--json", "--no-checker", "--config", config.to_str().unwrap(), "--src", src][..], extra]
+                .concat();
+        let parsed: serde_json::Value = serde_json::from_str(&stdout_of(&run(&args))).unwrap();
+        parsed["components"].as_object().unwrap().keys().cloned().collect()
+    };
+    assert_eq!(with_config(&[]), owned(&["InternalPanel", "Widget"]), "the config's excludePrefixes");
+    assert_eq!(with_config(&["--exclude-prefixes", "Internal"]), owned(&["PrivateCard", "Widget"]), "the flag wins");
+}
+
+#[test]
 fn check_prints_the_summary_to_stderr_unless_quiet() {
     let dir = widget_dir();
     let src = dir.path().to_str().unwrap();

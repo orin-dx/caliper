@@ -143,6 +143,7 @@ fn start_session(
         html_attributes: None,
         config,
         extra_builtins: &[],
+        exclude_prefixes: &[],
         collapse_inherited_props: args.collapse_inherited_props.map(Into::into),
     })?;
     let mut options = options;

@@ -4,6 +4,8 @@ import type { DiagnosticLevel } from './diagnostics.js'
 export interface CaliperDocgenOptions {
   srcDirs: string[]
   exclude?: string[]
+  /** Leave out components whose name starts with any of these prefixes (`['Internal']` skips `InternalPanel`). */
+  excludePrefixes?: string[]
   /** Leave out the HTML attributes a component inherits from its element. Same as `htmlAttributes: 'none'`. */
   skipHtmlProps?: boolean
   /** Which HTML attributes to list: all of them (`'full'`, the default), a compact subset (`'curated'`: handlers, `aria-*`, `ref`, common attributes) or none. Wins over `skipHtmlProps`. */
@@ -52,6 +54,7 @@ export function toNapiOptions(options: CaliperDocgenOptions, srcDirs: string[]):
   return {
     srcDirs,
     exclude: options.exclude,
+    excludePrefixes: options.excludePrefixes,
     htmlAttributes: options.htmlAttributes ?? (options.skipHtmlProps ? 'none' : undefined),
     cache: options.cache,
     collapseInheritedProps: options.collapseInheritedProps,
