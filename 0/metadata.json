@@ -1,0 +1,208 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MBA8AAP2NA5XWG6WVVQ9DPMN",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2027-01-02T03:50:39.616937Z",
+  "branch": "refactor/toon-on-michi-core",
+  "checkpoints_count": 5,
+  "save_step_count": 6,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "2d04f49f6a6b",
+  "previous_checkpoint_id": "01MBA6DT1WBF4TNAZY241J0KTS",
+  "checkpoint_transcript_start": 21632,
+  "transcript_lines_at_start": 21632,
+  "compact_transcript_start": 1384,
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 46254,
+    "cache_read_tokens": 6126680,
+    "output_tokens": 12059,
+    "api_call_count": 26,
+    "subagent_tokens": {
+      "input_tokens": 332,
+      "cache_creation_tokens": 916644,
+      "cache_read_tokens": 18479664,
+      "output_tokens": 97371,
+      "api_call_count": 164
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1870,
+    "cache_creation_tokens": 4748228,
+    "cache_read_tokens": 210436577,
+    "output_tokens": 487334,
+    "api_call_count": 921,
+    "subagent_tokens": {
+      "input_tokens": 10679,
+      "cache_creation_tokens": 21476401,
+      "cache_read_tokens": 830063495,
+      "output_tokens": 3332473,
+      "api_call_count": 5300
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1593,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1587,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_013m3aj71PMnqeKshK4h6ori",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:check"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9140,
+        "end": 9141,
+        "entry_ids": [
+          "a8bc8ead-f958-4b99-8fe7-8565070bcf74"
+        ],
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:check",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01KhdyL4qXmRzzX2W3m1KLch",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9152,
+        "end": 9153,
+        "entry_ids": [
+          "5360e824-3723-4fa3-b207-1ca2c6501255"
+        ],
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01QsaNm6inLGg5yRXxKyJ9yE",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:fix"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9945,
+        "end": 9946,
+        "entry_ids": [
+          "593182bb-f8da-48c0-9e37-bf53801c5b79"
+        ],
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:fix",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 176
+  },
+  "summary": {
+    "intent": "Land the Callisto 0.25.1 CI bump and release PR #590, and drive follow-on caliper refactors: switching TOON output to michi-core 0.15, S7e deletion of the structural resolver, and tests for surviving mutants from #602.",
+    "outcome": "Callisto 0.25.1 was merged to main (PR #604) and three workers were started (S7e plan and first deletion slice, michi-core TOON switch, mutant tests). Release PR #590 is still awaiting approval and merge; an off-topic homepage contrast review was dropped at the user's request.",
+    "learnings": {
+      "repo": [
+        "CI action pins in ci.yml are pinned to a tag commit SHA with a version comment (e.g. `# callisto@0.25.1`); the version is also mentioned in callisto.toml, docs/releasing.md and a workflow comment.",
+        "The Callisto 0.25.1 CLI has no `validate` command; `version --dry-run --diff` and `status --check --strict` are the usable checks.",
+        "Caliper does not publish to PyPI and nothing reads `schemaVersion`, so Callisto's breaking changes did not affect it.",
+        "`actionlint` flags SC2086 in weekly.yml:94, a pre-existing issue in a file the bump did not touch.",
+        "crates/core/src/toon.rs is an 845-line custom TOON renderer being replaced by michi-core 0.15, keeping the three public render function signatures.",
+        "PR #604 required a review and CI (tests, coverage, install checks, Entire Gates) before merging, so it could not be merged immediately.",
+        "The pages repo is off-limits to this agent."
+      ],
+      "code": [
+        {
+          "path": "crates/core/src/toon.rs",
+          "finding": "845-line in-house TOON renderer slated for replacement by michi-core 0.15; output must stay byte-identical to main on fixtures, gate-large and Chakra unless michi is more correct."
+        },
+        {
+          "path": ".github/workflows/weekly.yml",
+          "line": 94,
+          "end_line": 94,
+          "finding": "actionlint reports SC2086 (unquoted variable) here; pre-existing and untouched."
+        }
+      ],
+      "workflow": [
+        "Verify PR state on GitHub before reporting it as merged; the assistant initially assumed #604 was merged when it was still open and blocked.",
+        "Subagent briefs should require stopping all background processes before reporting, because earlier workers left hung shells (three 19-hour-old) that had to be killed.",
+        "Subagent hand-back reports are not user approval; merges and approvals remain with the user.",
+        "Ship the breaking release (#590, including #603 and Callisto 0.25.1) before S7e lands so the breaking change goes out on its own."
+      ]
+    },
+    "friction": [
+      "Leftover hung worker shells from facts-6 and facts-7 (about 19 hours old) had to be identified and killed.",
+      "The first Callisto trail attempt failed because it had the wrong type and had to be redone.",
+      "The assistant incorrectly treated #604 as merged before checking, then had to correct course.",
+      "The homepage contrast question was an off-topic distraction that the user withdrew."
+    ],
+    "open_items": [
+      "Approve and merge release PR #590 (includes breaking checker-only dependencies change #603 and Callisto 0.25.1).",
+      "Complete the michi-core 0.15 TOON switch on refactor/toon-on-michi-core, including byte-for-byte comparison, changeset, cargo deny, binary size report and mutation tests.",
+      "S7e plan (3-5 deletion PRs) and first deletion slice, with open questions such as what `--no-checker` must still do.",
+      "Tests for the 4 surviving mutants left by #602, restarted against main.",
+      "The SC2086 actionlint warning in weekly.yml:94 remains unaddressed.",
+      "The homepage light-mode contrast suggestions were dropped and not written up."
+    ]
+  }
+}

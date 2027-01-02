@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01REi3cGTPLAc5YaKRNeHURt",
+  "agent_id": "a55501e955ecc6470",
+  "task_description": "Adopt Callisto 0.25.1",
+  "token_usage": {
+    "input_tokens": 56,
+    "cache_creation_tokens": 70036,
+    "cache_read_tokens": 1904001,
+    "output_tokens": 9621,
+    "api_call_count": 27
+  },
+  "started_at": "2027-01-01T19:11:12.612805-08:00",
+  "completed_at": "2027-01-01T19:18:02.199307-08:00"
+}
