@@ -1,6 +1,6 @@
 {
   "name": "caliper-docgen-napi",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Native Node.js bindings for caliper-docgen",
   "keywords": [
     "react",
@@ -39,10 +39,10 @@
     "NOTICE"
   ],
   "optionalDependencies": {
-    "caliper-docgen-napi-darwin-arm64": "0.13.0",
-    "caliper-docgen-napi-darwin-x64": "0.13.0",
-    "caliper-docgen-napi-linux-arm64-gnu": "0.13.0",
-    "caliper-docgen-napi-linux-x64-gnu": "0.13.0"
+    "caliper-docgen-napi-darwin-arm64": "0.14.0",
+    "caliper-docgen-napi-darwin-x64": "0.14.0",
+    "caliper-docgen-napi-linux-arm64-gnu": "0.14.0",
+    "caliper-docgen-napi-linux-x64-gnu": "0.14.0"
   },
   "devDependencies": {
     "@napi-rs/cli": "^3.13.0"
