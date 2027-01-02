@@ -1281,18 +1281,29 @@ impl Revision {
     /// instead: deciding would load the package of every alias in the project.
     fn group_positions(&self, options: &PipelineOptions, name: &str, listing: bool) -> Vec<(String, usize)> {
         let Some(group) = self.lazy.as_ref().and_then(|lazy| lazy.by_name.get(name)) else { return Vec::new() };
+        let assumed = listing && options.load_dependencies;
+        // Whether each member is an alias or factory result with nothing to show, resolved to decide.
+        let empty: Vec<bool> = group
+            .iter()
+            .map(|(id, index)| {
+                self.global.component_mappings.get(*index).is_some_and(|mapping| {
+                    matches!(mapping.rule, DetectionRule::ImportedMemberAlias | DetectionRule::FactoryResult)
+                        && !assumed
+                        && self.lazy_resolved(options, id, *index).is_some_and(|resolved| {
+                            resolved.entry.props.is_empty() && resolved.entry.inheritance.is_empty()
+                        })
+                })
+            })
+            .collect();
+        // A run that keeps them for the checker ([`crate::pipeline::keeps_undecided`]) publishes them, as `assemble`
+        // does, but not beside a component of their name that has something to show: they are that component.
+        let keep_empty = crate::pipeline::keeps_undecided(options) && !empty.contains(&false);
         let mut keyed: Vec<(String, usize)> = Vec::with_capacity(group.len());
         let mut published = 0;
-        for (position, (id, index)) in group.iter().enumerate() {
+        for (position, (_, index)) in group.iter().enumerate() {
             let Some(mapping) = self.global.component_mappings.get(*index) else { continue };
-            let assumed = listing && options.load_dependencies;
-            if matches!(mapping.rule, DetectionRule::ImportedMemberAlias | DetectionRule::FactoryResult) && !assumed {
-                let empty = self
-                    .lazy_resolved(options, id, *index)
-                    .is_some_and(|resolved| resolved.entry.props.is_empty() && resolved.entry.inheritance.is_empty());
-                if empty {
-                    continue;
-                }
+            if empty.get(position).copied().unwrap_or(false) && !keep_empty {
+                continue;
             }
             published += 1;
             // The first occurrence of a name keeps it bare; later ones take their file path, which is unique per file.

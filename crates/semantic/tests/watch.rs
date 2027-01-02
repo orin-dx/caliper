@@ -490,3 +490,115 @@ fn ensure_fresh_synchronizes_a_real_on_demand_checker_without_warnings() {
     assert_eq!(props_of(&card_v1), ["subtitle", "title"]);
     assert_eq!(checker.snapshots().created, 1, "{:?}", checker.snapshots());
 }
+
+/// A run that loads no dependency publishes a package component's aliases (`const { Item } = Menu`, `Row`, and `Fast`,
+/// a memoized one re-exported) once the checker answers them, and not an alias of a component the project declares
+/// under its name (`export const Alert = InternalAlert`, which is that `Alert`). The eager and the lazy session a Vite
+/// plugin and a Storybook addon run publish the keys and props CLI `extract` does: its structural output with the
+/// checker's answer merged over it.
+#[test]
+fn a_session_that_loads_no_dependency_publishes_a_packages_aliases_as_extract_does() {
+    use caliper_docgen_core::pipeline::extract_with_early_roots;
+    use caliper_docgen_core::types::DetectionRule;
+    use caliper_docgen_core::types::options::CollapseContext;
+    use caliper_docgen_core::types::semantic::merge_semantic_in;
+    use caliper_docgen_semantic::{SemanticRequest, resolve, targets_collapsing};
+
+    let dir = tempfile::Builder::new().prefix("ThinAliases").tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    let react = std::fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../../node_modules/@types/react")).unwrap();
+    std::fs::create_dir_all(root.join("node_modules/@types")).unwrap();
+    std::os::unix::fs::symlink(react, root.join("node_modules/@types/react")).unwrap();
+    let menu = "import * as React from 'react';\nimport Item from './Item';\nexport interface MenuProps { open?: boolean }\n\
+        declare const Menu: React.ForwardRefExoticComponent<MenuProps & React.RefAttributes<HTMLDivElement>> & \
+        { Item: typeof Item };\nexport default Menu;\n";
+    let item = "import * as React from 'react';\nexport interface ItemProps {\n    /** The value the item stands for. */\n    \
+        value: string;\n}\ndeclare const Item: React.FC<ItemProps>;\nexport default Item;\n";
+    let memoed = "import * as React from 'react';\nexport interface MemoedProps {\n    /** Pixels. */\n    size?: number;\n}\n\
+        export declare const Memoed: React.MemoExoticComponent<React.FC<MemoedProps>>;\n";
+    for (name, text) in [
+        ("node_modules/menupkg/package.json", r#"{"name":"menupkg","version":"1.0.0","types":"index.d.ts"}"#),
+        (
+            "node_modules/menupkg/index.d.ts",
+            "import Menu from './Menu';\nexport { Memoed } from './Memoed';\nexport default Menu;\n",
+        ),
+        ("node_modules/menupkg/Menu.d.ts", menu),
+        ("node_modules/menupkg/Item.d.ts", item),
+        ("node_modules/menupkg/Memoed.d.ts", memoed),
+        (
+            "src/Alert.tsx",
+            "export interface AlertProps { message: string }\nconst Alert = (props: AlertProps) => null;\nexport default Alert;\n",
+        ),
+        ("src/alert-index.tsx", "import InternalAlert from './Alert';\nexport const Alert = InternalAlert;\n"),
+        (
+            "src/menu-items.tsx",
+            "import Menu from 'menupkg';\nexport const { Item } = Menu;\nexport const { Item: Row } = Menu;\n\
+             import { Memoed } from 'menupkg';\nexport const Fast = Memoed;\n",
+        ),
+        (
+            "tsconfig.json",
+            r#"{ "compilerOptions": { "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "jsx": "preserve", "strict": true, "skipLibCheck": true, "noEmit": true, "types": [] }, "include": ["src"] }"#,
+        ),
+    ] {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let options = PipelineOptions {
+        src_dirs: vec![root.join("src")],
+        use_cache: false,
+        load_dependencies: false,
+        ..PipelineOptions::default()
+    };
+    // CLI `extract`: the structural output kept for the checker, its answer merged over it.
+    let cx = CollapseContext::of(&options);
+    let mut extracted = extract_with_early_roots(&options, |_| {});
+    let mut request = SemanticRequest::new(root.clone(), targets_collapsing(&extracted, cx));
+    request.request_timeout = Duration::from_secs(60);
+    merge_semantic_in(&mut extracted, resolve(request), Default::default(), cx);
+    // Each component by key: how it was detected, and each prop's name, type and description.
+    type Published = Vec<(String, DetectionRule, Vec<(String, String, String)>)>;
+    let listed = |entry: &caliper_docgen_core::types::ComponentEntry| -> Vec<(String, String, String)> {
+        entry
+            .props
+            .values()
+            .map(|prop| (prop.name.clone(), serde_json::to_string(&prop.prop_type).unwrap(), prop.description.clone()))
+            .collect()
+    };
+    let expected: Published =
+        extracted.components.iter().map(|(key, entry)| (key.clone(), entry.detected_by, listed(entry))).collect();
+    let value = ("value".to_string(), r#"{"kind":"string"}"#.to_string(), "The value the item stands for.".to_string());
+    let size = ("size".to_string(), r#"{"kind":"number"}"#.to_string(), "Pixels.".to_string());
+    let message = ("message".to_string(), r#"{"kind":"string"}"#.to_string(), String::new());
+    assert_eq!(
+        expected,
+        [
+            ("Alert".to_string(), DetectionRule::TypedFunctionExpression, vec![message]),
+            ("Fast".to_string(), DetectionRule::ImportedMemberAlias, vec![size]),
+            ("Item".to_string(), DetectionRule::ImportedMemberAlias, vec![value.clone()]),
+            ("Row".to_string(), DetectionRule::ImportedMemberAlias, vec![value]),
+        ]
+    );
+    for lazy in [false, true] {
+        let mut config = OnDemandConfig::new(root.clone());
+        config.tsconfig = Some(root.join("tsconfig.json"));
+        config.request_timeout = Duration::from_secs(60);
+        let session = match lazy {
+            true => WatchSession::lazy(options.clone()),
+            false => WatchSession::new(options.clone()),
+        }
+        .with_semantic(Arc::new(OnDemand::new(config)), Duration::from_secs(60));
+        drop(session.initialize());
+        let keys: Vec<String> = expected.iter().map(|(key, ..)| key.clone()).collect();
+        assert_eq!(session.component_keys(), keys, "lazy: {lazy}");
+        let published: Published = keys
+            .iter()
+            .map(|key| {
+                let answer = session.component(key).unwrap_or_else(|| panic!("{key}, lazy: {lazy}"));
+                assert!(by_checker(&answer), "{key}, lazy: {lazy}: {:?}", answer.diagnostics);
+                (key.clone(), answer.entry.detected_by, listed(&answer.entry))
+            })
+            .collect();
+        assert_eq!(published, expected, "lazy: {lazy}");
+    }
+}

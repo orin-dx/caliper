@@ -378,8 +378,13 @@ fn both_lanes_loading(
     // A checker told the merge's layering leaves unconverted what a layer takes: a prop of another source or a layer's
     // notable member the merge keeps must still be converted, so the output is the same.
     let skipping = lane(targets_collapsing(&structural, cx));
-    assert_eq!(skipping.components, checker.components, "a checker skipping layered props gives the same output");
-    (dir, structural, checker)
+    if load_dependencies {
+        assert_eq!(skipping.components, checker.components, "a checker skipping layered props gives the same output");
+        return (dir, structural, checker);
+    }
+    // A run that loads no dependency lays out the React layers from the answer, which only a checker told the run's
+    // layering does (`CollapseContext::checker_layers`): what `extract`, the sessions and the NAPI binding ask.
+    (dir, structural, skipping)
 }
 
 /// The checker answers a prop's JSDoc when it is asked (`described` cleared), for a plain interface and for one only
@@ -727,10 +732,13 @@ fn redteam_each_prop_is_shown_once_and_never_lost() {
         export function OmitBranded(props: Omit<DepBig, 'a0' | (string & {})>) { return null; }\n\
         export function OmitTemplate(props: Omit<DepBig, `a${1 | 2}`>) { return null; }\n"
         .to_string();
-    let (_dir, structural, checker) = both_lanes(&package, &[("Components.tsx", components)]);
+    let (_dir, structural, checker) = both_lanes(&package, &[("Components.tsx", components.clone())]);
+    // A run that loads no dependency reads the package with the checker alone: its checker lane is held to the same.
+    let (_thin_dir, _, thin) = both_lanes_loading(&package, &[("Components.tsx", components)], false);
     let mut wrong = shown_twice(&structural, "structural");
     wrong.extend(shown_twice(&checker, "checker"));
-    for (lane, output) in [("structural", &structural), ("checker", &checker)] {
+    wrong.extend(shown_twice(&thin, "thin checker"));
+    for (lane, output) in [("structural", &structural), ("checker", &checker), ("thin checker", &thin)] {
         for (key, own) in [
             ("OwnOverReact", &["className", "onClick", "title", "own"][..]),
             ("KeyRef", &["key"]),
@@ -750,7 +758,7 @@ fn redteam_each_prop_is_shown_once_and_never_lost() {
         // A dependency's redeclaration of a React name is the dependency's API (ADR 0028, A2: a member is ambient only
         // when every declaration of it is), so it is listed: `DepLegend` declares 4, and `Omit<DepBig, 'onClick'>`
         // reaches with 200, not past `LARGE_API_SOURCE`.
-        if lane == "checker" {
+        if lane != "structural" {
             for (key, react) in [
                 ("CpwrAndDep", &["className", "style", "id", "children"][..]),
                 ("LegendLike", &["className", "onClick", "onAbort"]),
@@ -890,4 +898,51 @@ fn a_source_under_the_threshold_is_still_converted_in_full() {
     assert_eq!(all.components["WithProjectEdge"].props.len(), 201, "200 members and `own`");
     assert_eq!(converting_kept.prop_types, converting_all.prop_types, "every prop's type is asked for");
     assert!(converting_kept.prop_types >= 201, "{converting_kept:?}");
+}
+
+/// A run that loads no dependency (`loadDependencies: false`) lists what one that loads them lists, with the same
+/// types and parents: the checker reads the package either way. React's required `ProviderProps.value` of a context
+/// provider is the component's API, and a package's own `ref` or `onClick` over React's is the package's (ADR 0028, A2:
+/// ambient only when every declaration is), not left to React's element layer.
+#[test]
+fn a_run_that_loads_no_dependency_lists_the_props_a_loading_run_lists() {
+    let package = "import type * as React from 'react';\n\
+         export interface IconProps { size?: number }\n\
+         export declare const IconPropsProvider: React.Provider<IconProps>;\n\
+         export interface AutosizeProps extends Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'rows'> { \
+         minRows?: number; ref?: React.Ref<Element> }\n\
+         export declare const Autosize: React.ForwardRefExoticComponent<AutosizeProps & React.RefAttributes<Element>>;\n\
+         export interface DepLegend { payload?: string[]; className?: string; onClick?: () => void; \
+         onAbort?: () => void }\n";
+    let text = "import type * as React from 'react';\n\
+         import type { ComponentProps } from 'react';\n\
+         import { IconPropsProvider, Autosize } from 'pkg';\n\
+         import type { DepLegend } from 'pkg';\n\
+         export function Provider(props: ComponentProps<typeof IconPropsProvider>) { return null; }\n\
+         export function Textarea(props: ComponentProps<typeof Autosize>) { return null; }\n\
+         export function LegendLike(props: React.ComponentProps<'div'> & { hideIcon?: boolean } & DepLegend) { \
+           return null; }\n"
+        .to_string();
+    let (_dir, _, loaded) = both_lanes(package, &[("Components.tsx", text.clone())]);
+    let (_dir, _, thin) = both_lanes_loading(package, &[("Components.tsx", text)], false);
+    let listed = |output: &ExtractionOutput, key: &str| -> Vec<(String, String, Option<String>)> {
+        output.components[key]
+            .props
+            .values()
+            .map(|prop| {
+                let ty = serde_json::to_string(&prop.prop_type).unwrap();
+                (prop.name.clone(), ty, prop.parent.as_ref().map(|parent| parent.name.clone()))
+            })
+            .collect()
+    };
+    let differ: Vec<_> = ["Provider", "Textarea", "LegendLike"]
+        .into_iter()
+        .filter(|key| listed(&thin, key) != listed(&loaded, key))
+        .map(|key| (key, listed(&thin, key), listed(&loaded, key)))
+        .collect();
+    assert_eq!(differ, [], "thin, then loaded");
+    let names = |key: &str| listed(&thin, key).into_iter().map(|(name, ..)| name).collect::<Vec<_>>();
+    assert_eq!(names("Provider"), ["value"]);
+    assert_eq!(names("Textarea"), ["minRows", "ref"]);
+    assert_eq!(names("LegendLike"), ["className", "hideIcon", "onAbort", "onClick", "payload"]);
 }
