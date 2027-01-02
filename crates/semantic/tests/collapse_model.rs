@@ -912,14 +912,17 @@ fn a_run_that_loads_no_dependency_lists_the_props_a_loading_run_lists() {
          export interface AutosizeProps extends Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'rows'> { \
          minRows?: number; ref?: React.Ref<Element> }\n\
          export declare const Autosize: React.ForwardRefExoticComponent<AutosizeProps & React.RefAttributes<Element>>;\n\
+         export declare function Valued(props: React.ProviderProps<string> & React.HTMLAttributes<HTMLDivElement>): \
+         React.JSX.Element;\n\
          export interface DepLegend { payload?: string[]; className?: string; onClick?: () => void; \
          onAbort?: () => void }\n";
     let text = "import type * as React from 'react';\n\
          import type { ComponentProps } from 'react';\n\
-         import { IconPropsProvider, Autosize } from 'pkg';\n\
+         import { IconPropsProvider, Autosize, Valued } from 'pkg';\n\
          import type { DepLegend } from 'pkg';\n\
          export function Provider(props: ComponentProps<typeof IconPropsProvider>) { return null; }\n\
          export function Textarea(props: ComponentProps<typeof Autosize>) { return null; }\n\
+         export function MyValued(props: ComponentProps<typeof Valued>) { return null; }\n\
          export function LegendLike(props: React.ComponentProps<'div'> & { hideIcon?: boolean } & DepLegend) { \
            return null; }\n"
         .to_string();
@@ -949,6 +952,9 @@ fn a_run_that_loads_no_dependency_lists_the_props_a_loading_run_lists() {
     assert_eq!(names("Provider"), ["children", "value"]);
     assert_eq!(names("Textarea"), ["minRows", "ref"]);
     assert_eq!(names("LegendLike"), ["className", "hideIcon", "onAbort", "onClick", "payload"]);
+    // A required React prop beside an element layer is the component's API, not the layer's (the loading run lists it
+    // nowhere).
+    assert_eq!(names("MyValued"), ["value"]);
 }
 
 /// What Storybook's controls show of `key`, once per name: each prop the component lists (with its type and whether it
@@ -1009,15 +1015,21 @@ fn a_run_that_loads_no_dependency_shows_the_attributes_a_loading_run_shows() {
          export interface FilledField extends FieldBase { variant: 'filled'; hiddenLabel?: boolean }\n\
          export declare function Field(props: OutlinedField | FilledField): React.JSX.Element;\n\
          export type FieldProps<V extends 'outlined' | 'filled' = 'outlined' | 'filled'> = V extends 'filled' \
-         ? FilledField : OutlinedField;\n\
+         ? FilledText : OutlinedText;\n\
+         export interface OutlinedText extends Omit<FieldBase, 'lang'> { variant?: 'outlined' }\n\
+         export interface FilledText extends Omit<FieldBase, 'id'> { variant: 'filled' }\n\
          export declare function TextField<V extends 'outlined' | 'filled'>(props: { variant?: V } \
-         & Omit<FieldProps, 'variant'>): React.JSX.Element;\n\
+         & Omit<FieldProps, 'variant' | 'title'>): React.JSX.Element;\n\
          export interface IconProps { size?: number }\n\
          export declare const IconPropsProvider: React.Provider<IconProps>;\n\
+         export type EitherProps = ({ kind: 'button' } & React.ButtonHTMLAttributes<HTMLButtonElement>) \
+         | ({ kind: 'link' } & React.AnchorHTMLAttributes<HTMLAnchorElement>);\n\
+         export declare function Either(props: EitherProps): React.JSX.Element;\n\
          export interface GroupProps extends React.ComponentPropsWithoutRef<'div'> { max?: number }\n\
          export declare const Group: React.ForwardRefExoticComponent<GroupProps & React.RefAttributes<HTMLDivElement>>;\n";
     let text = "import type { ComponentProps } from 'react';\n\
-         import { Fade, Pagination, Cell, Base, Heading, Mark, Field, TextField, IconPropsProvider, Group } from 'pkg';\n\
+         import { Fade, Pagination, Cell, Base, Heading, Mark, Field, TextField, IconPropsProvider, Group, \
+         Either } from 'pkg';\n\
          export function MyFade(props: ComponentProps<typeof Fade>) { return null; }\n\
          export function MyPagination(props: ComponentProps<typeof Pagination>) { return null; }\n\
          export function MyCell(props: ComponentProps<typeof Cell>) { return null; }\n\
@@ -1027,14 +1039,15 @@ fn a_run_that_loads_no_dependency_shows_the_attributes_a_loading_run_shows() {
          export function MyField(props: ComponentProps<typeof Field>) { return null; }\n\
          export function MyTextField(props: ComponentProps<typeof TextField>) { return null; }\n\
          export function MyProvider(props: ComponentProps<typeof IconPropsProvider>) { return null; }\n\
-         export function MyGroup(props: ComponentProps<typeof Group>) { return null; }\n"
+         export function MyGroup(props: ComponentProps<typeof Group>) { return null; }\n\
+         export function MyEither(props: ComponentProps<typeof Either>) { return null; }\n"
         .to_string();
     let (_dir, _, loaded) = both_lanes(package, &[("Components.tsx", text.clone())]);
     let (_dir, _, thin) = both_lanes_loading(package, &[("Components.tsx", text)], false);
     // Each name shown, and the same type wherever both list it; a package's own `className` and `style` over React's
     // are the package's API, listed with its type where the loading run leaves them to React's layer (ADR 0028 A2).
     let keys = ["MyFade", "MyPagination", "MyCell", "MyBase", "MyHeading", "MyMark", "MyField", "MyTextField"];
-    let differ: Vec<_> = [&keys[..], &["MyProvider", "MyGroup"]]
+    let differ: Vec<_> = [&keys[..], &["MyProvider", "MyGroup", "MyEither"]]
         .concat()
         .into_iter()
         .map(|key| {
@@ -1069,12 +1082,27 @@ fn a_run_that_loads_no_dependency_shows_the_attributes_a_loading_run_shows() {
             // The union of the members' `variant` is in the checker's order: the order the package writes needs its
             // source text, which a run that loads no dependency does not read.
             ("MyField", vec![], vec![], vec!["variant".to_string()], own()),
-            ("MyTextField", vec![], vec![], vec![], own()),
+            // Each member omits a key (`id`, `lang`), so the union has neither; the loading run's layer still shows `id`.
+            ("MyTextField", vec!["id".to_string()], vec![], vec![], own()),
             // No element layer holds React's `children` of a provider, so it is listed.
             ("MyProvider", vec![], vec![], vec![], vec!["children".to_string()]),
         ],
         "(component, shown only when loading, only thin, typed otherwise, listed only thin)"
     );
     assert!(visible(&thin, "MyBase").contains(&("ref".to_string(), "layer".to_string())));
+    // An `Omit` of a union keeps what every member keeps: not the key it omits, nor one a member omits.
+    let text_field = visible(&thin, "MyTextField");
+    assert!(text_field.iter().all(|(name, _)| !["id", "lang", "title"].contains(&name.as_str())), "{text_field:?}");
+    assert!(text_field.contains(&("dir".to_string(), "layer".to_string())));
+    let omitted: Vec<_> = thin.components["MyTextField"].inheritance.iter().map(|l| l.omitted.clone()).collect();
+    assert_eq!(omitted.len(), 1, "one element layer: {omitted:?}");
+    assert!(["id", "lang", "onChange", "title"].iter().all(|key| omitted[0].iter().any(|o| o == key)), "{omitted:?}");
+    // Each member's element has its layer: the button's attributes and the anchor's.
+    let layers: Vec<_> = thin.components["MyEither"].inheritance.iter().map(|l| l.html_element.as_deref()).collect();
+    assert_eq!(layers, [Some("button"), Some("a")]);
+    assert!(visible(&thin, "MyEither").is_superset(&BTreeSet::from([
+        ("formAction".to_string(), "layer".to_string()),
+        ("href".to_string(), "layer".to_string()),
+    ])));
     assert!(visible(&thin, "MyFade").contains(&("onClick".to_string(), "layer".to_string())));
 }

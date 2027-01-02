@@ -1003,6 +1003,46 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_run_that_reads_no_package_leaves_a_listed_prop_only_when_every_declaration_is_left() {
+        // A library's own `onClick` over React's: the structural answer of a run that loads no dependency saw React's
+        // declaration alone, so the placement leaves `onClick` of `DOMAttributes`. The package's declaration keeps it
+        // listed there; `onBlur`, which React alone declares, leaves either way.
+        let package = "/p/node_modules/lib/index.d.ts";
+        let declared = |name: &str, declarations: Vec<PropParent>| {
+            let (name, prop) = listed(name, "DOMAttributes", REACT);
+            let mut prop = ParsedProp::clone(&prop);
+            prop.declarations = declarations;
+            (name, Arc::new(prop))
+        };
+        let entry = || {
+            let mut entry = button(vec![
+                declared("onClick", vec![parent("DOMAttributes", REACT), parent("LibProps", package)]),
+                declared("onBlur", vec![parent("DOMAttributes", REACT)]),
+                listed("variant", "ButtonProps", OWN),
+            ]);
+            let left = sources(&entry, &Attributes::default(), ["onBlur", "onClick"].into_iter());
+            entry.relevance = Some(Arc::new(Placement { left, narrows: true, ..Default::default() }));
+            entry
+        };
+        let shown = |entry: &ComponentEntry| {
+            let layers = entry.inheritance.iter().map(|layer| (layer.type_name.clone(), layer.members.clone()));
+            (entry.props.keys().cloned().collect::<Vec<_>>(), layers.collect::<Vec<_>>())
+        };
+        let mut every = entry();
+        narrow_by_every_declaration(&mut every);
+        assert_eq!(
+            shown(&every),
+            (strings(&["onClick", "variant"]), vec![("DOMAttributes".to_owned(), strings(&["onBlur"]))])
+        );
+        let mut any = entry();
+        narrow(&mut any);
+        assert_eq!(
+            shown(&any),
+            (strings(&["variant"]), vec![("DOMAttributes".to_owned(), strings(&["onBlur", "onClick"]))])
+        );
+    }
+
     /// A React attribute of `type_name` in React's own types: held apart under `htmlAttributes: full`.
     fn react_attribute(name: &str, type_name: &str, required: bool, default_tag: bool) -> Arc<ParsedProp> {
         let tags = if default_tag { BTreeMap::from([("default".to_owned(), "x".to_owned())]) } else { BTreeMap::new() };

@@ -77,7 +77,7 @@ fn is_react_owned(property: &SymbolInfo, checker_layers: bool) -> bool {
 /// Whether a run that lays out the React layers from the answer lists the props type's React properties, as the
 /// component's API, for want of a layer to hold them: the props type is made of React types that are no element's
 /// attributes, and the checker proves no element layer ([`Composed::react`]), as of a provider's `ProviderProps` (its
-/// `children`). `key` and `ref` stay React's ([`is_react_listed`]).
+/// `children`). `key` and `ref` stay React's: `Attributes`, `RefAttributes` and `ClassAttributes` declare them.
 fn lists_react_names(composed: &Composed) -> bool {
     let attributes = |type_name: &String| {
         let bare = type_name.strip_prefix("React.").unwrap_or(type_name);
@@ -88,12 +88,6 @@ fn lists_react_names(composed: &Composed) -> bool {
     };
     composed.react.is_empty()
         && composed.names.as_ref().is_some_and(|names| !names.is_empty() && !names.iter().any(attributes))
-}
-
-/// Whether React's property `property` is listed where [`lists_react_names`] holds: all but `key` and `ref`, which
-/// no element layer here lists either.
-fn is_react_listed(property: &SymbolInfo) -> bool {
-    !matches!(property.name.as_str(), "key" | "ref")
 }
 
 fn fallback(reason: &str) -> Result<Answer, CallError> {
@@ -238,8 +232,7 @@ pub(crate) async fn props_of_type(
     // Every `@types/react` property, asked for or not: a run that lays out the React layers from the answer holds them
     // there (`ReactFacts::names`), unless no layer can hold it there ([`react_holds`]).
     let lists_react = checker_layers && lists_react_names(&composed);
-    let react_owned =
-        |property: &SymbolInfo| is_react_owned(property, checker_layers) && !(lists_react && is_react_listed(property));
+    let react_owned = |property: &SymbolInfo| is_react_owned(property, checker_layers) && !lists_react;
     let react_names: Vec<String> =
         properties.iter().filter(|property| react_owned(property)).map(|property| property.name.clone()).collect();
     let own: Vec<SymbolInfo> = properties
