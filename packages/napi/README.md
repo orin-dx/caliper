@@ -78,14 +78,15 @@ Sync functions: `createSession`, `sessionDocgenInfo`, `sessionComponentAnswers`,
 | `htmlAttributes` | `'full'` | `'full'`, `'curated'`, or `'none'` for inherited `@types/react` HTML attributes. |
 | `tsconfigPath` | nearest `tsconfig.json` | Explicit tsconfig for module resolution. |
 | `extraBuiltins` | `[]` | Additional type names treated as recognized builtins. |
-| `cacheDir` | `node_modules/.cache/caliper-docgen` | Directory for parse and dependency caches. |
+| `cacheDir` | `node_modules/.cache/caliper-docgen` | Directory for the parse cache and the checker's kept answers. |
 | `cache` | `true` | Enable on-disk caches; `false` reads and writes nothing there. |
-| `loadDependencies` | `true` | Load referenced type declarations from installed packages. |
 | `collapseInheritedProps` | `'dependencies'` | `'dependencies'`, `'all'`, or `'none'` (`'none'` expands every inherited prop flat). |
 | `lazy` | `false` | Session only: resolve components on demand when queried. |
 | `checker` | `true` | Session only: ask the built-in TypeScript checker per component; `false` stays structural. |
 | `semanticWaitMs` | `150` | Session only: milliseconds to wait for the checker before returning structural props. |
 | `semanticWaitEmptyMs` | `2000` | Session only: wait budget when the structural pass lists no props. |
+
+`loadDependencies` was removed: the checker reads the types props take from packages, and setting it throws.
 
 Project page: [orin-dx.com/tools/caliper](https://orin-dx.com/tools/caliper/). Source: [github.com/orin-dx/caliper](https://github.com/orin-dx/caliper).
 

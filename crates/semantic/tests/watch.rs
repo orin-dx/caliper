@@ -240,7 +240,6 @@ fn a_warm_session_refreshes_compiler_options_when_tsconfig_changes() {
     let options = PipelineOptions {
         src_dirs: vec![src],
         tsconfig_path: Some(config_path.clone()),
-        load_dependencies: false,
         use_cache: false,
         ..Default::default()
     };
@@ -305,7 +304,6 @@ fn a_warm_session_handles_extended_config_edits_and_config_deletion_and_creation
     let options = PipelineOptions {
         src_dirs: vec![src],
         tsconfig_path: Some(config_path.clone()),
-        load_dependencies: false,
         use_cache: false,
         ..Default::default()
     };
@@ -491,13 +489,13 @@ fn ensure_fresh_synchronizes_a_real_on_demand_checker_without_warnings() {
     assert_eq!(checker.snapshots().created, 1, "{:?}", checker.snapshots());
 }
 
-/// A run that loads no dependency publishes a package component's aliases (`const { Item } = Menu`, `Row`, and `Fast`,
+/// A session publishes a package component's aliases (`const { Item } = Menu`, `Row`, and `Fast`,
 /// a memoized one re-exported) once the checker answers them, and not an alias of a component the project declares
 /// under its name (`export const Alert = InternalAlert`, which is that `Alert`). The eager and the lazy session a Vite
 /// plugin and a Storybook addon run publish the keys and props CLI `extract` does: its structural output with the
 /// checker's answer merged over it.
 #[test]
-fn a_session_that_loads_no_dependency_publishes_a_packages_aliases_as_extract_does() {
+fn a_session_publishes_a_packages_aliases_as_extract_does() {
     use caliper_docgen_core::pipeline::extract_with_early_roots;
     use caliper_docgen_core::types::DetectionRule;
     use caliper_docgen_core::types::options::CollapseContext;
@@ -544,12 +542,7 @@ fn a_session_that_loads_no_dependency_publishes_a_packages_aliases_as_extract_do
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    let options = PipelineOptions {
-        src_dirs: vec![root.join("src")],
-        use_cache: false,
-        load_dependencies: false,
-        ..PipelineOptions::default()
-    };
+    let options = PipelineOptions { src_dirs: vec![root.join("src")], use_cache: false, ..PipelineOptions::default() };
     // CLI `extract`: the structural output kept for the checker, its answer merged over it.
     let cx = CollapseContext::of(&options);
     let mut extracted = extract_with_early_roots(&options, |_| {});

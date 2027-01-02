@@ -159,8 +159,8 @@ pub struct SemanticComponent {
     /// answer adds records them as the structural resolver records them in a layer it makes (`InheritedLayer::omitted`),
     /// which the answer's props cannot say: an omitted key is no prop of it.
     pub omits: Vec<SourceOmits>,
-    /// What the checker says of the React layers of the props type: see [`ReactFacts`]. A run that loads no dependency
-    /// builds them from it (`CollapseContext::checker_layers`).
+    /// What the checker says of the React layers of the props type: see [`ReactFacts`]. The merge builds them
+    /// from it (`CollapseContext::checker_layers`).
     pub react: ReactFacts,
 }
 
@@ -175,8 +175,8 @@ pub struct SourceOmits {
     pub keys: Vec<String>,
 }
 
-/// What the checker says of the React layers of a props type, so that a run that loads no dependency does not need
-/// React's declarations read by the structural resolver to lay them out.
+/// What the checker says of the React layers of a props type, so that the merge does not need React's
+/// declarations read by the structural resolver to lay them out.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReactFacts {
     /// The element attribute types the props type is made of, each with the keys an `Omit` on the way removed, in the

@@ -68,6 +68,8 @@ const MAX_MEMBERS: [usize; 2] = [500, 120];
 /// type of Mantine's core is 196 KB; Chakra's style props were 25 MB. The cut is reported as a depth truncation, since
 /// a limit kind of its own would change the output schema.
 const MAX_SIZE: usize = 256 * 1024 / MIN_TYPE_BYTES;
+/// How many properties of an object [`Converter::fields`] converts at once before it checks the size budget.
+const FIELD_CHUNK: usize = 64;
 /// The fewest bytes one type takes in the JSON output: `{"kind":"any"}`.
 const MIN_TYPE_BYTES: usize = 14;
 // One type past the budget is more than 256 KiB.
@@ -266,9 +268,15 @@ pub(crate) struct Composed {
     pub(crate) generated: Vec<(String, String)>,
     /// For each of `whole` with any, the keys the `Omit`s on the way to it remove ([`Converter::with_keys`]).
     pub(crate) omits: Vec<(String, String, Arc<[String]>)>,
-    /// Each element attribute type it keeps every member of, as (name, file, element, omitted keys).
-    pub(crate) react: Vec<(String, String, String, Arc<[String]>)>,
+    /// Each element attribute type it keeps every member of.
+    pub(crate) react: Vec<ReactLayer>,
 }
+
+/// An element attribute type a props type keeps every member of, as (name, file, element, omitted keys).
+pub(crate) type ReactLayer = (String, String, String, Arc<[String]>);
+
+/// A future a recursive walk boxes.
+type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<T, CallError>> + Send + 'a>>;
 
 /// What declares a type: the alias it was written through, else its interface or class.
 #[derive(Debug, Clone)]
@@ -1052,9 +1060,13 @@ impl Converter {
     /// is not looked into: a conditional, a union. What it holds is not proven to reach whole, and the merge does not
     /// collapse it (`SemanticComponent::whole`). The third is the interfaces a mapped type copies as a generated key set
     /// (`SemanticComponent::generated`), found through every edge, whole or not.
-    pub(crate) async fn composes(&self, props_type: &TypeInfo) -> Result<Composed, CallError> {
+    ///
+    /// With `checker_layers` (a run that lays out the React layers from the answer), a union reached whole keeps the
+    /// element layers every member keeps whole ([`Self::common_react_layers`]): the lib's `Omit` of a union (MUI's
+    /// `Omit<TextFieldProps, 'variant'>`) keeps the keys every member has.
+    pub(crate) async fn composes(&self, props_type: &TypeInfo, checker_layers: bool) -> Result<Composed, CallError> {
         let mut names: Vec<String> = Vec::new();
-        let mut react: Vec<(String, String, String, Arc<[String]>)> = Vec::new();
+        let mut react: Vec<ReactLayer> = Vec::new();
         let mut reached: Vec<(String, String)> = Vec::new();
         let mut omits: Vec<(String, String, Arc<[String]>)> = Vec::new();
         let mut generated: Vec<(String, String)> = Vec::new();
@@ -1140,6 +1152,15 @@ impl Converter {
                 }
                 continue;
             }
+            if checker_layers && whole && !below_react && info.flags & flag::UNION != 0 {
+                for (name, file, element, inner) in self.common_react_layers(&info).await? {
+                    if !react.iter().any(|(_, _, seen, _)| *seen == element) {
+                        let mut keys = inner.to_vec();
+                        keys.extend(omitted.iter().filter(|outer| !inner.contains(outer)).cloned());
+                        react.push((name, file, element, keys.into()));
+                    }
+                }
+            }
             let parts = if info.flags & flag::INTERSECTION != 0 {
                 self.parts(info.id, Parts::Members).await?
             } else {
@@ -1161,6 +1182,34 @@ impl Converter {
             reached.iter().any(|(reached_name, reached_file)| reached_name == name && reached_file == file)
         });
         Ok(Composed { names: known.then_some(names), whole: reached, generated, omits, react })
+    }
+
+    /// The element attribute layers ([`Composed::react`]) every member of the union `info` that is an object type keeps
+    /// whole, each as the first member has it and with the keys any member removes: the union's keys are the ones every
+    /// member has.
+    fn common_react_layers<'a>(&'a self, info: &'a TypeInfo) -> Boxed<'a, Vec<ReactLayer>> {
+        Box::pin(async move {
+            let mut common: Option<Vec<ReactLayer>> = None;
+            for member in self.members(info).await? {
+                if member.flags & (flag::OBJECT | flag::INTERSECTION) == 0 {
+                    continue;
+                }
+                let layers = self.composes(&member, true).await?.react;
+                common = Some(match common {
+                    None => layers,
+                    Some(seen) => seen
+                        .into_iter()
+                        .filter_map(|(name, file, element, omitted)| {
+                            let (.., other) = layers.iter().find(|(_, _, other, _)| *other == element)?;
+                            let mut keys = omitted.to_vec();
+                            keys.extend(other.iter().filter(|key| !omitted.contains(key)).cloned());
+                            Some((name, file, element, keys.into()))
+                        })
+                        .collect(),
+                });
+            }
+            Ok(common.unwrap_or_default())
+        })
     }
 
     /// The string literals of `keys` (the second argument of an `Omit`, a union of them), each once, then `omitted`,
@@ -1924,7 +1973,7 @@ impl Converter {
 
         // Which of a signature's parameters are optional is read from the printed type here, and nowhere else.
         let Some(markers) = self.printed_markers(info.id, &calls, &constructs).await? else {
-            return self.unreadable_signatures(info.id).await;
+            return self.unreadable(info, boundary, cx).await;
         };
         let mut signatures = Vec::with_capacity(calls.len() + constructs.len());
         for (kind, group, printed) in
@@ -1934,7 +1983,7 @@ impl Converter {
                 let printed = printed.get(index).map(Vec::as_slice);
                 let Some((type_params, params, return_type)) = self.signature_parts(signature, printed, &inner).await?
                 else {
-                    return self.unreadable_signatures(info.id).await;
+                    return self.unreadable(info, boundary, cx).await;
                 };
                 signatures.push(CallSignature { kind, type_params, params, return_type });
             }
@@ -2058,11 +2107,6 @@ impl Converter {
         Ok(None)
     }
 
-    /// The attributes of a DOM element, when `info` is one of React's attribute types for it: `HTMLAttributes<T>` and
-    /// the element-specific `*HTMLAttributes<T>`, `HTMLProps<T>`, `SVGAttributes<T>`, and `DetailedHTMLProps<A, T>`
-    /// through its first argument. The element comes from the interface's name where it names one (`AnchorHTMLAttributes`
-    /// is `a`), else from its type argument (`HTMLAttributes<HTMLSpanElement>` is `span`); a type argument that names no
-    /// known element leaves the type unrecognized, since `div` would be a guess.
     /// The element of the attribute layer `info` is: [`Self::html_family`]'s, and for an attribute type whose argument
     /// names no one element (`HTMLAttributes<HTMLElement>`, `HTMLHeadingElement` for `h1` to `h6`), directly or as
     /// `DetailedHTMLProps`' first argument, the one its name stands for (`div`, [`html_element_for`]), as the structural
@@ -2088,6 +2132,11 @@ impl Converter {
         Ok(attributes.and_then(|attributes| html_element_for(&attributes.name)).map(str::to_string))
     }
 
+    /// The attributes of a DOM element, when `info` is one of React's attribute types for it: `HTMLAttributes<T>` and
+    /// the element-specific `*HTMLAttributes<T>`, `HTMLProps<T>`, `SVGAttributes<T>`, and `DetailedHTMLProps<A, T>`
+    /// through its first argument. The element comes from the interface's name where it names one (`AnchorHTMLAttributes`
+    /// is `a`), else from its type argument (`HTMLAttributes<HTMLSpanElement>` is `span`); a type argument that names no
+    /// known element leaves the type unrecognized, since `div` would be a guess.
     async fn html_family(&self, info: &TypeInfo, origin: &Origin) -> Result<Option<PropType>, CallError> {
         if !origin.in_react() {
             return Ok(None);
@@ -2197,12 +2246,20 @@ impl Converter {
                 .get(listed, || async { Ok(self.shared_types(self.rpc.types_of_symbols(&references).await?)) })
                 .await?
         };
-        let converted = self.convert_all(&types, cx).await?;
         let mut fields = Vec::with_capacity(properties.len() + indexes.len());
-        for (property, prop_type) in properties.iter().zip(converted) {
-            let required = property.flags & flag::SYMBOL_OPTIONAL == 0;
-            let prop_type = without_undefined(prop_type, !required);
-            fields.push(ObjectField::new(property.member_name().to_string(), prop_type, required, String::new()));
+        // Converted a chunk at a time, and no further once the fields are past the size budget: the object is cut then
+        // whatever its other members are ([`Self::convert`]), so converting them only costs memory (a Chakra provider's
+        // `value: Partial<Props>` of 700 style props took 490 MiB before its cut).
+        for (properties, types) in properties.chunks(FIELD_CHUNK).zip(types.chunks(FIELD_CHUNK)) {
+            let converted = self.convert_all(types, cx).await?;
+            for (property, prop_type) in properties.iter().zip(converted) {
+                let required = property.flags & flag::SYMBOL_OPTIONAL == 0;
+                let prop_type = without_undefined(prop_type, !required);
+                fields.push(ObjectField::new(property.member_name().to_string(), prop_type, required, String::new()));
+            }
+            if fields_past_size_budget(&fields, MAX_SIZE) {
+                return Ok(fields);
+            }
         }
         let mut sides: Vec<&TypeInfo> = Vec::with_capacity(indexes.len() * 2);
         for index in indexes {
@@ -2321,6 +2378,15 @@ impl Converter {
         }
         let stated = signature_markers(&self.display_expanded(id).await?);
         Ok(stated.filter(|stated| stated.calls.len() == calls.len() && stated.constructs.len() == constructs.len()))
+    }
+
+    /// A callable type whose signatures cannot be read ([`Self::unreadable_signatures`]): a dependency's interface is its
+    /// name, as a non-callable one is (MUI's `StorageManager`, which the checker prints by name, so no marker is read).
+    async fn unreadable(&self, info: &TypeInfo, boundary: Option<&Origin>, cx: &Cx) -> Result<PropType, CallError> {
+        match boundary {
+            Some(origin) => self.named_type(info, origin, cx).await,
+            None => self.unreadable_signatures(info.id).await,
+        }
     }
 
     /// A type whose signatures state parameters that cannot be told optional from required is not given a shape that
@@ -2834,6 +2900,31 @@ mod tests {
         assert!(matches!(style, PropType::Truncated { limit: TruncationLimit::Depth, .. }), "{style:?}");
         assert_eq!(calls.get("isReadonlySymbol"), None, "{calls:?}");
         assert_eq!(calls.get("readonly classified"), None, "{calls:?}");
+    }
+
+    /// An object cut by the size budget converts no property past the chunk that took it over: 300 properties, each a
+    /// union of 110 literals of its own (111 types), pass the budget in the third chunk of [`FIELD_CHUNK`], so the
+    /// members of 192 unions are asked, not 300. Converting them all is what a Chakra provider's `value:
+    /// Partial<Props>` spent 490 MiB on before its cut.
+    #[test]
+    fn an_object_past_the_size_budget_converts_no_property_after_the_chunk_that_passes_it() {
+        let unions: Vec<String> = (0..300)
+            .map(|union| {
+                let literals: Vec<String> = (0..110).map(|index| format!("'u{union}v{index}'")).collect();
+                format!("type L{union} = {};", literals.join(" | "))
+            })
+            .collect();
+        let properties: Vec<String> = (0..300).map(|index| format!("p{index}: L{index};")).collect();
+        let source = format!(
+            "{}\nexport function C(props: {{ style: {{ {} }} }}) {{ return null; }}\n",
+            unions.join("\n"),
+            properties.join(" ")
+        );
+        let (outcome, calls) = answered_with_calls(&source);
+        let [component] = outcome.components.as_slice() else { panic!("{outcome:?}") };
+        let style = &component.props.iter().find(|prop| prop.name == "style").unwrap().prop_type;
+        assert!(matches!(style, PropType::Truncated { limit: TruncationLimit::Depth, .. }), "{style:?}");
+        assert_eq!(calls.get("getTypesOfType"), Some(&(3 * FIELD_CHUNK as u64)), "{calls:?}");
     }
 
     /// One property fewer, 168 of them (18,649 types), and the object is kept and its fields are asked whether they are

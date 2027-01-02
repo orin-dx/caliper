@@ -393,16 +393,15 @@ describe('createDocgenProvider', () => {
     }
     await request(spy(binding()), story('Button'))
     expect(seen[0]).toMatchObject({
-      loadDependencies: true,
       collapseInheritedProps: 'dependencies',
       htmlAttributes: undefined,
     })
+    expect(seen[0]).not.toHaveProperty('loadDependencies')
     await request(spy(binding()), story('Button'), {
-      loadDependencies: false,
       htmlAttributes: 'full',
       collapseInheritedProps: 'none',
     })
-    expect(seen[1]).toMatchObject({ loadDependencies: false, collapseInheritedProps: 'none', htmlAttributes: 'full' })
+    expect(seen[1]).toMatchObject({ collapseInheritedProps: 'none', htmlAttributes: 'full' })
   })
 
   it('warns once, at a level Storybook shows, when the session cannot start, and starts again on the next request', async () => {

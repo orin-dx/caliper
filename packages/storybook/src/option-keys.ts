@@ -13,7 +13,6 @@ const OPTION_KEY_SET = {
   skipHtmlProps: true,
   htmlAttributes: true,
   cache: true,
-  loadDependencies: true,
   collapseInheritedProps: true,
   lazy: true,
   prefetchStories: true,

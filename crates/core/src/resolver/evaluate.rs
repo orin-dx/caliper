@@ -797,12 +797,6 @@ pub(crate) struct MemberRead {
     deps: super::deps::Dependencies,
 }
 
-impl MemberRead {
-    pub(super) fn deps(&self) -> &super::deps::Dependencies {
-        &self.deps
-    }
-}
-
 /// The member's type, declaring file, and concrete lexical scope.
 fn member_uncached(
     obj: &CollectedType,

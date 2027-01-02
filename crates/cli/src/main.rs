@@ -95,8 +95,7 @@ pub struct ExtractArgs {
     #[arg(long)]
     pub cache_dir: Option<String>,
 
-    /// Neither read nor write the on-disk caches (the declaration parse cache, the dependency index and the checker's
-    /// kept answer); the output is the same, a run just parses and asks the checker everything
+    /// Neither read nor write the on-disk caches (the declaration parse cache and the checker's kept answer); the output is the same, a run just parses and asks the checker everything
     #[arg(long)]
     pub no_cache: bool,
 
@@ -119,15 +118,11 @@ pub struct ExtractArgs {
     /// paths below), and suppresses the human-readable summary/diagnostics.
     #[arg(long, short = 'j')]
     pub json: bool,
-    /// Load the type declarations props reference from installed packages (on by default; this flag turns it back on
-    /// over a config that sets `loadDependencies: false`)
-    #[arg(long)]
-    pub load_dependencies: bool,
-    /// Do not load the type declarations props reference from installed packages
-    #[arg(long, conflicts_with = "load_dependencies")]
-    pub no_load_dependencies: bool,
+    /// `--load-dependencies` and `--no-load-dependencies`, refused.
+    #[command(flatten)]
+    pub removed: RemovedDependencyFlags,
 
-    /// Which inherited sources to list as one inherited layer of names instead of prop by prop. By default a loaded
+    /// Which inherited sources to list as one inherited layer of names instead of prop by prop. By default a
     /// dependency's DOM, ARIA and style-system sources of more than 30 props, and any other source, the project's own
     /// included, of more than 200 props
     #[arg(long, value_enum)]
@@ -154,10 +149,54 @@ pub struct ExtractArgs {
     pub no_structural_fallback: bool,
 
     /// The thin structural fallback (ADR 0026, slice S7c): structural resolution covers module-level, non-generic
-    /// project declarations only and loads no dependency; every other form is `opaque` (`needsChecker`) with a
-    /// diagnostic. Where the checker answers, its answer is unchanged
-    #[arg(long, hide = true, conflicts_with_all = ["load_dependencies", "no_structural_fallback"])]
+    /// project declarations only; every other form is `opaque` (`needsChecker`) with a diagnostic. Where the checker answers, its answer is unchanged
+    #[arg(long, hide = true, conflicts_with = "no_structural_fallback")]
     pub thin_fallback: bool,
+}
+
+/// `--load-dependencies` and `--no-load-dependencies`, removed with dependency loading (ADR 0029): still parsed, hidden,
+/// so a script that passes one is told what changed instead of getting clap's bare "unexpected argument".
+#[derive(clap::Args, Debug, Clone, Copy, Default)]
+pub struct RemovedDependencyFlags {
+    /// Removed: refused with an error.
+    #[arg(long, hide = true)]
+    pub load_dependencies: bool,
+    /// Removed: refused with an error.
+    #[arg(long, hide = true)]
+    pub no_load_dependencies: bool,
+}
+
+/// A removed `--load-dependencies` or `--no-load-dependencies` on the command line.
+#[derive(Debug, miette::Diagnostic)]
+#[diagnostic(
+    code(caliper::removed_flag),
+    help(
+        "caliper no longer loads dependency declarations itself: the built-in TypeScript checker reads the types your \
+         props take from packages. Drop the flag."
+    )
+)]
+pub struct RemovedFlag(
+    /// The flag as written.
+    pub &'static str,
+);
+
+impl std::fmt::Display for RemovedFlag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} was removed", self.0)
+    }
+}
+
+impl std::error::Error for RemovedFlag {}
+
+impl RemovedDependencyFlags {
+    /// `Err` naming the removed flag the command line passed.
+    pub fn refuse(self) -> Result<(), RemovedFlag> {
+        match (self.load_dependencies, self.no_load_dependencies) {
+            (true, _) => Err(RemovedFlag("--load-dependencies")),
+            (_, true) => Err(RemovedFlag("--no-load-dependencies")),
+            (false, false) => Ok(()),
+        }
+    }
 }
 
 /// Default `--semantic-timeout-ms` (10 s). Catches a hung checker quickly while bounding each request rather than the
@@ -190,8 +229,8 @@ pub enum HtmlAttributeModeArg {
 /// instead of prop by prop.
 #[derive(clap::ValueEnum, Clone, Copy)]
 pub enum CollapseInheritedPropsArg {
-    /// Large ambient sources (DOM and ARIA attributes, style systems) from loaded dependencies, and any source of more
-    /// than 200 props (default)
+    /// Large ambient sources (DOM and ARIA attributes, style systems) from dependencies, and any source of more than
+    /// 200 props (default)
     Dependencies,
     /// Those, and project sources of more than 30 props
     All,
@@ -218,15 +257,11 @@ pub struct InspectArgs {
     /// Source directories to scan [default: ./src]
     #[arg(long, short, value_delimiter = ',')]
     pub src: Vec<String>,
-    /// Load the type declarations props reference from installed packages (on by default; this flag turns it back on
-    /// over a config that sets `loadDependencies: false`)
-    #[arg(long)]
-    pub load_dependencies: bool,
-    /// Do not load the type declarations props reference from installed packages
-    #[arg(long, conflicts_with = "load_dependencies")]
-    pub no_load_dependencies: bool,
+    /// `--load-dependencies` and `--no-load-dependencies`, refused.
+    #[command(flatten)]
+    pub removed: RemovedDependencyFlags,
 
-    /// Which inherited sources to list as one inherited layer of names instead of prop by prop. By default a loaded
+    /// Which inherited sources to list as one inherited layer of names instead of prop by prop. By default a
     /// dependency's DOM, ARIA and style-system sources of more than 30 props, and any other source, the project's own
     /// included, of more than 200 props
     #[arg(long, value_enum)]
@@ -247,15 +282,11 @@ pub struct WatchArgs {
     /// Output file to write on each change
     #[arg(long, short)]
     pub out: Option<String>,
-    /// Load the type declarations props reference from installed packages (on by default; this flag turns it back on
-    /// over a config that sets `loadDependencies: false`)
-    #[arg(long)]
-    pub load_dependencies: bool,
-    /// Do not load the type declarations props reference from installed packages
-    #[arg(long, conflicts_with = "load_dependencies")]
-    pub no_load_dependencies: bool,
+    /// `--load-dependencies` and `--no-load-dependencies`, refused.
+    #[command(flatten)]
+    pub removed: RemovedDependencyFlags,
 
-    /// Which inherited sources to list as one inherited layer of names instead of prop by prop. By default a loaded
+    /// Which inherited sources to list as one inherited layer of names instead of prop by prop. By default a
     /// dependency's DOM, ARIA and style-system sources of more than 30 props, and any other source, the project's own
     /// included, of more than 200 props
     #[arg(long, value_enum)]
@@ -282,15 +313,11 @@ pub struct CheckArgs {
     /// Machine-readable JSON diagnostics instead of the human-readable table
     #[arg(long, short = 'j')]
     pub json: bool,
-    /// Load the type declarations props reference from installed packages (on by default; this flag turns it back on
-    /// over a config that sets `loadDependencies: false`)
-    #[arg(long)]
-    pub load_dependencies: bool,
-    /// Do not load the type declarations props reference from installed packages
-    #[arg(long, conflicts_with = "load_dependencies")]
-    pub no_load_dependencies: bool,
+    /// `--load-dependencies` and `--no-load-dependencies`, refused.
+    #[command(flatten)]
+    pub removed: RemovedDependencyFlags,
 
-    /// Which inherited sources to list as one inherited layer of names instead of prop by prop. By default a loaded
+    /// Which inherited sources to list as one inherited layer of names instead of prop by prop. By default a
     /// dependency's DOM, ARIA and style-system sources of more than 30 props, and any other source, the project's own
     /// included, of more than 200 props
     #[arg(long, value_enum)]

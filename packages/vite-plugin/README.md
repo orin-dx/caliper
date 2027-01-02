@@ -35,11 +35,12 @@ const label = docgen.props[docgen.propSets[firstSetId].label]
 | `skipHtmlProps` | `false` | Leave out inherited HTML attributes (same as `htmlAttributes: 'none'`). |
 | `collapseInheritedProps` | `'dependencies'` | `'dependencies'` lists own, API, and body/call-site-used props while collapsing unused DOM/ARIA/style-system bulk into named layers; `'all'` also collapses project sources >30 props; `'none'` expands every inherited prop flat. |
 | `cache` | `true` | Read and write on-disk caches under `node_modules/.cache`. `false` skips disk caching; output is identical. |
-| `loadDependencies` | `true` | Resolve prop types imported from installed packages; `false` leaves them as named references. |
 | `checker` | `true` | Ask the built-in TypeScript checker for each component's props. The dev server never waits for it: its props arrive as a second `caliper-docgen:update` at the revision they refine, and `vite build` waits for it. `false` keeps the structural resolver's props alone. |
 | `injectDocgenInfo` | `false` | Assign each component's `react-docgen-typescript`-shaped `__docgenInfo` during transform (for Storybook 10 or Storybook 11 without the docgen server). |
 | `logLevel` | `'warn'` | Least severe diagnostic to log once each: `'error'`, `'warn'`, `'info'`, or `'silent'`. |
 | `onDiagnostic` |  | Callback invoked once for every diagnostic regardless of `logLevel`. |
+
+`loadDependencies` was removed: the checker reads the types props take from packages, and setting it throws.
 
 ## HMR updates
 

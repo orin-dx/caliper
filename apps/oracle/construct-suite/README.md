@@ -62,7 +62,7 @@ pnpm --filter caliper-docgen-oracle construct:check      # same as: construct:ca
 pnpm --filter caliper-docgen-oracle test
 ```
 
-The test runs one `extract` over this directory with the weekly's canonical options (`--html-attributes full --include-unexported --load-dependencies --collapse-inherited-props none`, plus `--no-cache --quiet` and `--no-checker`: this lane holds the structural resolver, the checker lane below the checker) and compares prop `p` of each row's component with its golden. The binary is `$CALIPER_BIN`, or `target/release/caliper-docgen`. Without one the suite skips with a message and the rest of the package tests still pass.
+The test runs one `extract` over this directory with the weekly's canonical options (`--html-attributes full --include-unexported --collapse-inherited-props none`, plus `--no-cache --quiet` and `--no-checker`: this lane holds the structural resolver, the checker lane below the checker) and compares prop `p` of each row's component with its golden. The binary is `$CALIPER_BIN`, or `target/release/caliper-docgen`. Without one the suite skips with a message and the rest of the package tests still pass.
 
 ## Facts
 

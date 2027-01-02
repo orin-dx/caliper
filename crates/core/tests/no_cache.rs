@@ -17,9 +17,7 @@ fn project() -> TestResult<(tempfile::TempDir, Utf8PathBuf)> {
             "node_modules/@types/react/index.d.ts",
             "export = React;\nexport as namespace React;\ndeclare namespace React { type ReactNode = string | null; }\n",
         ),
-        ("node_modules/pkg-a/package.json", r#"{ "name": "pkg-a", "version": "1.0.0", "types": "index.d.ts" }"#),
-        ("node_modules/pkg-a/index.d.ts", "export interface AProps { a?: string }\n"),
-        ("src/A.tsx", "import type { AProps } from 'pkg-a';\nexport function A(props: AProps) { return null; }\n"),
+        ("src/A.tsx", "export function A(props: { a?: string }) { return null; }\n"),
     ] {
         let path = root.join(path);
         std::fs::create_dir_all(path.parent().ok_or("a fixture path has a parent")?)?;
@@ -32,7 +30,6 @@ fn options(root: &Utf8Path, cache: &Utf8Path, use_cache: bool) -> PipelineOption
     PipelineOptions {
         src_dirs: vec![root.join("src")],
         cache_dir: Some(cache.to_owned()),
-        load_dependencies: true,
         use_cache,
         ..Default::default()
     }
@@ -58,7 +55,6 @@ fn a_run_with_the_cache_off_reads_and_writes_nothing_and_publishes_the_same() ->
     // Warm a cache, then run with the cache off over it: the cache on disk is not read either.
     let on = extract(&options(&root, &cache, true));
     let written = files_in(&cache);
-    assert!(written.iter().any(|name| name.ends_with(".msgpack")), "the dependency index is written: {written:?}");
     assert!(written.iter().any(|name| name == "manifest.json"), "the parse cache is written: {written:?}");
 
     let off_again = extract(&options(&root, &cache, false));

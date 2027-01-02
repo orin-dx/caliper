@@ -30,9 +30,10 @@ npx caliper-docgen extract --src src --format rdt
 | `--collapse-inherited-props <mode>` | `dependencies` | `dependencies` collapses unused DOM/style-system bulk into named layers; `all` also collapses project sources >30 props; `none` expands all inherited props flat (matches RDT) |
 | `--html-attributes <mode>` | `full` | `full`, `curated`, or `none` for inherited HTML attributes |
 | `--no-cache` | off | Skip reading and writing `node_modules/.cache/caliper-docgen` |
-| `--no-load-dependencies` | off | Do not load prop types from installed packages |
 | `--config <path>` | auto-discovered `docgen.config.ts` | Explicit path to a config file |
 | `--strict` | off | Fail `check` with exit code `1` on warnings |
+
+`--load-dependencies` and `--no-load-dependencies` were removed (the checker reads the types props take from packages) and exit with an error.
 
 `extract`, `check`, and `inspect` ask the built-in checker by default: 0.6 to 2.9 s cold (2–9× faster than `react-docgen-typescript`) and 0.1 to 0.9 s warm (6–30× faster) across five real-world libraries, or ~1.4 s cold / 0.25 s warm on a 938-component Chakra UI and MUI wrapper app (~0.1 s with `--no-checker`). Settings can also live in `docgen.config.ts` — see [Configuration and troubleshooting](https://github.com/orin-dx/caliper/blob/main/docs/configuration-and-troubleshooting.md).
 

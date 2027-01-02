@@ -25,9 +25,9 @@ Options:
           Cache directory
 
       --no-cache
-          Neither read nor write the on-disk caches (the declaration parse
-          cache, the dependency index and the checker's kept answer); the output
-          is the same, a run just parses and asks the checker everything
+          Neither read nor write the on-disk caches (the declaration parse cache
+          and the checker's kept answer); the output is the same, a run just
+          parses and asks the checker everything
 
       --html-attributes <HTML_ATTRIBUTES>
           How much of an inherited HTML element's attributes to expose
@@ -62,28 +62,19 @@ Options:
           stdout, ignoring --out/--format (which govern the human/RDT/TOON paths
           below), and suppresses the human-readable summary/diagnostics
 
-      --load-dependencies
-          Load the type declarations props reference from installed packages (on
-          by default; this flag turns it back on over a config that sets
-          `loadDependencies: false`)
-
       --no-config
           Skip config file discovery and loading
 
-      --no-load-dependencies
-          Do not load the type declarations props reference from installed
-          packages
-
       --collapse-inherited-props <COLLAPSE_INHERITED_PROPS>
           Which inherited sources to list as one inherited layer of names
-          instead of prop by prop. By default a loaded dependency's DOM, ARIA
-          and style-system sources of more than 30 props, and any other source,
-          the project's own included, of more than 200 props
+          instead of prop by prop. By default a dependency's DOM, ARIA and
+          style-system sources of more than 30 props, and any other source, the
+          project's own included, of more than 200 props
 
           Possible values:
           - dependencies: Large ambient sources (DOM and ARIA attributes, style
-            systems) from loaded dependencies, and any source of more than 200
-            props (default)
+            systems) from dependencies, and any source of more than 200 props
+            (default)
           - all:          Those, and project sources of more than 30 props
           - none:         List every prop
 

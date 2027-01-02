@@ -81,8 +81,7 @@ pub(super) fn reference_form(
     // Its diagnostics are the resolution's to report, when the reference is read.
     let scope = state.current_scope().clone();
     let (declared_file, _, declared) = lookup_declaration_in(name, file, &scope, ctx, &mut Vec::new());
-    let dependency =
-        ctx.is_dependency_file(&declared_file) || crate::types::options::in_node_modules(declared_file.as_str());
+    let dependency = crate::types::options::in_node_modules(declared_file.as_str());
     match declared {
         Some(Declared::TypeAlias { matched_key, alias }) => {
             let generic = ctx.named_types.lookup_type_alias_params(&declared_file, &matched_key).is_some();
@@ -122,9 +121,8 @@ pub(super) fn reference_form(
 /// Whether the import binding `name` in `file` leads into the project: a relative path, a tsconfig `paths` alias or a
 /// workspace package, not an installed one.
 fn in_project(name: &str, file: &Utf8Path, ctx: &ResolutionContext) -> bool {
-    super::import::resolve_to_canonical(name, file, ctx, &mut Vec::new()).is_some_and(|(declared, _)| {
-        !ctx.is_dependency_file(&declared) && !crate::types::options::in_node_modules(declared.as_str())
-    })
+    super::import::resolve_to_canonical(name, file, ctx, &mut Vec::new())
+        .is_some_and(|(declared, _)| !crate::types::options::in_node_modules(declared.as_str()))
 }
 
 /// Which declined form a declaration is, the most telling first.

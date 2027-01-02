@@ -9,7 +9,7 @@ What the Storybook addon adds to, and costs against, Storybook's own docgen on r
 | Storybook's docgen | `@storybook/react`'s own `docgen-worker.js` (react-component-meta), unmodified, called as a middleware. It calls the TypeScript 5/6 compiler API (`createLanguageService`, `createProgram`, `getTypeChecker`), which TypeScript 7.1's root export (only the version) lacks, so its `typescript` is redirected to `apps/oracle`'s `typescript-6` alias, kept for it and RDT alone. |
 | The addon | `dist/provider.js`, the real `createDocgenProvider`, with Storybook's `meta.component` resolver and argTypes converter. |
 
-Variants of the addon:
+Variants of the addon (recorded before ADR 0029 removed `loadDependencies`; every run now loads no dependency, the `nodeps` rows):
 
 | Variant                | `loadDependencies` | `collapseInheritedProps` | `fallback`                           |
 | ---------------------- | ------------------ | ------------------------ | ------------------------------------ |

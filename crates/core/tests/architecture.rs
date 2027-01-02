@@ -91,22 +91,14 @@ fn extractor_and_known_never_import_resolver_or_pipeline() {
 }
 
 #[test]
-fn resolver_and_dependency_types_never_import_pipeline() {
-    // The options both read live in `types/options.rs`; `pipeline` re-exports them.
-    assert_eq!(forbidden_imports(&["resolver", "dependency_types"], &["pipeline"], &[]), Vec::<String>::new());
+fn the_resolver_never_imports_pipeline() {
+    // The options it reads live in `types/options.rs`; `pipeline` re-exports them.
+    assert_eq!(forbidden_imports(&["resolver"], &["pipeline"], &[]), Vec::<String>::new());
 }
 
 #[test]
 fn types_never_import_resolver_or_pipeline() {
-    assert_eq!(forbidden_imports(&["types"], &["resolver", "pipeline", "dependency_types"], &[]), Vec::<String>::new());
-}
-
-#[test]
-fn the_resolver_names_dependency_types_only_for_the_layer_it_reads() {
-    // `dependency_types` sits above the resolver: it loads declarations through the resolver's module resolution. The
-    // one edge back is the `DependencyLayer` value `ResolutionContext` holds. Moving that type under `types/` would
-    // remove it; that is more than a move, so it is recorded here.
-    assert_eq!(forbidden_imports(&["resolver"], &["dependency_types"], &["resolver/mod.rs"]), Vec::<String>::new());
+    assert_eq!(forbidden_imports(&["types"], &["resolver", "pipeline"], &[]), Vec::<String>::new());
 }
 
 #[test]

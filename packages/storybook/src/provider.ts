@@ -53,7 +53,6 @@ export function createDocgenProvider(
     skipHtmlProps: options.skipHtmlProps,
     htmlAttributes: options.htmlAttributes,
     cache: options.cache,
-    loadDependencies: options.loadDependencies ?? true,
     collapseInheritedProps: options.collapseInheritedProps ?? 'dependencies',
     lazy: options.lazy,
     checker: options.checker,

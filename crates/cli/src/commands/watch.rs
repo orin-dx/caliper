@@ -135,6 +135,7 @@ fn start_session(
     use indicatif::{ProgressBar, ProgressStyle};
     use owo_colors::OwoColorize;
 
+    args.removed.refuse()?;
     let options = build_options(BuildOptionsArgs {
         src: &args.src,
         cache_dir: None,
@@ -142,8 +143,6 @@ fn start_session(
         html_attributes: None,
         config,
         extra_builtins: &[],
-        load_dependencies: args.load_dependencies,
-        no_load_dependencies: args.no_load_dependencies,
         collapse_inherited_props: args.collapse_inherited_props.map(Into::into),
     })?;
     let mut options = options;
@@ -1190,10 +1189,9 @@ mod tests {
             let dir = src.path().to_str().unwrap().to_owned();
             let out = src.path().join("out.json");
             let args = crate::WatchArgs {
+                removed: Default::default(),
                 src: vec![dir.clone()],
                 out: Some(out.to_str().unwrap().to_owned()),
-                load_dependencies: false,
-                no_load_dependencies: false,
                 collapse_inherited_props: None,
                 no_checker: true,
             };

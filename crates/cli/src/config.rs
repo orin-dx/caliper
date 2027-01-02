@@ -17,13 +17,12 @@ struct DocgenConfigSchema {
     cache_dir: Option<String>,
     cache: Option<bool>,
     extra_builtins: Option<Vec<String>>,
-    load_dependencies: Option<bool>,
     collapse_inherited_props: Option<String>,
     checker: Option<bool>,
 }
 
 /// The keys `DocgenConfigSchema` accepts, for the error help; a test holds this list to the struct's own field list.
-const CONFIG_KEYS: [&str; 11] = [
+const CONFIG_KEYS: [&str; 10] = [
     "srcDirs",
     "excludePatterns",
     "excludePrefixes",
@@ -32,7 +31,6 @@ const CONFIG_KEYS: [&str; 11] = [
     "cacheDir",
     "cache",
     "extraBuiltins",
-    "loadDependencies",
     "collapseInheritedProps",
     "checker",
 ];
@@ -66,9 +64,6 @@ impl DocgenConfigSchema {
         }
         if let Some(names) = self.extra_builtins {
             opts.extra_builtins = names.into_iter().map(Into::into).collect();
-        }
-        if let Some(load) = self.load_dependencies {
-            opts.load_dependencies = load;
         }
         if let Some(mode) = self.collapse_inherited_props.as_deref() {
             opts.collapse_inherited_props = CollapseInheritedProps::parse(mode).map_err(|bad| {
@@ -182,15 +177,19 @@ fn is_json_config(path: &std::path::Path) -> bool {
     path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
 }
 
+/// The help for a config that still sets `loadDependencies`, which was removed with dependency loading (ADR 0029).
+pub(crate) const REMOVED_LOAD_DEPENDENCIES: &str = "loadDependencies was removed: caliper no longer loads dependency \
+    declarations itself, and the built-in TypeScript checker reads the types your props take from packages. Delete \
+    the key.";
+
 fn parse_config_bytes(path: &std::path::Path, bytes: &[u8]) -> Result<PipelineOptions> {
     let label = path.file_name().and_then(|name| name.to_str()).unwrap_or("docgen.config");
     let schema: DocgenConfigSchema = serde_json::from_slice(bytes).map_err(|e| {
-        miette::miette!(
-            help = format!("Check {label}'s fields against the supported schema ({}).", CONFIG_KEYS.join(", ")),
-            "{label} at {} doesn't match the expected shape: {}",
-            path.display(),
-            e,
-        )
+        let help = match e.to_string().contains("unknown field `loadDependencies`") {
+            true => REMOVED_LOAD_DEPENDENCIES.to_owned(),
+            false => format!("Check {label}'s fields against the supported schema ({}).", CONFIG_KEYS.join(", ")),
+        };
+        miette::miette!(help = help, "{label} at {} doesn't match the expected shape: {}", path.display(), e,)
     })?;
 
     let names_src_dirs = schema.src_dirs.is_some();
@@ -314,10 +313,6 @@ pub struct BuildOptionsArgs<'a> {
     pub html_attributes: Option<&'a str>,
     pub config: ConfigSource<'a>,
     pub extra_builtins: &'a [String],
-    /// `--load-dependencies`: turns loading on over the config; absent leaves the config's choice.
-    pub load_dependencies: bool,
-    /// `--no-load-dependencies`: turns loading off over the config; absent leaves the config's choice.
-    pub no_load_dependencies: bool,
     /// `--collapse-inherited-props`; absent leaves the config's choice.
     pub collapse_inherited_props: Option<CollapseInheritedProps>,
 }
@@ -352,12 +347,6 @@ pub fn build_options(args: BuildOptionsArgs) -> Result<PipelineOptions> {
     }
     if !args.extra_builtins.is_empty() {
         opts.extra_builtins = args.extra_builtins.iter().map(Into::into).collect();
-    }
-    if args.load_dependencies {
-        opts.load_dependencies = true;
-    }
-    if args.no_load_dependencies {
-        opts.load_dependencies = false;
     }
     if let Some(mode) = args.collapse_inherited_props {
         opts.collapse_inherited_props = mode;

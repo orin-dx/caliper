@@ -401,12 +401,9 @@ describe('DocgenSession.fresh', () => {
     const fake = new FakeBinding({})
     const seen: unknown[] = []
     fake.createSession = ((options: unknown) => (seen.push(options), 7)) as never
-    const session = new DocgenSession(
-      { srcDirs: [src], skipHtmlProps: true, loadDependencies: true, collapseInheritedProps: 'none' },
-      fake,
-    )
+    const session = new DocgenSession({ srcDirs: [src], skipHtmlProps: true, collapseInheritedProps: 'none' }, fake)
     await session.fresh()
-    expect(seen[0]).toMatchObject({ htmlAttributes: 'none', loadDependencies: true, collapseInheritedProps: 'none' })
+    expect(seen[0]).toMatchObject({ htmlAttributes: 'none', collapseInheritedProps: 'none' })
     const full = new DocgenSession({ srcDirs: [src], skipHtmlProps: true, htmlAttributes: 'full' }, fake)
     await full.fresh()
     expect(seen[1]).toMatchObject({ htmlAttributes: 'full' })

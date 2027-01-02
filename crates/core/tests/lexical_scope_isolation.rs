@@ -497,7 +497,6 @@ fn unfolded_local_enum_member_resolves_when_file_has_no_interfaces_or_aliases_an
     .unwrap();
     let options = PipelineOptions {
         src_dirs: vec![Utf8PathBuf::from_path_buf(src).unwrap()],
-        load_dependencies: true,
         use_cache: false,
         ..Default::default()
     };

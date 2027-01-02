@@ -291,7 +291,6 @@ describe.skipIf(!available)('the construct suite against the caliper binary', ()
         '--html-attributes',
         'full',
         '--include-unexported',
-        '--load-dependencies',
         '--collapse-inherited-props',
         'none',
         '--no-cache',

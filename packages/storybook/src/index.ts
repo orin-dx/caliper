@@ -16,11 +16,6 @@ export interface CaliperStorybookOptions {
    */
   cache?: boolean
   /**
-   * Load the type declarations your props reference from installed packages, so props typed by a library resolve
-   * instead of degrading. Default: `true`; `false` skips the extra work.
-   */
-  loadDependencies?: boolean
-  /**
    * Which large inherited sources to list as one inherited layer of names instead of prop by prop. Default:
    * `'dependencies'`: a dependency's DOM, ARIA and style-system sources of more than 30 props, and any other source,
    * the project's own included, of more than 200 props. `'all'` also collapses project sources of more than 30 props;

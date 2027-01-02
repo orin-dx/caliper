@@ -2,7 +2,7 @@
 //! Session start and time-to-answer for an eager session and a lazy one (ADR 0016), one scenario per process so
 //! `/usr/bin/time -l` reports that scenario's peak RSS.
 //!
-//!   lazy_bench --src DIR --cache DIR [--eager] [--dependencies] [--full] [--collapse MODE] [--count N] [--seed S]
+//!   lazy_bench --src DIR --cache DIR [--eager] [--full] [--collapse MODE] [--count N] [--seed S]
 //!              [--parallel]
 //!
 //! `--collapse` is `dependencies` (the default), `all` or `none` (what the Storybook addon runs with).
@@ -45,7 +45,6 @@ fn main() {
     let options = PipelineOptions {
         src_dirs: vec![Utf8PathBuf::from(src)],
         cache_dir: Some(Utf8PathBuf::from(cache)),
-        load_dependencies: flag("--dependencies"),
         html_attributes: if flag("--full") { HtmlAttributeMode::Full } else { HtmlAttributeMode::Curated },
         collapse_inherited_props: arg(&args, "--collapse").map_or_else(CollapseInheritedProps::default, |mode| {
             CollapseInheritedProps::parse(&mode).expect("--collapse")
@@ -66,8 +65,7 @@ fn main() {
     if let Some(path) = arg(&args, "--write-keys") {
         std::fs::write(path, keys.join("\n")).expect("--write-keys");
     }
-    // A lazy session with dependencies lists re-exported imported components it has not checked; pick from the keys a
-    // batch run published so every scenario answers the same components.
+    // Pick from the keys a batch run published (`--keys`), so every scenario answers the same components.
     let keys: Vec<String> = match arg(&args, "--keys") {
         Some(path) => std::fs::read_to_string(path).expect("--keys").lines().map(str::to_owned).collect(),
         None => keys,
@@ -124,12 +122,11 @@ fn main() {
     let stats = session.lazy_stats();
     let collapse = arg(&args, "--collapse").unwrap_or_else(|| "dependencies".to_owned());
     println!(
-        "{{\"lazy\":{lazy},\"components\":{},\"count\":{},\"startMs\":{start_ms:.1},\"keysMs\":{keys_ms:.1},\"answerMs\":{answer_ms:.1},\"eachMs\":{:?},\"resolved\":{},\"dependencyFiles\":{},\"collapse\":\"{collapse}\",\"digest\":\"{:016x}\"}}",
+        "{{\"lazy\":{lazy},\"components\":{},\"count\":{},\"startMs\":{start_ms:.1},\"keysMs\":{keys_ms:.1},\"answerMs\":{answer_ms:.1},\"eachMs\":{:?},\"resolved\":{},\"collapse\":\"{collapse}\",\"digest\":\"{:016x}\"}}",
         keys.len(),
         picked.len(),
         each_ms.iter().map(|ms| (ms * 10.0).round() / 10.0).collect::<Vec<_>>(),
         stats.map_or(0, |s| s.resolved),
-        stats.map_or(0, |s| s.dependency_files),
         hasher.finish(),
     );
 }

@@ -121,7 +121,6 @@ fn the_thin_fallback_keeps_a_generic_factory_result_with_its_props_declined() {
         html_attributes: HtmlAttributeMode::None,
         checker: false,
         thin_fallback: true,
-        load_dependencies: false,
         ..Default::default()
     });
     // `makePanel<T>`'s result is an instantiation, the checker's to read: kept, so a checker that runs answers it.

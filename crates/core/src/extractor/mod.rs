@@ -34,14 +34,11 @@ mod factory_props;
 mod interface;
 mod js_text;
 mod jsdoc;
-mod reexports;
 mod uses;
 mod values;
 mod visit;
 mod wrapper;
 pub(crate) mod written;
-
-pub(crate) use reexports::re_export_specifiers;
 
 /// A React API the extractor recognizes a call to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

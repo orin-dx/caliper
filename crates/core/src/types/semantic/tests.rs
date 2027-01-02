@@ -841,14 +841,15 @@ fn the_checker_lane_leaves_a_structurally_collapsed_layers_props_and_notable_one
     assert!(out.components["Button"].notable_inherited.contains_key("disabled"));
 }
 
-const LOADED: CollapseContext = CollapseContext {
+/// A merge told the mode alone, without the checker's layering (`generated_keys` off, as in [`CollapseContext::OFF`]).
+const UNLAYERED: CollapseContext = CollapseContext {
     mode: crate::types::options::CollapseInheritedProps::Dependencies,
     generated_keys: false,
     undecided: false,
 };
 
-/// [`LOADED`] for a run that does not load dependencies: a generated key set collapses.
-const THIN: CollapseContext = CollapseContext { generated_keys: true, ..LOADED };
+/// [`UNLAYERED`] with the checker's layering, as every run has it: a generated key set collapses.
+const RUN: CollapseContext = CollapseContext { generated_keys: true, ..UNLAYERED };
 
 #[test]
 fn a_source_only_the_checker_read_collapses_by_the_members_that_reach_and_only_when_asked() {
@@ -869,14 +870,13 @@ fn a_source_only_the_checker_read_collapses_by_the_members_that_reach_and_only_w
             entry.inheritance.iter().map(|layer| (layer.total_props, layer.members.len())).collect::<Vec<_>>(),
         )
     };
-    assert_eq!(run(LOADED, 31), (1, vec![(31, 31)]));
+    assert_eq!(run(UNLAYERED, 31), (1, vec![(31, 31)]));
     // A `Pick` of 2 of 700, or an `Omit` that leaves 30: listed.
-    assert_eq!(run(LOADED, 2), (3, vec![]));
-    assert_eq!(run(LOADED, 30), (31, vec![]));
-    // A dependency's source is one by its path, so a run that loads no dependency (`--thin-fallback`) lays the
-    // checker's answer out as one that does.
-    let unloaded = crate::types::options::PipelineOptions { load_dependencies: false, ..Default::default() };
-    assert_eq!(run(CollapseContext::of(&unloaded), 31), (1, vec![(31, 31)]));
+    assert_eq!(run(UNLAYERED, 2), (3, vec![]));
+    assert_eq!(run(UNLAYERED, 30), (31, vec![]));
+    // A dependency's source is one by its path, so a run's own options lay the checker's answer out the same.
+    let run_options = crate::types::options::PipelineOptions::default();
+    assert_eq!(run(CollapseContext::of(&run_options), 31), (1, vec![(31, 31)]));
     // `merge_semantic` and `merge_semantic_with` take no options and collapse nothing the structural answer did not.
     assert_eq!(run(CollapseContext::OFF, 31), (32, vec![]));
 }
@@ -902,7 +902,7 @@ fn a_member_another_source_declares_first_still_reaches_the_source_it_is_a_membe
     let mut component = button(props);
     component.whole.push(events);
     let outcome = SemanticOutcome { components: vec![component], ..Default::default() };
-    merge_semantic_in(&mut out, outcome, ResolverFacts::Used, LOADED);
+    merge_semantic_in(&mut out, outcome, ResolverFacts::Used, UNLAYERED);
     let entry = &out.components["Button"];
     let shared: Vec<String> = (0..15).map(|i| format!("shared{i}")).collect();
     assert_eq!(entry.props.keys().filter(|name| *name != "label").cloned().collect::<Vec<_>>(), {
@@ -944,7 +944,7 @@ fn a_source_only_the_checker_read_is_listed_unless_the_checker_proved_it_reaches
         &mut out,
         SemanticOutcome { components: vec![component], ..Default::default() },
         ResolverFacts::Used,
-        LOADED,
+        UNLAYERED,
     );
     let entry = &out.components["Button"];
     assert_eq!(entry.props.len(), 32);
@@ -963,7 +963,7 @@ fn a_notable_prop_of_a_source_only_the_checker_read_is_notable_inherited_not_a_p
         &mut out,
         SemanticOutcome { components: vec![component], ..Default::default() },
         ResolverFacts::Used,
-        LOADED,
+        UNLAYERED,
     );
     let entry = &out.components["Button"];
     assert_eq!(entry.props.keys().map(String::as_str).collect::<Vec<_>>(), ["label", "x0"]);
@@ -982,7 +982,7 @@ fn a_prop_with_no_interface_parent_is_never_layered() {
         &mut out,
         SemanticOutcome { components: vec![button(props)], ..Default::default() },
         ResolverFacts::Used,
-        LOADED,
+        UNLAYERED,
     );
     assert_eq!(out.components["Button"].props.len(), 61);
     assert!(out.components["Button"].inheritance.is_empty());
@@ -996,9 +996,9 @@ fn following_the_layers_twice_gives_the_same_props_and_layers() {
     let mut props = vec![semantic_prop("label", "", false)];
     props.extend(from_source("on", 31, "GlobalDOMEvents", DOM));
     let whole = [PropParent { name: "GlobalDOMEvents".to_string(), file_name: DOM.to_string() }];
-    let (once, _) = layer_checker_props(entry, props.iter().collect(), (&whole, &[]), &[], LOADED);
+    let (once, _) = layer_checker_props(entry, props.iter().collect(), (&whole, &[]), &[], UNLAYERED);
     let layers = entry.inheritance.clone();
-    let (twice, _) = layer_checker_props(entry, once.clone(), (&whole, &[]), &[], LOADED);
+    let (twice, _) = layer_checker_props(entry, once.clone(), (&whole, &[]), &[], UNLAYERED);
     assert_eq!(once, twice);
     assert_eq!(entry.inheritance, layers);
     assert_eq!(once.iter().map(|prop| prop.name.as_str()).collect::<Vec<_>>(), ["label"]);
@@ -1026,15 +1026,15 @@ fn a_source_the_props_type_copies_as_a_generated_key_set_collapses_under_the_siz
         (entry.props.len(), layers)
     };
     let said = std::slice::from_ref(&conditions);
-    assert_eq!(run(said, THIN), (1, vec![("Conditions".to_string(), 130)]));
-    assert_eq!(run(&[], THIN), (131, vec![]));
+    assert_eq!(run(said, RUN), (1, vec![("Conditions".to_string(), 130)]));
+    assert_eq!(run(&[], RUN), (131, vec![]));
     assert_eq!(
-        run(said, CollapseContext { mode: crate::types::options::CollapseInheritedProps::None, ..THIN }),
+        run(said, CollapseContext { mode: crate::types::options::CollapseInheritedProps::None, ..RUN }),
         (131, vec![])
     );
-    // A run that loads dependencies keeps the listing the structural answer gives a component it reads nothing of
-    // (gate-large's 550 empty structural answers): the default's output does not change until the flip (S7d PR 4).
-    assert_eq!(run(said, LOADED), (131, vec![]));
+    // A merge without the checker's layering keeps the listing the structural answer gives a component it reads
+    // nothing of.
+    assert_eq!(run(said, UNLAYERED), (131, vec![]));
 }
 
 #[test]
@@ -1064,16 +1064,15 @@ fn a_member_of_a_source_only_the_checker_read_that_the_body_reads_stays_a_typed_
     };
     let layer = vec![("Conditions".to_string(), 130, 130)];
     let names = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect::<Vec<_>>();
-    assert_eq!(run(&["_cond5"], THIN), (names(&["label"]), names(&["_cond5"]), layer.clone()));
-    assert_eq!(run(&[], THIN), (names(&["label"]), Vec::new(), layer));
-    assert_eq!(run(&["_cond5", "label"], LOADED).1, Vec::<String>::new());
-    assert_eq!(run(&["_cond5"], LOADED).0.len(), 131);
+    assert_eq!(run(&["_cond5"], RUN), (names(&["label"]), names(&["_cond5"]), layer.clone()));
+    assert_eq!(run(&[], RUN), (names(&["label"]), Vec::new(), layer));
+    assert_eq!(run(&["_cond5", "label"], UNLAYERED).1, Vec::<String>::new());
+    assert_eq!(run(&["_cond5"], UNLAYERED).0.len(), 131);
 }
 
 #[test]
-fn a_run_that_loads_dependencies_leaves_the_body_reads_to_the_layer_of_a_source_only_the_checker_read() {
-    // The default's output does not change until the flip (S7d PR 4): `GlobalDOMEvents` collapses in both runs, and only
-    // the run that loads no dependency keeps `on3`, which the body reads, a typed row.
+fn a_merge_without_the_checkers_layering_leaves_the_body_reads_to_the_layer_of_a_source_only_the_checker_read() {
+    // `GlobalDOMEvents` collapses in both merges, and only a run's keeps `on3`, which the body reads, a typed row.
     let events = PropParent { name: "GlobalDOMEvents".to_string(), file_name: DOM.to_string() };
     let run = |cx: CollapseContext| {
         let mut out = output();
@@ -1092,8 +1091,8 @@ fn a_run_that_loads_dependencies_leaves_the_body_reads_to_the_layer_of_a_source_
         let notable: Vec<_> = entry.notable_inherited.keys().cloned().collect();
         (entry.props.keys().cloned().collect::<Vec<_>>(), notable, entry.inheritance[0].members.len())
     };
-    assert_eq!(run(THIN), (vec!["label".to_string()], vec!["on3".to_string()], 31));
-    assert_eq!(run(LOADED), (vec!["label".to_string()], Vec::new(), 31));
+    assert_eq!(run(RUN), (vec!["label".to_string()], vec!["on3".to_string()], 31));
+    assert_eq!(run(UNLAYERED), (vec!["label".to_string()], Vec::new(), 31));
 }
 
 #[test]
@@ -1110,9 +1109,9 @@ fn the_pre_filter_keeps_a_member_of_a_collapsed_source_the_body_reads() {
     let entry = out.components.get_mut("Button").unwrap();
     entry.relevance = Some(Arc::new(crate::relevance::Placement::reading(&["_cond5"])));
     let sources = (std::slice::from_ref(&conditions), std::slice::from_ref(&conditions));
-    let kept = Layering::of(entry, THIN).kept(&answer, sources);
+    let kept = Layering::of(entry, RUN).kept(&answer, sources);
     assert_eq!(kept.iter().enumerate().filter(|(_, kept)| **kept).map(|(at, _)| at).collect::<Vec<_>>(), [5]);
-    let loaded = Layering::of(entry, LOADED).kept(&answer, sources);
+    let loaded = Layering::of(entry, UNLAYERED).kept(&answer, sources);
     assert_eq!(loaded, vec![true; 130], "a run that loads dependencies lists the source");
 }
 
@@ -1124,7 +1123,7 @@ fn a_generated_key_set_is_not_collapsed_unless_the_checker_proved_its_source_rea
     props.extend(from_source("_cond", 130, "Conditions", CONDITIONS));
     let component = SemanticComponent { whole: Vec::new(), generated: vec![conditions], ..button(props) };
     let outcome = SemanticOutcome { components: vec![component], ..Default::default() };
-    merge_semantic_in(&mut out, outcome, ResolverFacts::Used, THIN);
+    merge_semantic_in(&mut out, outcome, ResolverFacts::Used, RUN);
     assert_eq!(out.components["Button"].props.len(), 131);
     assert!(out.components["Button"].inheritance.is_empty());
 }
@@ -1153,7 +1152,7 @@ fn the_pre_filter_leaves_to_a_layer_what_the_merge_does_and_counts_members_over_
         .iter()
         .map(|prop| (prop.name.as_str(), prop.parent.as_ref(), prop.declarations.as_slice(), false))
         .collect();
-    let layering = Layering::of(&output().components["Button"], LOADED);
+    let layering = Layering::of(&output().components["Button"], UNLAYERED);
     let kept = layering.kept(&answer, (std::slice::from_ref(&events), &[]));
     assert_eq!(kept, [vec![false; 20], vec![true; 15]].concat());
 }
@@ -1167,11 +1166,11 @@ fn the_pre_filter_leaves_a_generated_key_sets_members_to_its_layer() {
         .map(|prop| (prop.name.as_str(), prop.parent.as_ref(), prop.declarations.as_slice(), false))
         .collect();
     let sources = std::slice::from_ref(&conditions);
-    let thin = Layering::of(&output().components["Button"], THIN);
+    let thin = Layering::of(&output().components["Button"], RUN);
     assert_eq!(thin.kept(&answer, (sources, sources)), vec![false; 130]);
     assert_eq!(thin.kept(&answer, (sources, &[])), vec![true; 130]);
     // As the merge does: a run that loads dependencies lists them.
-    let loaded = Layering::of(&output().components["Button"], LOADED);
+    let loaded = Layering::of(&output().components["Button"], UNLAYERED);
     assert_eq!(loaded.kept(&answer, (sources, sources)), vec![true; 130]);
 }
 
@@ -1190,7 +1189,7 @@ fn a_prop_the_component_declares_itself_stays_a_prop_beside_a_collapsed_source_o
         &mut out,
         SemanticOutcome { components: vec![button(props)], ..Default::default() },
         ResolverFacts::Used,
-        LOADED,
+        UNLAYERED,
     );
     let entry = &out.components["Button"];
     assert!(entry.props.contains_key("onClick"), "{:?}", entry.props.keys().collect::<Vec<_>>());
@@ -1261,7 +1260,7 @@ fn react_fact(omitted: &[&str]) -> ReactLayerFact {
 }
 
 #[test]
-fn a_run_that_loads_no_dependency_lays_out_the_react_layer_from_the_checkers_answer() {
+fn a_run_lays_out_the_react_layer_from_the_checkers_answer() {
     // The structural pass names a library's alias (`HTMLChakraProps`, by a shortcut) with nothing omitted and every
     // attribute of the element; the checker says which keys the props type omits and which attributes it keeps.
     let run = |entry_layers: Vec<InheritedLayer>, react: ReactFacts, cx: CollapseContext| {
@@ -1290,7 +1289,7 @@ fn a_run_that_loads_no_dependency_lays_out_the_react_layer_from_the_checkers_ans
 
     // A layer the entry has for the element keeps its name and takes the omitted keys and the checker's attributes.
     assert_eq!(
-        run(structural(), facts.clone(), THIN),
+        run(structural(), facts.clone(), RUN),
         vec![(
             "HTMLChakraProps".to_string(),
             strings(&["color"]),
@@ -1302,7 +1301,7 @@ fn a_run_that_loads_no_dependency_lays_out_the_react_layer_from_the_checkers_ans
     // One the entry lacks (a form the structural pass declines) is added, named as the checker names the type.
     // `DetailedHTMLProps` is `ClassAttributes & E`, so it holds `ref`.
     assert_eq!(
-        run(Vec::new(), facts.clone(), THIN),
+        run(Vec::new(), facts.clone(), RUN),
         vec![(
             "DetailedHTMLProps".to_string(),
             strings(&["color"]),
@@ -1313,7 +1312,7 @@ fn a_run_that_loads_no_dependency_lays_out_the_react_layer_from_the_checkers_ans
     );
     // `ref` is held only by the types that include `ClassAttributes`.
     assert_eq!(
-        run(vec![element_layer("ComponentPropsWithRef", &[], &[])], facts.clone(), THIN),
+        run(vec![element_layer("ComponentPropsWithRef", &[], &[])], facts.clone(), RUN),
         vec![(
             "ComponentPropsWithRef".to_string(),
             strings(&["color"]),
@@ -1329,17 +1328,17 @@ fn a_run_that_loads_no_dependency_lays_out_the_react_layer_from_the_checkers_ans
     let expected = |name: &str| {
         vec![(name.to_string(), strings(&["color"]), Some("div".to_string()), 2, strings(&["id", "title"]))]
     };
-    assert_eq!(run(structural(), unreffed(), THIN), expected("ComponentPropsWithoutRef"));
-    assert_eq!(run(Vec::new(), unreffed(), THIN), expected("ComponentPropsWithoutRef"));
+    assert_eq!(run(structural(), unreffed(), RUN), expected("ComponentPropsWithoutRef"));
+    assert_eq!(run(Vec::new(), unreffed(), RUN), expected("ComponentPropsWithoutRef"));
     // A name the source wrote (React's own, or one of a type that is not such an alias) is kept.
     for written in ["React.ComponentPropsWithoutRef", "React.HTMLAttributes", "Props"] {
         let layers = vec![element_layer(written, &[], &["color", "id", "key", "title"])];
-        assert_eq!(run(layers, unreffed(), THIN)[0].0, written);
+        assert_eq!(run(layers, unreffed(), RUN)[0].0, written);
     }
-    assert_eq!(run(structural(), unreffed(), LOADED)[0].0, "HTMLChakraProps");
-    // A run that loads dependencies keeps the structural layers: the default's output does not change until the flip.
+    assert_eq!(run(structural(), unreffed(), UNLAYERED)[0].0, "HTMLChakraProps");
+    // A merge without the checker's layering keeps the structural layers.
     assert_eq!(
-        run(structural(), facts.clone(), LOADED),
+        run(structural(), facts.clone(), UNLAYERED),
         vec![(
             "HTMLChakraProps".to_string(),
             Vec::new(),
@@ -1356,7 +1355,7 @@ fn a_run_that_loads_no_dependency_lays_out_the_react_layer_from_the_checkers_ans
     };
     // With none from the structural answer (MUI's `th` and `td` cell), the first holds them all.
     assert_eq!(
-        run(Vec::new(), two.clone(), THIN),
+        run(Vec::new(), two.clone(), RUN),
         vec![
             (
                 "DetailedHTMLProps".to_string(),
@@ -1371,7 +1370,7 @@ fn a_run_that_loads_no_dependency_lays_out_the_react_layer_from_the_checkers_ans
     let mut given = structural();
     given[0].members.retain(|name| name != "title");
     assert_eq!(
-        run(given, two.clone(), THIN)[0],
+        run(given, two.clone(), RUN)[0],
         (
             "HTMLChakraProps".to_string(),
             strings(&["color"]),
@@ -1381,7 +1380,7 @@ fn a_run_that_loads_no_dependency_lays_out_the_react_layer_from_the_checkers_ans
         )
     );
     assert_eq!(
-        run(structural(), two, THIN),
+        run(structural(), two, RUN),
         vec![
             (
                 "HTMLChakraProps".to_string(),
@@ -1395,8 +1394,8 @@ fn a_run_that_loads_no_dependency_lays_out_the_react_layer_from_the_checkers_ans
     );
 }
 
-/// [`THIN`] for a run that kept the aliases and factory results the structural pass could not read for the checker.
-const UNDECIDED: CollapseContext = CollapseContext { undecided: true, ..THIN };
+/// [`RUN`] for a run that kept the aliases and factory results the structural pass could not read for the checker.
+const UNDECIDED: CollapseContext = CollapseContext { undecided: true, ..RUN };
 
 /// `output()` with three components the structural pass read nothing of: two aliases and a factory result.
 fn with_undecided() -> ExtractionOutput {
@@ -1467,7 +1466,7 @@ fn an_alias_or_factory_result_the_checker_leaves_with_nothing_to_show_is_not_pub
 fn a_run_that_did_not_keep_them_for_the_checker_leaves_every_component_in_place() {
     // A run that loads dependencies, or the thin fallback (which keeps the factory results that name their callee):
     // the merge drops nothing.
-    for cx in [LOADED, THIN] {
+    for cx in [UNLAYERED, RUN] {
         let out = settled(cx);
         assert_eq!(
             out.components.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -1508,10 +1507,10 @@ fn a_layer_the_answer_adds_for_a_source_of_the_project_records_the_keys_omitted_
             .collect::<Vec<_>>()
     };
     let keys = vec!["asChild".to_string(), "variant".to_string()];
-    assert_eq!(run(&project, false, THIN), vec![(project.file_name.clone(), 240, keys)]);
-    assert_eq!(run(&dependency, false, THIN), vec![(dependency.file_name.clone(), 240, Vec::new())]);
-    assert_eq!(run(&project, true, THIN), vec![(project.file_name.clone(), 240, Vec::new())]);
-    assert_eq!(run(&project, false, LOADED), vec![(project.file_name.clone(), 240, Vec::new())]);
+    assert_eq!(run(&project, false, RUN), vec![(project.file_name.clone(), 240, keys)]);
+    assert_eq!(run(&dependency, false, RUN), vec![(dependency.file_name.clone(), 240, Vec::new())]);
+    assert_eq!(run(&project, true, RUN), vec![(project.file_name.clone(), 240, Vec::new())]);
+    assert_eq!(run(&project, false, UNLAYERED), vec![(project.file_name.clone(), 240, Vec::new())]);
 }
 
 #[test]
@@ -1531,7 +1530,7 @@ fn the_keys_of_an_omit_over_the_props_type_leave_out_the_names_the_elements_laye
             ..button(props)
         };
         let outcome = SemanticOutcome { components: vec![component], ..Default::default() };
-        merge_semantic_in(&mut out, outcome, ResolverFacts::Used, THIN);
+        merge_semantic_in(&mut out, outcome, ResolverFacts::Used, RUN);
         out.components
             .remove("Button")
             .unwrap()

@@ -1,6 +1,6 @@
 # 0016. Resolve components on request, and load dependencies for the names their resolution reaches
 
-**Status:** Accepted **Date:** 2026-10-24 **Amended:** 2026-10-25 (the dependency bullet: after 48 layer growths the rest of the project's names load in the background; a growth shares the project's indexes)
+**Status:** Superseded in part by 0029 (dependency loading) **Date:** 2026-10-24 **Amended:** 2026-10-25 (the dependency bullet: after 48 layer growths the rest of the project's names load in the background; a growth shares the project's indexes)
 
 The 48-growth threshold and full-layer rebuild described below were replaced by chained dependency layers and a three-growth threshold, described in `docs/architecture/pipeline-orchestration.md` ("Demand-driven dependencies").
 

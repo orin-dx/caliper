@@ -350,12 +350,6 @@ pub(crate) struct PropsRead {
     deps: super::deps::Dependencies,
 }
 
-impl PropsRead {
-    pub(super) fn deps(&self) -> &super::deps::Dependencies {
-        &self.deps
-    }
-}
-
 /// The members of the array-typed const `name` as seen from `(consuming_file, scope)`, together with the declaring
 /// file and concrete lexical scope of the matched array.
 ///

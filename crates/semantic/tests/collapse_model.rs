@@ -1,11 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-//! The two lanes collapse alike. Over `loadDependencies` × `collapseInheritedProps` × `htmlAttributes`, a small project
-//! whose components inherit sources of every origin (the project, a package loaded as a dependency or not loaded),
+//! The two lanes collapse alike. Over `collapseInheritedProps` × `htmlAttributes`, a small project whose components
+//! inherit sources of every origin (the project, a package),
 //! size (each side of the 30-prop ambient and the 200-prop thresholds) and wrapper (none, `Omit`, `Pick`) is resolved
 //! by the structural lane alone and by the checker lane (the structural answer with the checker's merged over it).
-//! Both must give each component the same inheritance layers, except a package's the structural lane does not load,
-//! which the checker lays out as when it is loaded (a dependency's source is one by its path); and, wherever the
-//! structural lane can read the source, the same props. A fourth origin is a package source only the checker can see: a
+//! Both must give each component the same inheritance layers and props for a project source; a package's, which the
+//! structural lane does not read, the checker lays out by the rule (a dependency's source is one by its path). A fourth origin is a package source only the checker can see: a
 //! package component's props reached through `PropsOf<typeof Widget>` (an `infer` conditional, as `ComponentProps`
 //! is), which the structural lane does not follow; there the checker supplies the source's reaching members and the
 //! layers must be what the structural lane would give (the one decision, `CollapseInheritedProps::collapses`, asked
@@ -140,9 +139,7 @@ fn shown_twice(output: &ExtractionOutput, lane: &str) -> Vec<String> {
 fn the_structural_and_the_checker_lane_give_the_same_layers_and_props() {
     let (_dir, root) = project();
     let mut checked = 0;
-    // The checker lane's output with dependencies loaded, by collapse and HTML mode: what it gives without them.
-    let mut loaded: Vec<((CollapseInheritedProps, HtmlAttributeMode), ExtractionOutput)> = Vec::new();
-    for load_dependencies in [true, false] {
+    {
         for collapse in
             [CollapseInheritedProps::Dependencies, CollapseInheritedProps::All, CollapseInheritedProps::None]
         {
@@ -150,7 +147,6 @@ fn the_structural_and_the_checker_lane_give_the_same_layers_and_props() {
                 let options = PipelineOptions {
                     src_dirs: vec![root.clone()],
                     use_cache: false,
-                    load_dependencies,
                     collapse_inherited_props: collapse,
                     html_attributes,
                     ..PipelineOptions::default()
@@ -170,39 +166,40 @@ fn the_structural_and_the_checker_lane_give_the_same_layers_and_props() {
                 merge_semantic_in(&mut skipping, resolve(request), Default::default(), cx);
                 assert_eq!(
                     skipping.components, checker.components,
-                    "load={load_dependencies} {collapse:?} {html_attributes:?}: converting only what is kept"
+                    "{collapse:?} {html_attributes:?}: converting only what is kept"
                 );
                 assert_shown_once(&structural, "structural");
                 assert_shown_once(&checker, "checker");
 
                 for (name, _, _, package) in SOURCES {
                     for key in [format!("With{name}"), format!("Omit{name}"), format!("Pick{name}")] {
-                        let case = format!("{key} load={load_dependencies} {collapse:?} {html_attributes:?}");
-                        if load_dependencies || !package {
+                        let case = format!("{key} {collapse:?} {html_attributes:?}");
+                        if !package {
                             assert_eq!(layers(&checker, &key), layers(&structural, &key), "layers of {case}");
-                        } else {
-                            // A package's source is a dependency's by its path: the checker lays it out as with
-                            // dependencies loaded. Compared are the package's layers, without the keys an `Omit` took,
-                            // which only the structural lane records; React's layers come from the structural lane.
-                            let with_loaded = loaded
-                                .iter()
-                                .find(|(modes, _)| *modes == (collapse, html_attributes))
-                                .map(|(_, output)| output)
-                                .expect("the loaded run comes first");
-                            let unomitted = |layers: Layers| -> BTreeSet<_> {
-                                let package = |file: &String| file.contains("/node_modules/pkg/");
-                                layers
-                                    .into_iter()
-                                    .filter(|(_, file, _, _)| package(file))
-                                    .map(|(name, file, total, _)| (name, file, total))
-                                    .collect()
-                            };
-                            let expected = unomitted(layers(with_loaded, &key));
-                            assert_eq!(unomitted(layers(&checker, &key)), expected, "layers of {case}");
-                        }
-                        // A package type the structural lane does not load is read by the checker alone.
-                        if load_dependencies || !package {
                             assert_eq!(props(&checker, &key), props(&structural, &key), "props of {case}");
+                        } else {
+                            // The structural lane reads no package: the checker lays the package's source out by the
+                            // rule, asked with the members that reach (all, all but the omitted one, the two picked).
+                            // Compared are the package's layers; React's come from the structural lane.
+                            let (_, _, count, _) = SOURCES.iter().find(|s| s.0 == *name).unwrap();
+                            let reaching = match &key[..4] {
+                                "With" => *count,
+                                "Omit" => count - 1,
+                                _ => 2,
+                            };
+                            let ambient = name.ends_with("DOMEvents") || name.ends_with("DOMAttributes");
+                            let threshold = if ambient { 30 } else { 200 };
+                            let pkg = root.join("node_modules/pkg/index.d.ts").to_string();
+                            let expected: Layers = match collapse != CollapseInheritedProps::None
+                                && reaching > threshold
+                            {
+                                true => [(name.to_string(), pkg, u32::try_from(*count).unwrap(), Vec::new())].into(),
+                                false => Layers::new(),
+                            };
+                            let in_package = |layers: Layers| -> Layers {
+                                layers.into_iter().filter(|l| l.1.contains("/node_modules/pkg/")).collect()
+                            };
+                            assert_eq!(in_package(layers(&checker, &key)), expected, "layers of {case}");
                         }
                         checked += 1;
                     }
@@ -212,7 +209,7 @@ fn the_structural_and_the_checker_lane_give_the_same_layers_and_props() {
                     // Only the checker sees this source: the layers are the ones the rule gives a loaded dependency's
                     // source of this declared size, the same the structural lane gives `With{name}`.
                     let key = format!("Only{name}");
-                    let case = format!("{key} load={load_dependencies} {collapse:?} {html_attributes:?}");
+                    let case = format!("{key} {collapse:?} {html_attributes:?}");
                     let (_, _, count, _) = SOURCES.iter().find(|s| s.0 == *name).unwrap();
                     let ambient = name.ends_with("DOMEvents") || name.ends_with("DOMAttributes");
                     let threshold = if ambient { 30 } else { 200 };
@@ -228,21 +225,15 @@ fn the_structural_and_the_checker_lane_give_the_same_layers_and_props() {
                     // dependency's members its body never reads into a layer of names (ADR 0028, A2); the structural
                     // answer gives `Only{name}` no member of this source, so it has no placement and the size rule
                     // alone decides. They agree where nothing narrows.
-                    if load_dependencies && (collapse == CollapseInheritedProps::None || collapses) {
-                        assert_eq!(layers(&checker, &key), layers(&checker, &format!("With{name}")), "{case}");
-                    }
                     let listed = props(&checker, &key);
                     assert!(listed.contains("w"), "{case}: {listed:?}");
                     assert_eq!(listed.len(), if collapses { 1 } else { count + 1 }, "props of {case}");
                     checked += 1;
                 }
-                if load_dependencies {
-                    loaded.push(((collapse, html_attributes), checker));
-                }
             }
         }
     }
-    assert_eq!(checked, 2 * 3 * 2 * (SOURCES.len() * 3 + 4));
+    assert_eq!(checked, 3 * 2 * (SOURCES.len() * 3 + 4));
 }
 
 /// A 700-member source reached through `Pick` and `Omit`: it collapses by the members that reach the component, in the
@@ -302,11 +293,10 @@ fn a_source_collapses_by_the_members_that_reach_the_component() {
 
     for (name, _, reaching) in &cases {
         let collapses = *reaching > 200;
-        for (lane, output, key) in [
-            ("structural", &structural, format!("Struct{name}")),
-            ("checker", &checker, format!("Struct{name}")),
-            ("checker only", &checker, format!("Only{name}")),
-        ] {
+        // The structural lane reads no package: the checker's answer is what each lane publishes.
+        for (lane, output, key) in
+            [("checker", &checker, format!("Struct{name}")), ("checker only", &checker, format!("Only{name}"))]
+        {
             let entry = &output.components[&key];
             let huge: Vec<_> = entry.inheritance.iter().filter(|layer| layer.type_name == "Huge").collect();
             let listed = entry.props.keys().filter(|prop| prop.starts_with('h')).count();
@@ -328,15 +318,6 @@ fn a_source_collapses_by_the_members_that_reach_the_component() {
 /// structural lane and by the checker lane (the structural answer with the checker's merged over it), under the default
 /// options.
 fn both_lanes(package: &str, project: &[(&str, String)]) -> (tempfile::TempDir, ExtractionOutput, ExtractionOutput) {
-    both_lanes_loading(package, project, true)
-}
-
-/// [`both_lanes`], with the run's `loadDependencies`.
-fn both_lanes_loading(
-    package: &str,
-    project: &[(&str, String)],
-    load_dependencies: bool,
-) -> (tempfile::TempDir, ExtractionOutput, ExtractionOutput) {
     let dir = tempfile::Builder::new().prefix("CollapseLanes").tempdir().unwrap();
     let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
     let pkg = root.join("node_modules/pkg");
@@ -357,12 +338,7 @@ fn both_lanes_loading(
         r#"{ "compilerOptions": { "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "jsx": "preserve", "strict": true, "skipLibCheck": true, "noEmit": true, "types": [] } }"#,
     )
     .unwrap();
-    let options = PipelineOptions {
-        src_dirs: vec![root.clone()],
-        use_cache: false,
-        load_dependencies,
-        ..PipelineOptions::default()
-    };
+    let options = PipelineOptions { src_dirs: vec![root.clone()], use_cache: false, ..PipelineOptions::default() };
     let structural = extract(&options);
     let cx = CollapseContext::of(&options);
     let lane = |targets| {
@@ -374,17 +350,10 @@ fn both_lanes_loading(
         merge_semantic_in(&mut checker, outcome, Default::default(), cx);
         checker
     };
-    let checker = lane(targets_of(&structural));
-    // A checker told the merge's layering leaves unconverted what a layer takes: a prop of another source or a layer's
-    // notable member the merge keeps must still be converted, so the output is the same.
-    let skipping = lane(targets_collapsing(&structural, cx));
-    if load_dependencies {
-        assert_eq!(skipping.components, checker.components, "a checker skipping layered props gives the same output");
-        return (dir, structural, checker);
-    }
-    // A run that loads no dependency lays out the React layers from the answer, which only a checker told the run's
-    // layering does (`CollapseContext::checker_layers`): what `extract`, the sessions and the NAPI binding ask.
-    (dir, structural, skipping)
+    // The checker is told the merge's layering, as `extract`, the sessions and the NAPI binding ask it: only then does it
+    // lay out the React layers from its answer (`CollapseContext::checker_layers`).
+    let checker = lane(targets_collapsing(&structural, cx));
+    (dir, structural, checker)
 }
 
 /// The checker answers a prop's JSDoc when it is asked (`described` cleared), for a plain interface and for one only
@@ -465,20 +434,19 @@ fn finding_a_picked_keys_over_a_large_source_stay_listed_in_both_lanes() {
          export declare function WidgetHuge(props: WidgetHugeProps): null;\n",
         members("h", 700)
     );
-    let (_dir, structural, checker) = both_lanes(&package, &[("Components.tsx", text)]);
+    let (_dir, _structural, checker) = both_lanes(&package, &[("Components.tsx", text)]);
     for (name, _, listed) in &cases {
-        for (lane, output, key) in [
-            ("structural", &structural, format!("Struct{name}")),
-            ("checker", &checker, format!("Struct{name}")),
-            ("checker only", &checker, format!("Only{name}")),
-        ] {
+        // The structural lane reads no package: the checker's answer is what each lane publishes.
+        for (lane, output, key) in
+            [("checker", &checker, format!("Struct{name}")), ("checker only", &checker, format!("Only{name}"))]
+        {
             let entry = &output.components[&key];
             assert!(entry.inheritance.iter().all(|layer| layer.type_name != "Huge"), "{lane} {key}: no Huge layer");
             let shown = entry.props.keys().filter(|prop| prop.starts_with('h')).count();
             assert_eq!(shown, *listed, "{lane} {key}: listed");
         }
         if *name != "NamedPick250" {
-            assert_eq!(props(&checker, &format!("Only{name}")), props(&structural, &format!("Struct{name}")), "{name}");
+            assert_eq!(props(&checker, &format!("Only{name}")), props(&checker, &format!("Struct{name}")), "{name}");
         }
     }
 }
@@ -669,11 +637,9 @@ fn a_mapped_type_over_a_generated_key_table_collapses_in_the_checker_lane_and_an
          export function OnlyApiMapped(props: Opt<SeenApi>) { return null; }\n\
          export function OnlyTypedMapped(props: Opt<SeenTyped>) { return null; }\n"
         .to_string();
-    // A run that does not load dependencies reads none of the package's sources structurally: the checker's answer is
-    // all there is, and it layers the table. A run that loads them keeps its listing until the flip (S7d PR 4): the
-    // default's output does not change.
-    let (_dir, _structural, loaded) = both_lanes(&package, &[("Components.tsx", text.clone())]);
-    let (_dir, _structural, checker) = both_lanes_loading(&package, &[("Components.tsx", text)], false);
+    // The structural lane reads none of the package's sources: the checker's answer is all there is, and it layers the
+    // table.
+    let (_dir, _structural, checker) = both_lanes(&package, &[("Components.tsx", text)]);
     let ends = |checker: &ExtractionOutput, key: &str, source: &str, prefix: &str| {
         let entry = &checker.components[key];
         let layers: Vec<(String, u32)> = entry
@@ -688,7 +654,6 @@ fn a_mapped_type_over_a_generated_key_table_collapses_in_the_checker_lane_and_an
     assert_eq!(ends(&checker, "OnlyConditionsDirect", "Conditions", "c"), (vec![], 130));
     assert_eq!(ends(&checker, "OnlyApiMapped", "Api", "a"), (vec![], 130));
     assert_eq!(ends(&checker, "OnlyTypedMapped", "Typed", "t"), (vec![], 130));
-    assert_eq!(ends(&loaded, "OnlyConditionsMapped", "Conditions", "c"), (vec![], 130));
 }
 
 /// The red team's repros of change 267 (`redteam-collapse.md`), in both lanes:
@@ -732,13 +697,10 @@ fn redteam_each_prop_is_shown_once_and_never_lost() {
         export function OmitBranded(props: Omit<DepBig, 'a0' | (string & {})>) { return null; }\n\
         export function OmitTemplate(props: Omit<DepBig, `a${1 | 2}`>) { return null; }\n"
         .to_string();
-    let (_dir, structural, checker) = both_lanes(&package, &[("Components.tsx", components.clone())]);
-    // A run that loads no dependency reads the package with the checker alone: its checker lane is held to the same.
-    let (_thin_dir, _, thin) = both_lanes_loading(&package, &[("Components.tsx", components)], false);
+    let (_dir, structural, checker) = both_lanes(&package, &[("Components.tsx", components)]);
     let mut wrong = shown_twice(&structural, "structural");
     wrong.extend(shown_twice(&checker, "checker"));
-    wrong.extend(shown_twice(&thin, "thin checker"));
-    for (lane, output) in [("structural", &structural), ("checker", &checker), ("thin checker", &thin)] {
+    for (lane, output) in [("structural", &structural), ("checker", &checker)] {
         for (key, own) in [
             ("OwnOverReact", &["className", "onClick", "title", "own"][..]),
             ("KeyRef", &["key"]),
@@ -752,7 +714,8 @@ fn redteam_each_prop_is_shown_once_and_never_lost() {
         }
         // A member of a small dependency source is one of the component's main props: listed with no evidence
         // (ADR 0028, A2).
-        if !props(output, "LegendLike").contains("payload") {
+        // The structural lane reads no package, so only the checker's answer has `DepLegend`'s members.
+        if lane == "checker" && !props(output, "LegendLike").contains("payload") {
             wrong.push(format!("{lane} LegendLike: payload not listed"));
         }
         // A dependency's redeclaration of a React name is the dependency's API (ADR 0028, A2: a member is ambient only
@@ -764,12 +727,15 @@ fn redteam_each_prop_is_shown_once_and_never_lost() {
                 ("LegendLike", &["className", "onClick", "onAbort"]),
             ] {
                 let listed = props(output, key);
-                wrong.extend(
-                    react
+                wrong.extend(react.iter().filter(|name| !listed.contains(**name)).map(|name| {
+                    let held: Vec<&str> = output.components[key]
+                        .inheritance
                         .iter()
-                        .filter(|name| !listed.contains(**name))
-                        .map(|name| format!("{lane} {key}: {name} not listed")),
-                );
+                        .filter(|layer| layer.members.iter().any(|member| member == name))
+                        .map(|layer| layer.type_name.as_str())
+                        .collect();
+                    format!("{lane} {key}: {name} not listed (in {held:?})")
+                }));
             }
         }
         for key in ["OmitString", "OmitBranded", "OmitTemplate"] {
@@ -900,31 +866,32 @@ fn a_source_under_the_threshold_is_still_converted_in_full() {
     assert!(converting_kept.prop_types >= 201, "{converting_kept:?}");
 }
 
-/// A run that loads no dependency (`loadDependencies: false`) lists what one that loads them lists, with the same
-/// types and parents: the checker reads the package either way. React's required `ProviderProps.value` of a context
-/// provider is the component's API, and a package's own `ref` or `onClick` over React's is the package's (ADR 0028, A2:
-/// ambient only when every declaration is), not left to React's element layer.
+/// A package's props are listed with the package's types and parents, as the checker reads them. React's required
+/// `ProviderProps.value` of a context provider is the component's API, and a package's own `ref` or `onClick` over
+/// React's is the package's (ADR 0028, A2: ambient only when every declaration is), not left to React's element layer.
 #[test]
-fn a_run_that_loads_no_dependency_lists_the_props_a_loading_run_lists() {
+fn a_packages_props_are_listed_with_the_packages_types() {
     let package = "import type * as React from 'react';\n\
          export interface IconProps { size?: number }\n\
          export declare const IconPropsProvider: React.Provider<IconProps>;\n\
          export interface AutosizeProps extends Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'rows'> { \
          minRows?: number; ref?: React.Ref<Element> }\n\
          export declare const Autosize: React.ForwardRefExoticComponent<AutosizeProps & React.RefAttributes<Element>>;\n\
+         export declare function Valued(props: React.ProviderProps<string> & React.HTMLAttributes<HTMLDivElement>): \
+         React.JSX.Element;\n\
          export interface DepLegend { payload?: string[]; className?: string; onClick?: () => void; \
          onAbort?: () => void }\n";
     let text = "import type * as React from 'react';\n\
          import type { ComponentProps } from 'react';\n\
-         import { IconPropsProvider, Autosize } from 'pkg';\n\
+         import { IconPropsProvider, Autosize, Valued } from 'pkg';\n\
          import type { DepLegend } from 'pkg';\n\
          export function Provider(props: ComponentProps<typeof IconPropsProvider>) { return null; }\n\
          export function Textarea(props: ComponentProps<typeof Autosize>) { return null; }\n\
+         export function MyValued(props: ComponentProps<typeof Valued>) { return null; }\n\
          export function LegendLike(props: React.ComponentProps<'div'> & { hideIcon?: boolean } & DepLegend) { \
            return null; }\n"
         .to_string();
-    let (_dir, _, loaded) = both_lanes(package, &[("Components.tsx", text.clone())]);
-    let (_dir, _, thin) = both_lanes_loading(package, &[("Components.tsx", text)], false);
+    let (_dir, _, thin) = both_lanes(package, &[("Components.tsx", text)]);
     let listed = |output: &ExtractionOutput, key: &str| -> Vec<(String, String, Option<String>)> {
         output.components[key]
             .props
@@ -935,16 +902,15 @@ fn a_run_that_loads_no_dependency_lists_the_props_a_loading_run_lists() {
             })
             .collect()
     };
-    let differ: Vec<_> = ["Provider", "Textarea", "LegendLike"]
-        .into_iter()
-        .filter(|key| listed(&thin, key) != listed(&loaded, key))
-        .map(|key| (key, listed(&thin, key), listed(&loaded, key)))
-        .collect();
-    assert_eq!(differ, [], "thin, then loaded");
+    let all: std::collections::BTreeMap<&str, _> =
+        ["Provider", "Textarea", "MyValued", "LegendLike"].into_iter().map(|key| (key, listed(&thin, key))).collect();
+    insta::assert_debug_snapshot!(all);
     let names = |key: &str| listed(&thin, key).into_iter().map(|(name, ..)| name).collect::<Vec<_>>();
-    assert_eq!(names("Provider"), ["value"]);
+    assert_eq!(names("Provider"), ["children", "value"]);
     assert_eq!(names("Textarea"), ["minRows", "ref"]);
     assert_eq!(names("LegendLike"), ["className", "hideIcon", "onAbort", "onClick", "payload"]);
+    // A required React prop beside an element layer is the component's API, not the layer's.
+    assert_eq!(names("MyValued"), ["value"]);
 }
 
 /// What Storybook's controls show of `key`, once per name: each prop the component lists (with its type and whether it
@@ -968,14 +934,15 @@ fn visible(output: &ExtractionOutput, key: &str) -> BTreeSet<(String, String)> {
     shown.into_iter().collect()
 }
 
-/// A run that loads no dependency shows what one that loads them shows for a package's element attributes: MUI's
+/// A package component's element attributes are shown, whatever form its props type takes: MUI's
 /// transitions extend `HTMLAttributes<HTMLElement>` (no element of its own: `div`, as the structural resolver reads it),
 /// `StandardProps` omits keys through a distributive conditional, a table cell takes two element layers, and a
 /// component over `ComponentPropsWithRef<'button'>` takes `ref` with the attributes. An element type that names several
 /// elements (`HTMLHeadingElement`) or none (`HTMLElement`) still gives the attributes a layer, and so does each member
-/// of a union props type (MUI's `TextField`).
+/// of a union props type, and the attributes every member has where an `Omit` applies to a union (MUI's `TextField`).
+/// A provider's `children`, in no element layer, is listed; a forwarded `ref` beside a layer without `ref` is not.
 #[test]
-fn a_run_that_loads_no_dependency_shows_the_attributes_a_loading_run_shows() {
+fn a_packages_element_attributes_are_shown() {
     let package = "import type * as React from 'react';\n\
          export type DistributiveOmit<T, K extends keyof any> = T extends any ? Omit<T, K> : never;\n\
          export type StandardProps<C, Removals extends keyof C = never> = DistributiveOmit<C, 'classes' | Removals> \
@@ -1002,58 +969,129 @@ fn a_run_that_loads_no_dependency_shows_the_attributes_a_loading_run_shows() {
          { label?: string }\n\
          export interface OutlinedField extends FieldBase { variant?: 'outlined' }\n\
          export interface FilledField extends FieldBase { variant: 'filled'; hiddenLabel?: boolean }\n\
-         export declare function Field(props: OutlinedField | FilledField): React.JSX.Element;\n";
+         export declare function Field(props: OutlinedField | FilledField): React.JSX.Element;\n\
+         export type FieldProps<V extends 'outlined' | 'filled' = 'outlined' | 'filled'> = V extends 'filled' \
+         ? FilledText : OutlinedText;\n\
+         export interface OutlinedText extends Omit<FieldBase, 'lang'> { variant?: 'outlined' }\n\
+         export interface FilledText extends Omit<FieldBase, 'id'> { variant: 'filled' }\n\
+         export declare function TextField<V extends 'outlined' | 'filled'>(props: { variant?: V } \
+         & Omit<FieldProps, 'variant' | 'title'>): React.JSX.Element;\n\
+         export interface IconProps { size?: number }\n\
+         export declare const IconPropsProvider: React.Provider<IconProps>;\n\
+         export type EitherProps = ({ kind: 'button' } & React.ButtonHTMLAttributes<HTMLButtonElement>) \
+         | ({ kind: 'link' } & React.AnchorHTMLAttributes<HTMLAnchorElement>);\n\
+         export declare function Either(props: EitherProps): React.JSX.Element;\n\
+         export interface GroupProps extends React.ComponentPropsWithoutRef<'div'> { max?: number }\n\
+         export declare const Group: React.ForwardRefExoticComponent<GroupProps & React.RefAttributes<HTMLDivElement>>;\n";
     let text = "import type { ComponentProps } from 'react';\n\
-         import { Fade, Pagination, Cell, Base, Heading, Mark, Field } from 'pkg';\n\
+         import { Fade, Pagination, Cell, Base, Heading, Mark, Field, TextField, IconPropsProvider, Group, \
+         Either } from 'pkg';\n\
          export function MyFade(props: ComponentProps<typeof Fade>) { return null; }\n\
          export function MyPagination(props: ComponentProps<typeof Pagination>) { return null; }\n\
          export function MyCell(props: ComponentProps<typeof Cell>) { return null; }\n\
          export function MyBase(props: ComponentProps<typeof Base>) { return null; }\n\
          export function MyHeading(props: ComponentProps<typeof Heading>) { return null; }\n\
          export function MyMark(props: ComponentProps<typeof Mark>) { return null; }\n\
-         export function MyField(props: ComponentProps<typeof Field>) { return null; }\n"
+         export function MyField(props: ComponentProps<typeof Field>) { return null; }\n\
+         export function MyTextField(props: ComponentProps<typeof TextField>) { return null; }\n\
+         export function MyProvider(props: ComponentProps<typeof IconPropsProvider>) { return null; }\n\
+         export function MyGroup(props: ComponentProps<typeof Group>) { return null; }\n\
+         export function MyEither(props: ComponentProps<typeof Either>) { return null; }\n"
         .to_string();
-    let (_dir, _, loaded) = both_lanes(package, &[("Components.tsx", text.clone())]);
-    let (_dir, _, thin) = both_lanes_loading(package, &[("Components.tsx", text)], false);
-    // Each name shown, and the same type wherever both list it; a package's own `className` and `style` over React's
-    // are the package's API, listed with its type where the loading run leaves them to React's layer (ADR 0028 A2).
-    let differ: Vec<_> = ["MyFade", "MyPagination", "MyCell", "MyBase", "MyHeading", "MyMark", "MyField"]
+    let (_dir, _, thin) = both_lanes(package, &[("Components.tsx", text)]);
+    // Each name shown, with its type where it is listed. A package's own `className` and `style` over React's are the
+    // package's API and listed with its type (ADR 0028 A2); a union's `variant` is in the checker's member order; no
+    // element layer holds a provider's React `children`, so it is listed.
+    let keys = ["MyFade", "MyPagination", "MyCell", "MyBase", "MyHeading", "MyMark", "MyField", "MyTextField"];
+    let shown: String = [&keys[..], &["MyProvider", "MyGroup", "MyEither"]]
+        .concat()
         .into_iter()
         .map(|key| {
-            let (thin, loaded) = (visible(&thin, key), visible(&loaded, key));
-            let names = |shown: &BTreeSet<(String, String)>| -> BTreeSet<String> {
-                shown.iter().map(|(name, _)| name.clone()).collect()
-            };
-            let only_loaded: Vec<_> = names(&loaded).difference(&names(&thin)).cloned().collect();
-            let only_thin: Vec<_> = names(&thin).difference(&names(&loaded)).cloned().collect();
-            let retyped: Vec<_> = thin
-                .difference(&loaded)
-                .filter(|(name, shown)| shown != "layer" && loaded.iter().any(|(n, s)| n == name && s != "layer"))
-                .map(|(name, _)| name.clone())
-                .collect();
-            let listed_thin: Vec<_> = thin
-                .difference(&loaded)
-                .filter(|(name, shown)| shown != "layer" && loaded.contains(&(name.clone(), "layer".to_string())))
-                .map(|(name, _)| name.clone())
-                .collect();
-            (key, only_loaded, only_thin, retyped, listed_thin)
-        })
-        .filter(|(.., only_loaded, only_thin, retyped, listed_thin)| {
-            !(only_loaded.is_empty() && only_thin.is_empty() && retyped.is_empty() && listed_thin.is_empty())
+            let (layered, listed): (Vec<_>, Vec<_>) = visible(&thin, key).into_iter().partition(|(_, s)| s == "layer");
+            let listed: Vec<String> = listed.into_iter().map(|(name, shown)| format!("  {name}: {shown}\n")).collect();
+            let layered: Vec<String> = layered.into_iter().map(|(name, _)| name).collect();
+            format!("{key}\n{}  layers ({}): {}\n", listed.concat(), layered.len(), layered.join(", "))
         })
         .collect();
-    let own = || vec!["className".to_string(), "style".to_string()];
-    assert_eq!(
-        differ,
-        [
-            ("MyPagination", vec![], vec![], vec![], own()),
-            ("MyCell", vec![], vec![], vec![], own()),
-            // The union of the members' `variant` is in the checker's order: the order the package writes needs its
-            // source text, which a run that loads no dependency does not read.
-            ("MyField", vec![], vec![], vec!["variant".to_string()], own()),
-        ],
-        "(component, shown only when loading, only thin, typed otherwise, listed only thin)"
-    );
+    insta::assert_snapshot!(shown);
     assert!(visible(&thin, "MyBase").contains(&("ref".to_string(), "layer".to_string())));
+    // An `Omit` of a union keeps what every member keeps: not the key it omits, nor one a member omits.
+    let text_field = visible(&thin, "MyTextField");
+    assert!(text_field.iter().all(|(name, _)| !["id", "lang", "title"].contains(&name.as_str())), "{text_field:?}");
+    assert!(text_field.contains(&("dir".to_string(), "layer".to_string())));
+    let omitted: Vec<_> = thin.components["MyTextField"].inheritance.iter().map(|l| l.omitted.clone()).collect();
+    assert_eq!(omitted.len(), 1, "one element layer: {omitted:?}");
+    assert!(["id", "lang", "onChange", "title"].iter().all(|key| omitted[0].iter().any(|o| o == key)), "{omitted:?}");
+    // Each member's element has its layer: the button's attributes and the anchor's.
+    let layers: Vec<_> = thin.components["MyEither"].inheritance.iter().map(|l| l.html_element.as_deref()).collect();
+    assert_eq!(layers, [Some("button"), Some("a")]);
+    assert!(visible(&thin, "MyEither").is_superset(&BTreeSet::from([
+        ("formAction".to_string(), "layer".to_string()),
+        ("href".to_string(), "layer".to_string()),
+    ])));
     assert!(visible(&thin, "MyFade").contains(&("onClick".to_string(), "layer".to_string())));
+}
+
+/// A package prop shows what TypeScript shows where the checker's answer alone would differ. An undocumented redeclaration of an inherited prop takes the base's description, as TypeScript's
+/// `getDocumentationComment` does (MUI's `Popover.onClose` over `ModalProps`, and `TextField.children`, whose only JSDoc
+/// is `@ignore`); one whose base has no JSDoc for it has none (`TablePaginationActions.ref`). A package's interface with
+/// only a call signature is named (`ThemeProvider.storageManager`), and an alias reached through an indexed access is the
+/// union it stands for, as every union is (`GlobalStyles.styles`).
+#[test]
+fn a_packages_props_show_inherited_descriptions_and_named_types() {
+    let package = "import type * as React from 'react';\n\
+         export interface Theme { main: string }\n\
+         export type Interpolation<T> = undefined | null | string | number | ((theme: T) => string);\n\
+         export interface SystemStylesProps<T> { /** The global styles. */ styles: Interpolation<T> }\n\
+         export interface StorageManager { (options: { key: string }): { get(fallback: string): string } }\n\
+         export interface ModalProps {\n\
+           /** Fired when the modal asks to close. */\n\
+           onClose?: { bivarianceHack(event: {}, reason: 'backdropClick' | 'escapeKeyDown'): void }['bivarianceHack'];\n\
+           /** The content of the component. */\n\
+           children?: React.ReactNode;\n\
+           open: boolean;\n\
+         }\n\
+         export type StandardProps<C, Removals extends keyof C = never> = Omit<C, 'classes' | Removals> & \
+         { ref?: React.Ref<unknown>; className?: string };\n\
+         export interface PopoverProps extends StandardProps<ModalProps, 'open'> {\n\
+           onClose?: ModalProps['onClose'] | undefined;\n\
+           /**\n   * @ignore\n   */\n\
+           children?: ModalProps['children'] | undefined;\n\
+           ref?: React.Ref<HTMLDivElement> | undefined;\n\
+           styles: SystemStylesProps<Theme>['styles'];\n\
+           storageManager?: StorageManager | null | undefined;\n\
+         }\n\
+         export declare const Popover: React.JSXElementConstructor<PopoverProps>;\n";
+    let text = "import type { ComponentProps } from 'react';\n\
+         import { Popover } from 'pkg';\n\
+         export function MyPopover(props: ComponentProps<typeof Popover>) { return null; }\n"
+        .to_string();
+    let (_dir, _, checker) = both_lanes(package, &[("Components.tsx", text)]);
+    let shown: Vec<(String, String, String)> = checker.components["MyPopover"]
+        .props
+        .values()
+        .map(|prop| (prop.name.clone(), serde_json::to_string(&prop.prop_type).unwrap(), prop.description.clone()))
+        .collect();
+    let on_close = r#"{"kind":"function","typeParams":[],"params":[{"name":"event","type":{"kind":"object","fields":[]}},{"name":"reason","type":{"kind":"union","members":[{"kind":"stringLiteral","value":"backdropClick"},{"kind":"stringLiteral","value":"escapeKeyDown"}]}}],"returnType":{"kind":"void"}}"#;
+    let reference = r#"{"kind":"union","members":[{"kind":"null"},{"kind":"named","name":"RefObject","args":[{"kind":"union","members":[{"kind":"null"},{"kind":"named","name":"HTMLDivElement","args":[]}]}]},{"kind":"function","typeParams":[],"params":[{"name":"instance","type":{"kind":"union","members":[{"kind":"null"},{"kind":"named","name":"HTMLDivElement","args":[]}]}}],"returnType":{"kind":"union","members":[{"kind":"void"},{"kind":"function","typeParams":[],"params":[],"returnType":{"kind":"union","members":[{"kind":"void"},{"kind":"truncated","text":"{ [UNDEFINED_VOID_ONLY]: never; }","limit":{"type":"depth"}}]}}]}}]}"#;
+    let expected = [
+        ("children", r#"{"kind":"reactNode"}"#, "The content of the component."),
+        ("className", r#"{"kind":"string"}"#, ""),
+        ("onClose", on_close, "Fired when the modal asks to close."),
+        // The base's `ref` has no JSDoc, so TypeScript gives none.
+        ("ref", reference, ""),
+        (
+            "storageManager",
+            r#"{"kind":"union","members":[{"kind":"null"},{"kind":"named","name":"StorageManager","args":[]}]}"#,
+            "",
+        ),
+        (
+            "styles",
+            r#"{"kind":"union","members":[{"kind":"undefined"},{"kind":"null"},{"kind":"string"},{"kind":"number"},{"kind":"function","typeParams":[],"params":[{"name":"theme","type":{"kind":"named","name":"Theme","args":[]}}],"returnType":{"kind":"string"}}]}"#,
+            "",
+        ),
+    ];
+    let expected: Vec<(String, String, String)> =
+        expected.iter().map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())).collect();
+    assert_eq!(shown, expected);
 }

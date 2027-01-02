@@ -84,15 +84,7 @@ fn assert_parity(options: &PipelineOptions, label: &str) {
 
     let keys: Vec<String> = batch.components.keys().cloned().collect();
     let listed = session.component_keys();
-    if options.load_dependencies {
-        // Listing never loads a dependency, so it can include a re-exported imported component with nothing to show.
-        assert!(keys.iter().all(|key| listed.contains(key)), "{label}: every key a batch run publishes is listed");
-        for extra in listed.iter().filter(|key| !keys.contains(key)) {
-            assert_eq!(session.component(extra), None, "{label}: {extra} is listed but has nothing to document");
-        }
-    } else {
-        assert_eq!(listed, keys, "{label}: the keys a batch run publishes");
-    }
+    assert_eq!(listed, keys, "{label}: the keys a batch run publishes");
 
     let answers = session.components(&keys);
     for (key, answer) in keys.iter().zip(answers) {
@@ -162,15 +154,11 @@ fn parity_over_fixtures() {
 }
 
 #[test]
-fn parity_over_fixtures_with_dependencies_and_full_html_attributes() {
+fn parity_over_fixtures_with_full_html_attributes() {
     for dir in fixtures() {
         let cache = tempfile::TempDir::new().unwrap();
-        let options = PipelineOptions {
-            load_dependencies: true,
-            html_attributes: HtmlAttributeMode::Full,
-            ..fixture_options(&dir, &cache)
-        };
-        assert_parity(&options, &format!("{} (dependencies, full)", dir.file_name().unwrap()));
+        let options = PipelineOptions { html_attributes: HtmlAttributeMode::Full, ..fixture_options(&dir, &cache) };
+        assert_parity(&options, &format!("{} (full)", dir.file_name().unwrap()));
     }
 }
 
@@ -179,18 +167,52 @@ fn parity_over_fixtures_with_dependencies_and_full_html_attributes() {
 fn parity_over_sources() {
     let sources = std::env::var("CALIPER_PARITY_SRC").expect("CALIPER_PARITY_SRC");
     for src in sources.split(':').filter(|src| !src.is_empty()) {
-        for (load_dependencies, html_attributes) in
-            [(false, HtmlAttributeMode::Curated), (true, HtmlAttributeMode::Full)]
-        {
+        for html_attributes in [HtmlAttributeMode::Curated, HtmlAttributeMode::Full] {
             let cache = tempfile::TempDir::new().unwrap();
             let options = PipelineOptions {
                 src_dirs: vec![Utf8PathBuf::from(src)],
                 cache_dir: Some(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap()),
-                load_dependencies,
                 html_attributes,
                 ..Default::default()
             };
-            assert_parity(&options, &format!("{src} (dependencies: {load_dependencies}, {html_attributes:?})"));
+            assert_parity(&options, &format!("{src} ({html_attributes:?})"));
         }
     }
+}
+
+/// A lazy session answers an alias of an imported member (`export const { Item: Row } = Menu`) that has props and no
+/// inheritance layer, as a batch run publishes it: only an alias with neither has nothing to show. The structural pass
+/// reads no package, so `Menu` is the project's own declaration.
+#[test]
+fn an_alias_with_props_and_no_layer_is_answered_as_a_batch_run_publishes_it() {
+    let dir = tempfile::Builder::new().prefix("LazyAlias").tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    let react = std::fs::canonicalize(workspace_root().join("node_modules/@types/react")).unwrap();
+    std::fs::create_dir_all(root.join("node_modules/@types")).unwrap();
+    std::os::unix::fs::symlink(react, root.join("node_modules/@types/react")).unwrap();
+    let menu = "import * as React from 'react';\nexport interface ItemProps { value: string }\n\
+        declare const Item: React.FC<ItemProps>;\nexport interface MenuProps { open?: boolean }\n\
+        declare const Menu: React.FC<MenuProps> & { Item: typeof Item };\nexport default Menu;\n";
+    for (name, text) in [
+        ("src/menu.ts", menu),
+        ("src/menu-items.tsx", "import Menu from './menu';\nexport const { Item: Row } = Menu;\n"),
+    ] {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let cache = tempfile::TempDir::new().unwrap();
+    let options = PipelineOptions {
+        src_dirs: vec![root.join("src")],
+        cache_dir: Some(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap()),
+        // Without the checker nothing keeps an empty alias for it, so whether `Row` is empty decides its key.
+        checker: false,
+        ..Default::default()
+    };
+    let batch = extract(&options);
+    let item = &batch.components["Row"];
+    assert_eq!(item.detected_by, caliper_docgen_core::types::DetectionRule::ImportedMemberAlias);
+    let props: Vec<&str> = item.props.keys().map(String::as_str).collect();
+    assert_eq!((props, item.inheritance.len()), (vec!["value"], 0));
+    assert_parity(&options, "an alias with props and no layer");
 }

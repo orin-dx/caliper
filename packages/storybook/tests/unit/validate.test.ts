@@ -35,4 +35,12 @@ describe('assertValidOptions', () => {
       '[caliper-docgen] tscPath was removed: the checker is built in and cannot be replaced by a binary; drop the option',
     )
   })
+
+  it('refuses the removed loadDependencies whatever its value', () => {
+    for (const loadDependencies of [true, false]) {
+      expect(() => assertValidOptions({ loadDependencies })).toThrow(
+        '[caliper-docgen] loadDependencies was removed: the built-in checker reads the types props take from packages; drop the option',
+      )
+    }
+  })
 })

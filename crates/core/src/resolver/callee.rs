@@ -217,19 +217,9 @@ fn value_member_props_at_depth(
         resolve_to_canonical(base, file, ctx, &mut ignored).unwrap_or_else(|| (file.to_owned(), base.to_owned()));
     // The value may sit behind a chain of re-exports (`index.d.ts`'s `export default Mentions`, itself imported from
     // `Mentions.d.ts`): follow each module's local name for it until a declaration of the value is found.
-    let (mut base_file, mut base_name, mut member) = (base_file, base_name, member.to_owned());
+    let (mut base_file, mut base_name) = (base_file, base_name);
     for _ in 0..MAX_DEPTH {
         if lookup_type_alias_module(ctx, base_file.as_str(), &format!("typeof {base_name}")).is_some() {
-            break;
-        }
-        if let Some(Some((declaring_file, qualified))) = ctx
-            .dependencies
-            .as_ref()
-            .and_then(|layer| layer.export_for_resolver(&base_file, &format!("{base_name}.{member}")))
-        {
-            let (declaring_name, declared_member) = qualified.split_once('.')?;
-            (base_file, base_name, member) =
-                (declaring_file.clone(), declaring_name.to_owned(), declared_member.to_owned());
             break;
         }
         let local = ctx.import_map.local_export(&base_file, &base_name)?;
@@ -239,7 +229,7 @@ fn value_member_props_at_depth(
     let name = match declared {
         CollectedTypeAlias::Passthrough { target: named @ CollectedType::Named { .. }, .. } => {
             if let Some(found) =
-                super::evaluate::member_declared(named, &member, &base_file, &DeclarationScope::MODULE, ctx, 0)
+                super::evaluate::member_declared(named, member, &base_file, &DeclarationScope::MODULE, ctx, 0)
                 && let Some((props, file, scope, _)) =
                     component_props_type(&found.0, &found.1, &found.2, ctx, depth + 1)
             {
@@ -324,9 +314,7 @@ fn component_props_type(
             let mut ignored = Vec::new();
             let (canonical_file, canonical_name) = resolve_to_canonical(name, file, ctx, &mut ignored)
                 .unwrap_or_else(|| (file.to_owned(), name.to_string()));
-            let mapping = ctx
-                .component_mapping(&canonical_file, &canonical_name)
-                .or_else(|| ctx.dependencies.as_ref()?.component(&canonical_file, &canonical_name));
+            let mapping = ctx.component_mapping(&canonical_file, &canonical_name);
             let Some(mapping) = mapping else {
                 // A value declared with a React component type, `declare const Option: React.FC<OptionProps>`.
                 if let Some((target, val_file, val_scope)) = super::evaluate::value_type(name, file, read_in, ctx)

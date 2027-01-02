@@ -200,8 +200,6 @@ fn build_options_maps_extra_builtins_cli_flag() {
         html_attributes: None,
         config: ConfigSource::Auto,
         extra_builtins: &extra_builtins,
-        load_dependencies: false,
-        no_load_dependencies: false,
         collapse_inherited_props: None,
     })
     .expect("build_options should succeed with no config file");
@@ -237,8 +235,6 @@ export default {
         html_attributes: None,
         config: ConfigSource::Path(config_path.to_str().unwrap()),
         extra_builtins: &extra_builtins,
-        load_dependencies: false,
-        no_load_dependencies: false,
         collapse_inherited_props: None,
     })
     .expect("build_options should succeed");
@@ -262,8 +258,6 @@ fn build_options_propagates_a_config_load_failure_as_err() {
         html_attributes: None,
         config: ConfigSource::Path("/nonexistent-parent-dir-xyz/docgen.config.ts"),
         extra_builtins: &[],
-        load_dependencies: false,
-        no_load_dependencies: false,
         collapse_inherited_props: None,
     });
     assert!(result.is_err(), "expected build_options to return Err for a failing --config path");
@@ -324,8 +318,6 @@ fn no_flags<'a>() -> BuildOptionsArgs<'a> {
         html_attributes: None,
         config: ConfigSource::Auto,
         extra_builtins: &[],
-        load_dependencies: false,
-        no_load_dependencies: false,
         collapse_inherited_props: None,
     }
 }
@@ -365,16 +357,17 @@ fn build_options_rejects_an_unrecognized_html_attributes_flag_naming_the_value()
 }
 
 #[test]
-fn load_dependencies_is_on_by_default_and_the_config_and_the_flags_set_it() {
-    for (json, expected) in
-        [("{}", true), (r#"{ "loadDependencies": true }"#, true), (r#"{ "loadDependencies": false }"#, false)]
-    {
-        let schema: DocgenConfigSchema = serde_json::from_str(json).expect("valid config JSON");
-        assert_eq!(schema.into_pipeline_options().unwrap().load_dependencies, expected, "{json}");
+fn a_config_that_sets_load_dependencies_is_refused_with_the_removal_help() {
+    for json in [r#"{ "loadDependencies": true }"#, r#"{ "loadDependencies": false }"#] {
+        let err = parse_config_bytes(std::path::Path::new("docgen.config.json"), json.as_bytes())
+            .expect_err("loadDependencies was removed");
+        let help = AsRef::<dyn miette::Diagnostic>::as_ref(&err).help().map(|help| help.to_string());
+        assert_eq!(help.as_deref(), Some(REMOVED_LOAD_DEPENDENCIES), "{json}");
     }
-    assert!(build_options(no_flags()).unwrap().load_dependencies);
-    assert!(build_options(BuildOptionsArgs { load_dependencies: true, ..no_flags() }).unwrap().load_dependencies);
-    assert!(!build_options(BuildOptionsArgs { no_load_dependencies: true, ..no_flags() }).unwrap().load_dependencies);
+    // Another unknown key keeps the schema's help.
+    let err = parse_config_bytes(std::path::Path::new("docgen.config.json"), br#"{ "bogus": 1 }"#).unwrap_err();
+    let help = AsRef::<dyn miette::Diagnostic>::as_ref(&err).help().map(|help| help.to_string()).unwrap_or_default();
+    assert!(help.starts_with("Check docgen.config.json's fields against the supported schema ("), "{help}");
 }
 
 #[test]
@@ -646,7 +639,6 @@ fn load_config_file_discovers_docgen_config_json_and_resolves_relative_paths() {
             "cacheDir": ".cache/caliper",
             "cache": false,
             "extraBuiltins": ["CustomWidget"],
-            "loadDependencies": false,
             "collapseInheritedProps": "all",
             "checker": false
         }"#,
@@ -665,7 +657,6 @@ fn load_config_file_discovers_docgen_config_json_and_resolves_relative_paths() {
     assert_eq!(opts.cache_dir, Some(dir.join(".cache/caliper")));
     assert!(!opts.use_cache);
     assert_eq!(opts.extra_builtins.iter().map(|s| s.to_string()).collect::<Vec<_>>(), vec!["CustomWidget".to_owned()]);
-    assert!(!opts.load_dependencies);
     assert_eq!(opts.collapse_inherited_props, CollapseInheritedProps::All);
     assert!(!opts.checker);
 }
@@ -821,4 +812,33 @@ fn no_config_flag_parses_globally_and_conflicts_with_config() {
     let conflict =
         crate::Cli::try_parse_from(["caliper-docgen", "extract", "--no-config", "--config", "docgen.config.json"]);
     assert!(conflict.is_err(), "--no-config must conflict with --config");
+}
+
+#[test]
+fn every_command_refuses_the_removed_dependency_flags_by_name() {
+    use clap::Parser;
+
+    for command in ["extract", "watch", "inspect", "check"] {
+        for (flag, named) in
+            [("--load-dependencies", "--load-dependencies"), ("--no-load-dependencies", "--no-load-dependencies")]
+        {
+            let mut argv = vec!["caliper-docgen", command];
+            if command == "inspect" {
+                argv.push("Button");
+            }
+            argv.push(flag);
+            let cli = crate::Cli::try_parse_from(&argv).unwrap_or_else(|e| panic!("{command} {flag} parses: {e}"));
+            let removed = match cli.command {
+                crate::Command::Extract(args) => args.removed,
+                crate::Command::Watch(args) => args.removed,
+                crate::Command::Inspect(args) => args.removed,
+                crate::Command::Check(args) => args.removed,
+                _ => unreachable!("only the four commands above"),
+            };
+            let err = removed.refuse().expect_err("the flag was removed");
+            assert_eq!(err.to_string(), format!("{named} was removed"), "{command} {flag}");
+        }
+    }
+    let none = crate::RemovedDependencyFlags::default();
+    assert!(none.refuse().is_ok(), "no removed flag, no error");
 }

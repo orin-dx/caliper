@@ -43,7 +43,6 @@ mod substitute;
 mod template;
 mod thin;
 
-pub(crate) use import::{ModuleResolution, resolve_module_with};
 #[cfg(test)]
 pub(crate) use import::{follow_reexports_call_count, reset_follow_reexports_call_count};
 
@@ -131,7 +130,7 @@ pub(super) fn unresolved_location_note(
     if resolved_elsewhere { format!(" (resolved to '{canonical_name}' in '{canonical_file}')") } else { String::new() }
 }
 
-/// The help for an unresolvable type: why the dependency loader found no declaration for it, when it tried, or
+/// The help for an unresolvable type: that TypeScript's lib files are missing when it reads as a global, or
 /// `otherwise`.
 pub(super) fn unresolved_type_help(
     type_name: &str,
@@ -139,32 +138,18 @@ pub(super) fn unresolved_type_help(
     ctx: &ResolutionContext,
     otherwise: &str,
 ) -> String {
-    let reason = ctx.dependencies.as_ref().and_then(|layer| {
-        let (head, rest) = type_name.split_once('.').map_or((type_name, None), |(head, rest)| (head, Some(rest)));
-        let binding = ctx.import_map.find_import(file, head)?;
-        let name = match (binding.exported_name.as_str(), rest) {
-            ("*", Some(rest)) => rest.to_owned(),
-            ("*", None) => return None,
-            (exported, Some(rest)) => format!("{exported}.{rest}"),
-            (exported, None) => exported.to_owned(),
-        };
-        layer.unresolved_reason(file.parent()?, &binding.specifier, &name)
-    });
-    match reason {
-        Some(reason) => format!("Dependency types are loaded, but for '{type_name}' {}.", reason.describe()),
-        // A global is declared by TypeScript's lib files; with none found, installing a package would not help. An unbound
-        // name is not known to be a global, and the lib files are missing for more than one reason, so the run's own
-        // warning about TypeScript says which.
-        None if ctx.ambient_global_files.is_empty()
-            && name_binding(type_name, file, DeclarationScope::module(), ctx) == NameBinding::Unbound =>
-        {
-            format!(
-                "'{type_name}' is not declared or imported in this file. If it is a TypeScript global type, TypeScript's \
-                 lib files were not found; the warning about TypeScript for this run says what to install."
-            )
-        }
-        None => otherwise.to_owned(),
+    // A global is declared by TypeScript's lib files; with none found, installing a package would not help. An unbound
+    // name is not known to be a global, and the lib files are missing for more than one reason, so the run's own
+    // warning about TypeScript says which.
+    if ctx.ambient_global_files.is_empty()
+        && name_binding(type_name, file, DeclarationScope::module(), ctx) == NameBinding::Unbound
+    {
+        return format!(
+            "'{type_name}' is not declared or imported in this file. If it is a TypeScript global type, TypeScript's lib \
+             files were not found; the warning about TypeScript for this run says what to install."
+        );
     }
+    otherwise.to_owned()
 }
 
 /// What a name used in `file` is bound to, for deciding whether it may take a builtin meaning: a project-local
@@ -389,8 +374,6 @@ pub struct ResolutionContext {
     pub(crate) attribute_reads: memo::Memo<Option<Arc<ParsedProp>>>,
     /// The attribute names an HTML layer lists for an element and mode (`html::layer_attributes`), computed once.
     pub(crate) attribute_names: dashmap::DashMap<String, Arc<[String]>, rustc_hash::FxBuildHasher>,
-    /// Loaded dependency declarations (`PipelineOptions::load_dependencies`, ADR 0010).
-    pub(crate) dependencies: Option<Arc<crate::dependency_types::DependencyLayer>>,
     /// React's own declarations in curated mode, which only HTML-attribute lookups read (`react_index`).
     pub(crate) react_types: Option<Arc<crate::named_type_index::NamedTypeIndex>>,
     pub(crate) collapse_inherited_props: crate::types::options::CollapseInheritedProps,
@@ -479,34 +462,10 @@ impl ResolutionContext {
             named_results: memo::NamedResults::with_max_reads(NAMED_RESULT_MAX_READS),
             attribute_reads: memo::Memo::with_max_reads(NAMED_RESULT_MAX_READS),
             attribute_names: Default::default(),
-            dependencies: None,
             react_types: None,
             collapse_inherited_props: options.collapse_inherited_props,
             large_project_source,
             thin: options.thin_fallback,
-        }
-    }
-
-    /// Add to this context the memos of `from` that a context over a larger dependency layer would compute again
-    /// identically (ADR 0016): file-system answers, shared props, and the interface chains and member reads whose
-    /// dependencies `keep` accepts, given the file each was read in, which a layer lacking a name they reached would
-    /// otherwise have poisoned.
-    pub(crate) fn inherit_memos(&self, from: &ResolutionContext, keep: impl Fn(&Dependencies, &str) -> bool) {
-        from.interface_chains.copy_into(&self.interface_chains, &keep);
-        for entry in from.member_reads.iter().filter(|entry| keep(entry.value().deps(), &entry.key().0)) {
-            self.member_reads.insert(entry.key().clone(), entry.value().clone());
-        }
-        for entry in from.props_reads.iter().filter(|entry| keep(entry.value().deps(), &entry.key().0)) {
-            self.props_reads.insert(entry.key().clone(), entry.value().clone());
-        }
-        for entry in from.shared_props.iter() {
-            self.shared_props.insert(*entry.key(), entry.value().clone());
-        }
-        for entry in from.module_resolutions.iter() {
-            self.module_resolutions.insert(entry.key().clone(), entry.value().clone());
-        }
-        for entry in from.react_types_files.iter() {
-            self.react_types_files.insert(entry.key().clone(), entry.value().clone());
         }
     }
 
@@ -609,69 +568,10 @@ impl ResolutionContext {
         self.react_types.as_deref().unwrap_or(&self.named_types)
     }
 
-    /// This context over a loaded dependency layer: imports and re-exports of dependency files come from it. The
-    /// caller sets the same layer as its `NamedTypeIndex` fallback.
-    pub(crate) fn with_dependencies(mut self, layer: Option<Arc<crate::dependency_types::DependencyLayer>>) -> Self {
-        if let Some(layer) = &layer {
-            // Built just above and not yet shared, so this never copies the map.
-            if let Some(import_map) = Arc::get_mut(&mut self.import_map) {
-                import_map.fallback = Some(layer.import_map.clone());
-            }
-        }
-        self.dependencies = layer;
-        self
-    }
-
-    /// A context for the same project over a larger dependency `layer`, with empty memos. Everything about the project
-    /// that a layer cannot change is shared with this one rather than built again: the merged source data, the import
-    /// map and `named_types` declarations, the module resolvers (and their file-system caches), the tsconfig check, and
-    /// the bare-name indexes. `named_types` is the project's index with `layer` as its fallback.
-    pub(crate) fn over_layer(
-        &self,
-        named_types: Arc<crate::named_type_index::NamedTypeIndex>,
-        layer: Option<Arc<crate::dependency_types::DependencyLayer>>,
-    ) -> Self {
-        let import_map = self.import_map.with_fallback(layer.as_ref().map(|layer| layer.import_map.clone()));
-        Self {
-            global: self.global.clone(),
-            import_map: Arc::new(import_map),
-            named_types,
-            oxc_resolver: self.oxc_resolver.clone(),
-            types_first_resolver: self.types_first_resolver.clone(),
-            module_resolutions: Default::default(),
-            react_types_files: Default::default(),
-            shared_props: Default::default(),
-            member_reads: Default::default(),
-            props_reads: Default::default(),
-            extra_builtins: self.extra_builtins.clone(),
-            mapping_index: self.mapping_index.clone(),
-            relevance_sites: self.relevance_sites.clone(),
-            enum_bare_index: self.enum_bare_index.clone(),
-            const_array_bare_index: self.const_array_bare_index.clone(),
-            html_attributes: self.html_attributes,
-            ambient_global_files: self.ambient_global_files.clone(),
-            tsconfig_diagnostics: self.tsconfig_diagnostics.clone(),
-            interface_chains: Default::default(),
-            named_results: memo::NamedResults::with_max_reads(NAMED_RESULT_MAX_READS),
-            attribute_reads: memo::Memo::with_max_reads(NAMED_RESULT_MAX_READS),
-            attribute_names: Default::default(),
-            dependencies: layer,
-            react_types: self.react_types.clone(),
-            collapse_inherited_props: self.collapse_inherited_props,
-            large_project_source: self.large_project_source,
-            thin: self.thin,
-        }
-    }
-
     /// Whether the thin fallback's gate applies to a type written in `file`: a project file. An installed package's
     /// declarations (React's own, read for its terminals and attributes) are read as the full resolver reads them.
     pub(crate) fn thin_at(&self, file: &Utf8Path) -> bool {
         self.thin && !crate::types::options::in_node_modules(file.as_str())
-    }
-
-    /// Whether `file` is a loaded dependency file.
-    pub(crate) fn is_dependency_file(&self, file: &Utf8Path) -> bool {
-        self.dependencies.as_ref().is_some_and(|layer| layer.is_dependency_file(file))
     }
 
     /// Whether this run can collapse any source; `expand_all` is set only then, since it splits shared chains. In the
@@ -679,7 +579,7 @@ impl ResolutionContext {
     pub(crate) fn can_collapse(&self) -> bool {
         use crate::types::options::CollapseInheritedProps;
         match self.collapse_inherited_props {
-            CollapseInheritedProps::Dependencies => self.dependencies.is_some() || self.large_project_source,
+            CollapseInheritedProps::Dependencies => self.large_project_source,
             CollapseInheritedProps::All => true,
             CollapseInheritedProps::None => false,
         }
@@ -704,7 +604,7 @@ impl ResolutionContext {
             Some(omitted) => members.filter(|name| !omitted.contains(*name)).count(),
             None => members.count(),
         };
-        self.collapse_inherited_props.collapses(self.is_dependency_file(file), file.as_str(), type_name, reaching)
+        self.collapse_inherited_props.collapses(false, file.as_str(), type_name, reaching)
     }
 }
 
@@ -742,28 +642,6 @@ fn declares_large_source(global: &GlobalSourceData) -> bool {
             matches!(alias, CollectedTypeAlias::Passthrough { target: CollectedType::Object(fields), .. }
                 if fields.len() > LARGE_API_SOURCE)
         })
-}
-
-/// Changes whenever the options could change what a specifier resolves to: the resolver configuration, the governing
-/// tsconfig and its modification time, and the build. Keys the dependency loader's persisted index.
-pub(crate) fn resolution_fingerprint(options: &PipelineOptions) -> u64 {
-    let tsconfig = governing_tsconfig(options);
-    let tsconfig_mtime = tsconfig
-        .as_ref()
-        .and_then(|path| std::fs::metadata(path).ok()?.modified().ok())
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|age| age.as_nanos());
-    let text = format!(
-        "{:?}|{:?}|{:?}|{}{}",
-        resolve_options(options),
-        tsconfig,
-        tsconfig_mtime,
-        env!("CALIPER_SOURCE_FINGERPRINT"),
-        // Appended only when on, so the default's fingerprint (and every answer kept under it) stays as it was.
-        if options.thin_fallback { "|thin" } else { "" },
-    );
-    text.bytes()
-        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
 /// Resolve TypeScript's own `lib.es5.d.ts`/`lib.dom.d.ts` paths from the first source directory in `options.src_dirs`

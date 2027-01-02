@@ -299,8 +299,6 @@ pub struct LazyStats {
     pub components: usize,
     /// Components resolved since the last edit that could change them.
     pub resolved: usize,
-    /// Dependency declaration files loaded so far, for the names resolved components reached.
-    pub dependency_files: usize,
 }
 
 impl WatchSession {
@@ -346,7 +344,7 @@ impl WatchSession {
     /// This is the entry point for a host that links the library and asks about one component at a time (an editor
     /// server, a Storybook addon, an MCP server). The session is `Send + Sync`: share it behind an `Arc` and call it
     /// from any thread. Answers are owned values with the component's own diagnostics; no parser type crosses the
-    /// API. Memory is bounded by the project and the dependencies it reaches (ADR 0016).
+    /// API. Memory is bounded by the project (ADR 0016).
     ///
     /// ```
     /// use caliper_docgen_core::pipeline::{PipelineOptions, WatchSession};
@@ -359,8 +357,6 @@ impl WatchSession {
     /// # let root = camino::Utf8PathBuf::from(dir.path().to_str().unwrap());
     /// let session = WatchSession::lazy(PipelineOptions {
     ///     src_dirs: vec![root.clone()],
-    ///     // Resolve the types the project imports from packages, only for the names a request reaches.
-    ///     load_dependencies: true,
     ///     ..Default::default()
     /// });
     /// let _ = session.initialize(); // parses and indexes every file; resolves nothing
@@ -485,11 +481,7 @@ impl WatchSession {
     /// concurrent publish into a newer revision.
     fn component_from(&self, revision: &Arc<Revision>, key: &str) -> Option<ComponentAnswer> {
         let answer = match revision.is_lazy() {
-            true => {
-                let answer = revision.lazy_component(&self.options, key);
-                revision.load_whole_demand_in_background(&self.options);
-                answer
-            }
+            true => revision.lazy_component(key),
             false => revision.published_component(key),
         };
         self.refined(answer, Priority::Interactive)
@@ -509,16 +501,6 @@ impl WatchSession {
         }
     }
 
-    /// Wait for the dependency declarations a lazy session loads in the background after its first answer (the names
-    /// every project file takes from a package, so later requests grow the dependency layer no further). A request
-    /// never needs this; a benchmark or a test that wants a settled session does. Returns at once for an eager
-    /// session, one without `load_dependencies`, and before the first answer.
-    pub fn wait_for_dependency_load(&self) {
-        if let Some(revision) = self.current.load_full() {
-            revision.wait_for_dependency_load();
-        }
-    }
-
     /// The component `name` declared in `file`, found without knowing its key (which depends on what else the project
     /// names the same). `file` may be relative or reach the project through a symlink. `None` when the file declares
     /// no such component, and before `initialize`.
@@ -526,7 +508,7 @@ impl WatchSession {
         let file = canonicalize_best_effort(file);
         let revision = self.current.load_full()?;
         let key = match revision.is_lazy() {
-            true => revision.lazy_key_in(&self.options, &file, name)?,
+            true => revision.lazy_key_in(&file, name)?,
             false => revision
                 .output
                 .components
@@ -603,11 +585,7 @@ impl WatchSession {
         use rayon::prelude::*;
         let Some(revision) = self.current.load_full() else { return vec![None; keys.len()] };
         match revision.is_lazy() {
-            true => {
-                let answers = revision.lazy_components(&self.options, keys);
-                revision.load_whole_demand_in_background(&self.options);
-                answers.into_iter().map(|answer| self.refined(answer, priority)).collect()
-            }
+            true => revision.lazy_components(keys).into_iter().map(|answer| self.refined(answer, priority)).collect(),
             false => keys.par_iter().map(|key| self.refined(revision.published_component(key), priority)).collect(),
         }
     }
@@ -617,7 +595,7 @@ impl WatchSession {
     pub fn component_keys(&self) -> Vec<String> {
         let Some(revision) = self.current.load_full() else { return Vec::new() };
         match revision.is_lazy() {
-            true => revision.lazy_keys(&self.options),
+            true => revision.lazy_keys(),
             false => revision.output.components.keys().cloned().collect(),
         }
     }
@@ -627,7 +605,7 @@ impl WatchSession {
     pub fn component_index(&self) -> Vec<ComponentLocation> {
         let Some(revision) = self.current.load_full() else { return Vec::new() };
         match revision.is_lazy() {
-            true => revision.lazy_index(&self.options),
+            true => revision.lazy_index(),
             false => revision
                 .output
                 .components
@@ -645,14 +623,8 @@ impl WatchSession {
     /// What a lazy session has indexed and resolved. `None` for an eager session, and before `initialize`.
     pub fn lazy_stats(&self) -> Option<LazyStats> {
         let revision = self.current.load_full()?;
-        let (components, resolved, dependency_files) = revision.lazy_counts()?;
-        Some(LazyStats {
-            revision: revision.id,
-            files: revision.source_files().len(),
-            components,
-            resolved,
-            dependency_files,
-        })
+        let (components, resolved) = revision.lazy_counts()?;
+        Some(LazyStats { revision: revision.id, files: revision.source_files().len(), components, resolved })
     }
 
     /// Whether a change to `path` can alter how imports resolve or files are discovered, so the session must be rebuilt

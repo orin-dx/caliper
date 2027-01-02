@@ -193,7 +193,10 @@ pub(crate) const DEFAULT_WAIT_EMPTY: Duration = Duration::from_secs(2);
 /// How long a request the checker answered with nothing ([`Settled::Degraded`], [`Settled::Stopped`]) stands before the
 /// component is asked again, unless a file changes first: the interval a walk past an unreadable dependency file waits
 /// too, one constant for both.
-pub(crate) use crate::dependency_types::DEGRADED_RETRY;
+/// How long a request the checker answered with nothing stands before it is asked again, unless an edit comes first:
+/// it would otherwise be retried by every request, each paying a checker restart to fail again; one that recovered
+/// answers within this.
+pub(crate) const DEGRADED_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The time now, as the session reads it; a test sets its own.
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;

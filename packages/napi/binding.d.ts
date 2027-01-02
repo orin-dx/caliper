@@ -84,8 +84,11 @@ export interface JsExtractOptions {
    * output is the same.
    */
   cache?: boolean
-  /** Load the dependency type declarations project types reference (default `true`). */
-  loadDependencies?: boolean
+  /**
+   * Removed with dependency loading (ADR 0029): the built-in checker reads the types props take from packages. Set,
+   * it is an error, so a caller that still passes it learns it no longer does anything.
+   */
+  loadDependencies?: never
   /**
    * Which inherited sources to list as one layer of names: large ambient dependency sources and any source of more
    * than 200 props, the project's own included (`'dependencies'`, the default), those and project sources of more

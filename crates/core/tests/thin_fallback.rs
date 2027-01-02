@@ -95,7 +95,6 @@ fn project() -> (ExtractionOutput, ExtractionOutput) {
             collapse_inherited_props: CollapseInheritedProps::None,
             checker: false,
             thin_fallback: thin,
-            load_dependencies: !thin,
             ..Default::default()
         })
     };
@@ -216,7 +215,6 @@ fn thin_and_full(files: &[(&str, &str)]) -> (ExtractionOutput, ExtractionOutput)
             collapse_inherited_props: CollapseInheritedProps::None,
             checker: false,
             thin_fallback: thin,
-            load_dependencies: !thin,
             ..Default::default()
         })
     };

@@ -406,7 +406,7 @@ class AddonConfiguration(unittest.TestCase):
         with mock.patch.object(weekly, 'run_once', run_once):
             weekly.caliper_run('/bin/caliper-docgen', '/src', 1)
         command = commands[-1]
-        self.assertIn('--load-dependencies', command)
+        self.assertNotIn('--load-dependencies', command)
         # The addon's configuration, pinned: `collapseInheritedProps` 'dependencies' (its default), not left implicit.
         self.assertEqual(command[command.index('--collapse-inherited-props') + 1], 'dependencies')
 
@@ -447,7 +447,7 @@ class CaliperViews(unittest.TestCase):
     def test_one_json_run_with_the_oracles_flags_feeds_both(self):
         _, command = self.views()
         self.assertEqual(command[1:], ['extract', '--src', '/r/src', '--json', '--html-attributes', 'full', '--include-unexported',
-                                       '--quiet', '--load-dependencies', '--collapse-inherited-props', 'none'])
+                                       '--quiet', '--collapse-inherited-props', 'none'])
 
 
 class PeakRss(unittest.TestCase):

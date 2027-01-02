@@ -9,7 +9,6 @@ export interface SessionOptions {
   htmlAttributes?: Napi.JsExtractOptions['htmlAttributes']
   /** Read and write the on-disk caches. Default: `true`. */
   cache?: boolean
-  loadDependencies?: boolean
   collapseInheritedProps?: Napi.JsExtractOptions['collapseInheritedProps']
   /**
    * Resolve a component when a story asks for it rather than every component at start. Default: `true`. The answers
@@ -39,7 +38,6 @@ export function toNapiOptions(options: SessionOptions, lazy: boolean): Napi.JsEx
     tsconfigPath: options.tsconfigPath,
     htmlAttributes: options.htmlAttributes ?? (options.skipHtmlProps ? 'none' : undefined),
     cache: options.cache,
-    loadDependencies: options.loadDependencies,
     collapseInheritedProps: options.collapseInheritedProps,
     lazy,
     checker: options.checker,
