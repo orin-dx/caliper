@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MBAB8RXF84M3D6JH391D3Y39",
+  "strategy": "manual-commit",
+  "branch": "refactor/s7e-1-thin-parity",
+  "checkpoints_count": 2,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 20384,
+    "cache_read_tokens": 2216158,
+    "output_tokens": 4646,
+    "api_call_count": 7,
+    "subagent_tokens": {
+      "input_tokens": 258,
+      "cache_creation_tokens": 332978,
+      "cache_read_tokens": 20296029,
+      "output_tokens": 77310,
+      "api_call_count": 129
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1676,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1670,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "7c8d39c44264f19e6a9797007a499bcdf3fb64d3"
+  ]
+}
