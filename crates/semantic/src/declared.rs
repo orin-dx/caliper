@@ -461,16 +461,17 @@ mod tests {
         assert!(!is_own_member(&symbol(&["8.172.#1./p/a.ts", "9.172.#1./p/b.ts"], Some(3))));
     }
 
-    /// The props of `Omit<Base, "y">` (`x` and nothing else) from a real checker: a mapped type's property names no
-    /// parent, so its one declaration is asked for the symbol it declares.
-    fn with_mapped_props<T>(check: impl AsyncFnOnce(Rpc, String, Vec<SymbolInfo>) -> T) -> T {
+    /// The properties of the export `name` of `source` from a real checker, with the file they are in.
+    fn with_properties_of<T>(
+        source: &str,
+        name: &str,
+        check: impl AsyncFnOnce(Rpc, String, Vec<SymbolInfo>) -> T,
+    ) -> T {
         use crate::checker::Backend;
 
         let dir = tempfile::tempdir().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
         let file = root.join("C.ts").to_string();
-        let source =
-            "interface Base {\n  /** The x. */\n  x: string;\n  y: number;\n}\nexport type Props = Omit<Base, 'y'>;\n";
         let checker = Backend::start(&root, 1).unwrap();
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let answered = runtime.block_on(async {
@@ -482,15 +483,77 @@ mod tests {
                 .unwrap();
             let module = rpc.source_file_symbol(&file).await.unwrap().unwrap();
             let exports = rpc.exports_of_module(&module.reference).await.unwrap();
-            let alias = exports.iter().find(|export| export.name == "Props").unwrap();
-            let props = rpc.declared_type_of_symbol(&alias.reference).await.unwrap();
+            let export = exports.iter().find(|export| export.name == name).unwrap();
+            let props = rpc.declared_type_of_symbol(&export.reference).await.unwrap();
             let properties = rpc.properties(props.id).await.unwrap();
-            assert_eq!(properties.iter().map(|property| property.name.as_str()).collect::<Vec<_>>(), ["x"]);
-            assert!(properties[0].parent.is_none() && properties[0].declarations.len() == 1, "{:?}", properties[0]);
             check(rpc, file, properties).await
         });
         runtime.block_on(checker.shutdown());
         answered
+    }
+
+    /// The props of `Omit<Base, "y">` (`x` and nothing else) from a real checker: a mapped type's property names no
+    /// parent, so its one declaration is asked for the symbol it declares.
+    fn with_mapped_props<T>(check: impl AsyncFnOnce(Rpc, String, Vec<SymbolInfo>) -> T) -> T {
+        let source =
+            "interface Base {\n  /** The x. */\n  x: string;\n  y: number;\n}\nexport type Props = Omit<Base, 'y'>;\n";
+        with_properties_of(source, "Props", async |rpc, file, properties| {
+            assert_eq!(properties.iter().map(|property| property.name.as_str()).collect::<Vec<_>>(), ["x"]);
+            assert!(properties[0].parent.is_none() && properties[0].declarations.len() == 1, "{:?}", properties[0]);
+            check(rpc, file, properties).await
+        })
+    }
+
+    /// The description `declared` gives `p` of the export `Derived` of `source`, asked only for its description.
+    fn description_of_p(source: &str) -> String {
+        with_properties_of(source, "Derived", async |rpc, _, properties| {
+            let property = properties.iter().find(|property| property.name == "p").unwrap();
+            let asked = [Asked { property, description: true, tags: false }];
+            let found = declared(&rpc, &Memo::default(), &asked).await.unwrap();
+            rpc.release().await;
+            let [only] = found.as_slice() else { panic!("{found:?}") };
+            only.description.clone()
+        })
+    }
+
+    /// `Derived` redeclares `p` over a chain of interfaces that each redeclare it, each extending the next through an
+    /// `Omit` (a base the checker's own description does not follow), the text on the one `documented` steps up the
+    /// chain (the first base is 1).
+    fn chain_source(documented: usize) -> String {
+        let mut source = String::from("type Wrap<C> = Omit<C, 'unrelated'>;\n");
+        for level in 0..=6 {
+            let name = if level == 0 { "Derived".to_string() } else { format!("Level{level}") };
+            let extends = if level == 6 { String::new() } else { format!(" extends Wrap<Level{}>", level + 1) };
+            let comment =
+                if level == documented { format!("\n  /** Said at {level}. */\n  ") } else { " ".to_string() };
+            let export = if level == 0 { "export " } else { "" };
+            source.push_str(&format!("{export}interface {name}{extends} {{{comment}p: string;\n}}\n"));
+        }
+        source
+    }
+
+    /// An undocumented redeclaration takes the description of a base up to four levels up, and none beyond: each level
+    /// is a further round of questions to the checker, and the depth is what ends a base chain that never documents it.
+    #[test]
+    fn an_inherited_description_is_taken_from_at_most_four_levels_up() {
+        assert_eq!(description_of_p(&chain_source(1)), "Said at 1.");
+        assert_eq!(description_of_p(&chain_source(4)), "Said at 4.");
+        assert_eq!(description_of_p(&chain_source(5)), "");
+        assert_eq!(description_of_p(&chain_source(6)), "");
+    }
+
+    /// Only an interface's bases are followed: the same undocumented redeclaration in a class gets none from a
+    /// documented member of the mapped base it extends.
+    #[test]
+    fn a_member_of_a_class_inherits_no_description() {
+        let source = "interface Base {\n  /** Said by the base. */\n  p: string;\n}\n\
+                      declare const Mixin: new () => Omit<Base, 'unrelated'>;\n\
+                      export class Derived extends Mixin {\n  declare p: string;\n}\n";
+        assert_eq!(description_of_p(source), "");
+        // The same shape as an interface is described.
+        let source = "interface Base {\n  /** Said by the base. */\n  p: string;\n}\n\
+                      export interface Derived extends Omit<Base, 'unrelated'> {\n  p: string;\n}\n";
+        assert_eq!(description_of_p(source), "Said by the base.");
     }
 
     /// Two conversions on one lane ask about the same prop at once: the declaration's symbol, the description and the
@@ -519,6 +582,31 @@ mod tests {
             // Asked again, it is kept.
             declared(&rpc, &memo, &asked).await.unwrap();
             assert_eq!(rpc.calls().get("getSymbolOfDeclarationForChecker"), Some(&1));
+            rpc.release().await;
+        });
+    }
+
+    /// What a conversion does not ask for is not asked of the checker: a prop asked for its description only sends no
+    /// tags request, and one asked for its tags only sends no description request.
+    #[test]
+    fn a_prop_is_asked_only_for_what_the_conversion_wants() {
+        with_mapped_props(async |rpc, _, properties| {
+            let memo = Memo::default();
+            let wanted = |description, tags| [Asked { property: &properties[0], description, tags }];
+
+            let found = declared(&rpc, &memo, &wanted(false, false)).await.unwrap();
+            assert_eq!((found[0].description.as_str(), found[0].tags.len()), ("", 0));
+            assert_eq!((rpc.calls().get("getDocumentationComment"), rpc.calls().get("getJsDocTags")), (None, None));
+
+            let found = declared(&rpc, &memo, &wanted(true, false)).await.unwrap();
+            assert_eq!((found[0].description.as_str(), found[0].tags.len()), ("The x.", 0));
+            assert_eq!((rpc.calls().get("getDocumentationComment"), rpc.calls().get("getJsDocTags")), (Some(&1), None));
+
+            declared(&rpc, &memo, &wanted(false, true)).await.unwrap();
+            assert_eq!(
+                (rpc.calls().get("getDocumentationComment"), rpc.calls().get("getJsDocTags")),
+                (Some(&1), Some(&1))
+            );
             rpc.release().await;
         });
     }
