@@ -497,6 +497,63 @@ fn a_panic_during_incremental_resolve_degrades_to_a_diagnostic_not_a_crash() {
     );
 }
 
+/// A lazy session resolves a component on request, off the rayon batch the eager path runs it in: a resolution that
+/// panics is the same per-component diagnostic there as in a cold run (sibling of
+/// `a_panic_during_resolve_phase_degrades_to_a_diagnostic_not_a_crash`), and the session answers the rest afterwards.
+#[test]
+fn a_lazy_session_contains_a_panic_resolving_a_component_and_keeps_answering() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(tmp.path().canonicalize().unwrap()).unwrap();
+    let sentinel = super::super::RESOLVE_PANIC_TEST_SENTINEL;
+    let button = root.join("Button.tsx");
+    std::fs::write(&button, "export function Button(props: { label: string }) { return null; }\n").unwrap();
+    std::fs::write(
+        root.join("Other.tsx"),
+        format!("export function {sentinel}(props: {{ label: string }}) {{ return null; }}\n"),
+    )
+    .unwrap();
+    let options =
+        || PipelineOptions { src_dirs: vec![root.clone()], cache_dir: Some(root.join("cache")), ..Default::default() };
+    let panics = |answer: &crate::pipeline::ComponentAnswer| {
+        answer.diagnostics.iter().map(|d| (d.code.clone(), d.message.clone())).collect::<Vec<_>>()
+    };
+    let message = format!("resolve:{sentinel} panicked: simulated resolve-phase panic (test-only sentinel)");
+    let expected = vec![(crate::types::DiagnosticCode::InternalPanic, message)];
+
+    let eager = WatchSession::new(options());
+    drop(eager.initialize());
+    let cold = eager.component(sentinel).unwrap();
+    assert_eq!(panics(&cold), expected, "the eager session's answer is the contract");
+
+    let session = WatchSession::lazy(options());
+    drop(session.initialize());
+    let stub = session.component(sentinel).unwrap();
+    assert_eq!(panics(&stub), expected);
+    assert_eq!(stub.entry, cold.entry);
+    assert_eq!(stub.entry.props.len(), 0);
+
+    // The panic is kept as the answer: asking again does not resolve, and so does not panic, again.
+    let resolutions = session.current.load_full().unwrap().lazy_resolutions();
+    assert_eq!(panics(&session.component(sentinel).unwrap()), expected);
+    assert_eq!(session.current.load_full().unwrap().lazy_resolutions(), resolutions);
+
+    // The neighbours and a batch that holds the panicking key are answered.
+    let batch = session.components(&[sentinel.to_owned(), "Button".to_owned()]);
+    assert_eq!(panics(batch[0].as_ref().unwrap()), expected);
+    let button_answer = batch[1].as_ref().unwrap();
+    assert_eq!(button_answer.entry.props.keys().cloned().collect::<Vec<_>>(), ["label"]);
+    assert_eq!(panics(button_answer), vec![]);
+
+    // And an edit still applies.
+    std::fs::write(&button, "export function Button(props: { label: string; size?: number }) { return null; }\n")
+        .unwrap();
+    let update = session.update_file(&button);
+    assert_eq!(update.updated_keys, ["Button"]);
+    let edited = session.component("Button").unwrap();
+    assert_eq!(edited.entry.props.keys().cloned().collect::<Vec<_>>(), ["label", "size"]);
+    assert_eq!(panics(&session.component(sentinel).unwrap()), expected);
+}
+
 #[test]
 fn update_file_reflects_the_edited_files_new_content_not_its_pre_edit_content() {
     // Found while validating SPEC-PIPELINE-001: ArcSwap::rcu returns the

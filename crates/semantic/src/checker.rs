@@ -1048,17 +1048,16 @@ mod tests {
         (Backend::spawn(1, move || session).unwrap(), closed)
     }
 
-    /// Each discarded answer's method and the snapshot it made.
-    type Discarded = Arc<Mutex<Vec<(String, Option<u64>)>>>;
-
-    /// Stands in for a session whose snapshots take longer than the caller waits; records what it was told to discard.
+    /// Stands in for a session whose snapshots take longer than the caller waits: each request is held until the test
+    /// lets one through (`release`), and every answer discarded is sent as its method and the snapshot it made.
     struct Slow {
-        discarded: Discarded,
+        release: Mutex<std::sync::mpsc::Receiver<()>>,
+        discarded: Mutex<std::sync::mpsc::Sender<(String, Option<u64>)>>,
     }
 
     impl Served for Slow {
         fn handle(&self, method: &str, _params: &[u8]) -> Result<String, Failure> {
-            std::thread::sleep(Duration::from_millis(300));
+            self.release.lock().unwrap().recv().unwrap();
             Ok(match method {
                 "createSnapshot" => r#"{"snapshot":7,"projects":[]}"#.to_string(),
                 _ => r#"{"snapshot":8}"#.to_string(),
@@ -1066,7 +1065,7 @@ mod tests {
         }
 
         fn discard(&self, method: &str, answer: &str) {
-            self.discarded.lock().unwrap().push((method.to_string(), snapshot_made(method, answer)));
+            self.discarded.lock().unwrap().send((method.to_string(), snapshot_made(method, answer))).unwrap();
         }
 
         fn close(&self) {}
@@ -1076,26 +1075,23 @@ mod tests {
     /// made none (any other method) has nothing to release.
     #[test]
     fn a_snapshot_made_after_its_caller_stopped_waiting_is_released() {
+        const WAIT: Duration = Duration::from_millis(200);
         let runtime = runtime();
-        let discarded = Arc::default();
-        let session = Slow { discarded: Arc::clone(&discarded) };
+        let (release, held) = std::sync::mpsc::channel();
+        let (discard, discarded) = std::sync::mpsc::channel();
+        let session = Slow { release: Mutex::new(held), discarded: Mutex::new(discard) };
         let checker = Backend::spawn(1, move || session).unwrap();
         let client = checker.client();
-
-        // The second waits until the first is done (300 ms) and is taken, then stops waiting before its own is.
-        for (method, wait) in [("createSnapshot", 100), ("getTypeOfSymbol", 350)] {
-            let late = runtime.block_on(client.request_raw(method, b"null".to_vec(), Duration::from_millis(wait)));
+        let arrives_after_the_caller_left = |method: &'static str| {
+            let late = runtime.block_on(client.request_raw(method, b"null".to_vec(), WAIT));
             assert!(matches!(late, Err(RequestError::Timeout { .. })), "{late:?}");
-        }
-        let waited = std::time::Instant::now();
-        while discarded.lock().unwrap().len() < 2 && waited.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+            release.send(()).unwrap();
+            discarded.recv_timeout(Duration::from_secs(10)).expect("the answer was never discarded")
+        };
 
-        assert_eq!(
-            *discarded.lock().unwrap(),
-            [("createSnapshot".to_string(), Some(7)), ("getTypeOfSymbol".to_string(), None)]
-        );
+        // The session holds each request until released, so each answer comes after the caller stopped waiting.
+        assert_eq!(arrives_after_the_caller_left("createSnapshot"), ("createSnapshot".to_string(), Some(7)));
+        assert_eq!(arrives_after_the_caller_left("getTypeOfSymbol"), ("getTypeOfSymbol".to_string(), None));
         runtime.block_on(checker.shutdown());
     }
 
