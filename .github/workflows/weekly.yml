@@ -93,7 +93,7 @@ jobs:
           BASELINE_FAILED: ${{ steps.baseline.outcome == 'failure' && '--baseline-failed' || '' }}
         run: >-
           python3 scripts/weekly.py --bin target/release/caliper-docgen --oracle --agent-eval
-          --previous previous/weekly.json $BASELINE_FAILED --out weekly.json --markdown weekly.md --issue issue.md
+          --previous previous/weekly.json ${BASELINE_FAILED:+"$BASELINE_FAILED"} --out weekly.json --markdown weekly.md --issue issue.md
       - if: always()
         run: cat weekly.md >> "$GITHUB_STEP_SUMMARY" || true
       - if: always()
