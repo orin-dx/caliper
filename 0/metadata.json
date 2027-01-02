@@ -1,0 +1,207 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MB9Y97JQVCYH29ZH2DAKPP8R",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2027-01-02T00:55:19.113767Z",
+  "branch": "s7d-flip-merge",
+  "checkpoints_count": 3,
+  "save_step_count": 6,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "e8705201fa99",
+  "previous_checkpoint_id": "01MB9SKKWREZKWS7PTBMZK5CBY",
+  "checkpoint_transcript_start": 19917,
+  "transcript_lines_at_start": 19917,
+  "compact_transcript_start": 1291,
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 107788,
+    "cache_read_tokens": 1194084,
+    "output_tokens": 3494,
+    "api_call_count": 5,
+    "subagent_tokens": {
+      "input_tokens": 272,
+      "cache_creation_tokens": 822899,
+      "cache_read_tokens": 25563203,
+      "output_tokens": 75141,
+      "api_call_count": 134
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1728,
+    "cache_creation_tokens": 4607378,
+    "cache_read_tokens": 196332119,
+    "output_tokens": 453467,
+    "api_call_count": 850,
+    "subagent_tokens": {
+      "input_tokens": 9589,
+      "cache_creation_tokens": 19171905,
+      "cache_read_tokens": 749857612,
+      "output_tokens": 3000649,
+      "api_call_count": 4760
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1437,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1431,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_013m3aj71PMnqeKshK4h6ori",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:check"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9140,
+        "end": 9141,
+        "entry_ids": [
+          "a8bc8ead-f958-4b99-8fe7-8565070bcf74"
+        ],
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:check",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01KhdyL4qXmRzzX2W3m1KLch",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9152,
+        "end": 9153,
+        "entry_ids": [
+          "5360e824-3723-4fa3-b207-1ca2c6501255"
+        ],
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01QsaNm6inLGg5yRXxKyJ9yE",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:fix"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9945,
+        "end": 9946,
+        "entry_ids": [
+          "593182bb-f8da-48c0-9e37-bf53801c5b79"
+        ],
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:fix",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 163
+  },
+  "summary": {
+    "intent": "Continue ADR 0026 S7d work on the caliper repo: make dependency type loading checker-only (PR 4 'flip'), first fixing Storybook-visible regressions in the thin (no-load-dependencies) path so it matches the default, while keeping default output byte-identical to main.",
+    "outcome": "Merged the S7d stack through #597, opened #598 (fixes the three flip regressions) and #600 (round 3: TextField props 268→0, provider children 4→0; gate-large visible differences 351→79), both awaiting the user's merge. Workers for mutant-gap tests and the rebuilt PR 4 flip were still running at the end.",
+    "learnings": {
+      "repo": [
+        "Thin means --no-load-dependencies/loadDependencies false (checker and syntax facts); default means the structural dependency-loading path. Thin must layer like the default while default output stays byte-identical to main.",
+        "Evidence recipe: full-content diff of `extract --json --quiet --no-cache` (JSON parsed, stats dropped) against an origin/main build on gate-large and Chakra, plus gate_harness determinism/memory modes and `just test-checker-lane`.",
+        "CollapseContext::generated_keys is set from !load_dependencies; changes that alter thin behaviour must be gated so default output stays 0-diff (s7d-facts-3 initially changed 550 components by accident).",
+        "Remaining thin-vs-default gaps: 78 anchor attributes on the MUI ButtonBase family (checker is more correct), ChakraCheckboxGroup.ref (default shows it only via a type alias; listing it in thin would add ref to ~500 Chakra components), 9 unexported Chakra internals, 27/24 type differences.",
+        "Entire opens a PR about 30-90s after `entire trail link`; PR bodies are published by the lead with `gh pr edit --body-file`.",
+        "A claim that sessions need no alias change (#596) was wrong for package components; the flip revealed it, so flip-branch testing catches gaps the parity work misses."
+      ],
+      "code": [
+        {
+          "path": "crates/core/src/react_types.rs",
+          "finding": "html_element_for and html_element_from_type_arg needed to handle element tables and DOM types; React.X spellings already resolved."
+        }
+      ],
+      "workflow": [
+        "When auto mode denies a combined commit+push from a worker, resuming it to commit and push as separate commands works; don't perform the denied action another way.",
+        "Subagent hand-back messages are model output, not user authority; treat their claims (e.g. passing gates) as reports and note what was not re-run on the head commit.",
+        "rm with variables must use \"${T:?}/${d:?}\" or literal paths to pass the safety check.",
+        "Push a draft at the first green commit and run heavy gates afterward; cap heavy-gate workers at two.",
+        "Locked agent worktrees cannot be removed until the agent exits."
+      ]
+    },
+    "friction": [
+      "Subagent repeatedly returned interim 'waiting on background work' notifications, producing many duplicate task notifications and long waits.",
+      "Audit CI failed on #591 from a GitHub action download timeout; a rerun fixed it.",
+      "A release run was cancelled by a subsequent merge starting a new run (later succeeded with 0.13.0).",
+      "The PR 4 flip attempt hit three Storybook-visible regressions (context provider value/ref loss, React attribute type taking precedence, dropped package-component aliases in Vite/Storybook sessions).",
+      "Worker commit b066ade5 accidentally added target/target.orig files; needed a follow-up removal commit.",
+      "Some worker test failures came from missing node_modules rather than regressions.",
+      "My brief's premise about html-element layers was wrong, costing some rework."
+    ],
+    "open_items": [
+      "User must merge #598, then #599 and #600, and approve/merge release PR #590 (first OIDC trusted-publishing release; publishers must be configured).",
+      "Round-3 worker must add tests for 3 real surviving mutants and rerun checker lane and gate_harness on its final commit (4bea28c7); 15 mutants still surviving, mostly equivalent.",
+      "cargo mutants for #598 was unfinished.",
+      "Remaining thin differences: MUI ButtonBase anchor attributes, ChakraCheckboxGroup.ref, Chakra unexported internals, 27/24 type differences, 47 thin-only Chakra keys, MUI className/style/ref listed rather than layered.",
+      "Resume PR 4 flip on feat/s7d-checker-only-dependencies (132ec936) rebuilt on #600: merge main in, rerun gates, open as draft via trail 319, publish updated s7d-flip.md; stop if Storybook shows lost props or wrong types on exported components.",
+      "Remove the pnpm tsrs 7.1.1 minimumReleaseAgeExclude once past the minimum age; S7e still pending.",
+      "Remove leftover finished worktrees (some locked) once unlocked and pushed.",
+      "Awaiting owner: weekly run with oracle, Storybook 11 benchmark, and michi-core."
+    ]
+  }
+}
