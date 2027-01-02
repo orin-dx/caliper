@@ -1,5 +1,27 @@
 # caliper-docgen-semantic
 
+## 0.14.0
+
+_2027-01-02 · [compare](https://github.com/orin-dx/caliper/compare/caliper-docgen-semantic@0.13.0...caliper-docgen-semantic@0.14.0)_
+
+### Minor Changes
+
+- Released together with the `caliper` fixed group.
+
+### Patch Changes
+
+- **A prop a package redeclares without a comment now shows the description of the prop it overrides.** This matches what TypeScript shows on hover: MUI's `Popover.onClose` shows `Modal`'s text, and `TextField.children` and the inputs' `aria-describedby` show their base's text. ([#603](https://github.com/orin-dx/caliper/pull/603))
+
+  - A package's callable interface whose call signature caliper cannot read, such as MUI's `StorageManager`, is now shown by its name instead of as an unreadable type.
+  - Only the description is inherited. The prop's own tags, such as `@ignore`, stay as they are.
+  - A prop whose base has no comment either still has none, as in TypeScript (MUI's `TablePaginationActions.ref`).
+- **A prop whose type is too large to show costs far less memory.** The checker now stops reading an object's properties once the type is past the size that is cut anyway, instead of reading all of them first. ([#603](https://github.com/orin-dx/caliper/pull/603))
+
+  - On Chakra UI (`packages/react`), one provider's `value: Partial<ColorSwatchProps>` took about 490 MiB before it was cut. Peak memory falls from about 1,300 to 610 MiB.
+  - The output is unchanged: such a prop is still shown as truncated.
+- Dependency updates
+  - `caliper-docgen-core` → `0.14.0`
+
 ## 0.13.0
 
 _2026-12-31 · [compare](https://github.com/orin-dx/caliper/compare/caliper-docgen-semantic@0.6.0...caliper-docgen-semantic@0.13.0)_

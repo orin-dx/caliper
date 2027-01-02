@@ -1,5 +1,84 @@
 # npm/caliper-docgen-napi
 
+## 0.14.0
+
+_2027-01-02 · [compare](https://github.com/orin-dx/caliper/compare/npm/caliper-docgen-napi@0.13.0...npm/caliper-docgen-napi@0.14.0)_
+
+### Minor Changes
+
+- **caliper no longer loads dependency declarations itself: the built-in TypeScript checker reads the types your props take from packages.** One answer on every surface (CLI, watch, Vite plugin, Storybook addon, napi binding), and sessions no longer grow a dependency layer as stories are opened. ([#603](https://github.com/orin-dx/caliper/pull/603))
+
+  **Breaking:** before, `loadDependencies` (on by default) and `--load-dependencies` made caliper's own pass read the declarations props referenced from installed packages, and `loadDependencies: false` or `--no-load-dependencies` turned that off. Now nothing loads them and both the option and the flags are refused: the CLI exits with "`--load-dependencies` was removed" (code `caliper::removed_flag`), a `docgen.config.ts` or `.json` that sets `loadDependencies` fails to load, and the napi binding, the Vite plugin and the Storybook addon throw "loadDependencies was removed". Props typed by a package keep their types from the checker, as they already did with the checker on.
+
+  **Action:** delete `loadDependencies` from `docgen.config.ts`/`docgen.config.json`, from the Vite plugin's and the Storybook addon's options and from napi calls, and drop `--load-dependencies` and `--no-load-dependencies` from scripts.
+
+  - Why it matters: the output is what the checker says a package's types are, and the on-disk dependency index and the background load after a few stories are gone.
+  - Limits: where the checker does not answer (`--no-checker`, `checker: false`, over its memory or time bound, a form it declines), a prop typed by a package is a named reference or `opaque`, not expanded.
+  - Layers now come from the checker's answer: MUI's `ExtendButtonBase` components show the `button` attributes of its last overload, not the anchor's (`download`, `target`), and components with no props of their own in the structural pass get layers where they used to list every prop.
+  - A union's members in a prop's type are in the checker's order (`null | Element`), not the order the package writes.
+
+  **Rust API:** `PipelineOptions::load_dependencies`, `LazyStats::dependency_files` and `WatchSession::wait_for_dependency_load` are removed; `CollapseContext::of` sets `generated_keys` for every run, and `undecided` for every run but the thin fallback.
+- **Leave components out by name prefix from the CLI, the Node binding, the Vite plugin and the Storybook addon.** `excludePrefixes` used to work only in `docgen.config.ts`; every surface now takes it, so a project can drop `InternalPanel` and `InternalCard` from the output without renaming files. ([#609](https://github.com/orin-dx/caliper/pull/609))
+
+  - **CLI:** `caliper-docgen extract --exclude-prefixes Internal,Private` (or repeat the flag). A flag replaces the config's `excludePrefixes`, as `--extra-builtins` replaces `extraBuiltins`.
+  - **Node binding, Vite plugin and Storybook addon:** pass `excludePrefixes: ['Internal']` beside `exclude`.
+  - Matching is on the component's name, from the start of the name: `Internal` skips `InternalPanel` but not `MyInternalPanel`. `exclude` still skips files by glob.
+  - `check`, `inspect` and `watch` read `excludePrefixes` from the config only; they have no flag.
+  - Nothing is reported for a skipped component: the filter is yours, so it is not a warning.
+- **TOON output (`extract --format toon`, `sessionComponentToon`) now quotes and escapes its tables as the TOON 4.4 spec requires.** A TOON parser reads every cell back as the text Caliper wrote, so an agent or script that decodes the tables gets the right value. ([#605](https://github.com/orin-dx/caliper/pull/605))
+
+  - Why it matters: before, a cell was quoted only when it held a comma, quote or newline. A cell such as `(value: string) => void`, a default of `-1` or `true`, or a path with `[id]` was written bare, and a TOON parser read it as a key, a number or a boolean. A backslash was not escaped.
+  - What changed in the output:
+    - Table headers lose the space before the field list: `props[3]{name,required,...}:`, not `props[3] {name,required,...}:`.
+    - An empty cell is `""`, not nothing: `size,false,string,"",ButtonProps,""`.
+    - A cell is in double quotes when it holds `:`, `,`, `"`, `\`, a bracket or brace, starts with `-` or `#`, or reads as a number, `true`, `false` or `null`: `"(value: string) => void"`, `"[]"`, `"-1"`. Inside the quotes, `"`, `\` and control characters are escaped as in JSON.
+    - The `filePath`, `description` and `discriminant` lines follow the same quoting: `description: "Use it: twice"`.
+  - Limits: the `component:`, `diagnostics` and `stats` lines keep their layout. TOON stays lossy: long unions are still cut and descriptions lose their line breaks.
+
+  **Action:** a script that reads Caliper's TOON with its own parser must accept the header without the space and read `""` and quoted cells; a TOON 4.4 parser needs no change.
+
+### Patch Changes
+
+- **A prop a package redeclares without a comment now shows the description of the prop it overrides.** This matches what TypeScript shows on hover: MUI's `Popover.onClose` shows `Modal`'s text, and `TextField.children` and the inputs' `aria-describedby` show their base's text. ([#603](https://github.com/orin-dx/caliper/pull/603))
+
+  - A package's callable interface whose call signature caliper cannot read, such as MUI's `StorageManager`, is now shown by its name instead of as an unreadable type.
+  - Only the description is inherited. The prop's own tags, such as `@ignore`, stay as they are.
+  - A prop whose base has no comment either still has none, as in TypeScript (MUI's `TablePaginationActions.ref`).
+- **Without dependency loading (now every run), a dependency's large DOM, ARIA and style-system sources collapse into inherited layers again.** Before, the checker's props from such a source were all listed one by one, so one component could list hundreds of props. On gate-large, output without dependency loading (`--thin-fallback` then) went from 517,560 listed props and no layer members to 88,397 props and 429,163 layer members; the default output is 80,928 and 469,897. ([#585](https://github.com/orin-dx/caliper/pull/585))
+
+  - Why it matters: output without dependency loading is close to the default's size again, and a dependency's style props no longer bury the component's own.
+  - A source reached through a mapped type over all of its keys collapses too, so Chakra's `Conditions` becomes a layer instead of hundreds of listed props.
+  - Without dependency loading, a mapped type over a generated key table (`{ [K in keyof Conditions]?: V }` over 130 required selectors of one type) collapses into a layer, under the 200 members a style system needs to collapse. The checker's answer says which sources a props type copies that way (`SemanticComponent::generated`), by the rule the structural pass uses (`generated_keys`).
+  - Without dependency loading, a member of a collapsed source that the component's body reads stays a typed prop, as it does for the sources the structural pass reads, so `Conditions`' `_hover` is listed when the body uses it.
+  - Without dependency loading, a component's React element layer (`div`, `button`) is laid out from the checker's answer: the keys the props type omits, and the `@types/react` attributes it keeps. A component whose props type the structural pass cannot follow (`ComponentProps<typeof X>`) gets the layer it lacked, and one that a library's alias named (`HTMLChakraProps`) gets its omitted keys and the attributes it really holds.
+  - Without dependency loading, a component that is an alias of an imported component (`const HiddenInput = ArkCheckbox.HiddenInput`) or the result of a factory call is listed once the checker gives it props, as a loading run listed it, and left out when the checker gives none. The checker also lists the ones the structural pass reads nothing of (`Span = chakra('span')`, a context alias), which a loading run omitted. The extract command, `watch`, the Vite plugin and the Storybook addon do this; `check` and `inspect` still omit them.
+  - A layer under React's `PropsWithoutRef` (`ComponentPropsWithoutRef<'div'>`, or a library's `HTMLChakraProps<'div'>` over it) is named `ComponentPropsWithoutRef`, as a loading run named it.
+  - Without dependency loading, a collapsed layer of a source in the project (Chakra's own `SystemProperties`) records the keys the `Omit`s on the way to it remove (`asChild`, `variant`), the innermost `Omit`'s first, as a loading run did. A dependency's layer, and a generated key set's, has none.
+  - The keys of an `Omit<Source, keyof Props>` on the way to such a layer leave out the attributes of the component's element (`className`, `onClick`), as the default reads `keyof Props` as the props it lists.
+  - Limits: a layer the checker adds is named as the checker names the type (`DetailedHTMLProps`), not as the source writes it (`React.HTMLAttributes`), its omitted keys are in the checker's order and expand a `keyof`, and a props type that names several elements keeps the structural members.
+
+  **Rust API:** `CollapseContext` no longer has `load_dependencies`: whether a source is a dependency's is read from its file's path, and it gains `generated_keys`. `SemanticComponent` gains `generated`, `omits` (`SourceOmits`) and `react` (`ReactFacts`, `ReactLayerFact`), `LayerFacts` (so `Layering`) carries the props the body reads, `Layering::kept` takes each prop's declarations and the answer's `generated` sources (`KeptProp`), and `COLLAPSE_THRESHOLD`, `LARGE_API_SOURCE` and `generated_keys` are public. `ReactLayerFact` gains `without_ref`, `CollapseContext` gains `undecided`, and `pipeline::keeps_undecided` says whether `extract_with_early_roots` keeps the aliases for the checker: a caller that uses it must merge the checker's answer with a `CollapseContext` of the run.
+- **A prop whose type is too large to show costs far less memory.** The checker now stops reading an object's properties once the type is past the size that is cut anyway, instead of reading all of them first. ([#603](https://github.com/orin-dx/caliper/pull/603))
+
+  - On Chakra UI (`packages/react`), one provider's `value: Partial<ColorSwatchProps>` took about 490 MiB before it was cut. Peak memory falls from about 1,300 to 610 MiB.
+  - The output is unchanged: such a prop is still shown as truncated.
+- **An HTML attribute layer now names the right element for table parts and most other DOM types.** A component whose props are `React.ComponentProps<'table'>`, `TdHTMLAttributes<…>` or `HTMLAttributes<HTMLTableRowElement>` is listed with its `table`, `td` or `tr` attributes, not with `div`'s or with none. ([#595](https://github.com/orin-dx/caliper/pull/595))
+
+  - Covers every element-specific interface of `@types/react` (`TableHTMLAttributes`, `TdHTMLAttributes`, `ThHTMLAttributes`, `ColHTMLAttributes`, `ColgroupHTMLAttributes`, `DialogHTMLAttributes` and the rest) and the DOM types that name one tag (`HTMLTableRowElement`, `HTMLDialogElement`, `HTMLPreElement`, …), written plain or qualified (`React.`, `globalThis.`).
+  - A DOM type that several tags share (`HTMLTableSectionElement` for `thead`, `tbody` and `tfoot`; `HTMLHeadingElement`; `HTMLElement`) still names no element: choosing one would be a guess.
+- **A package component's HTML attributes are shown without dependency loading.** Storybook's controls list the element attributes that the default listed before dependency loading was removed. ([#599](https://github.com/orin-dx/caliper/pull/599))
+
+  - MUI's transitions (`Collapse`, `Fade`, `Grow`, `Slide`, `Zoom`), `Pagination`, `TableCell` and `Autocomplete`, a component whose props type is a union of a package's types, and Chakra's `Heading`, `Mark` and `DatePicker.TableBody`/`TableHead` no longer lose their whole attribute layer.
+  - `ref` is listed for MUI's `ButtonBase` family, `AlertTitle`, `Popper` and `TabScrollButton`.
+  - MUI's `TextField`, whose props type omits a key from a union of a package's types, shows its HTML attributes.
+  - A context provider lists its `children`.
+- **Without dependency loading, props a package's component really takes are not lost or retyped as React's.** Storybook's controls and the prop table show what the default showed for them before dependency loading was removed. ([#598](https://github.com/orin-dx/caliper/pull/598))
+
+  - A context provider (`ComponentProps<typeof IconPropsProvider>`) lists its required `value`, typed as the context's value.
+  - A prop a package declares over a React attribute (MUI `TextareaAutosize`'s `ref`, a library's own `onClick` or `className`) is listed with the package's type, not left in React's element layer with React's type.
+  - The Vite plugin, `watch` and the Storybook addon list a package component's aliases (`const { Item } = Menu`, `const Fast = Memoed`) with the props the checker gives them, as `extract` does. An alias named like a component the project declares (`export const Alert = InternalAlert`) is that component and is not listed twice.
+  - Limits: a session lists an alias before the checker answers for it, so one the checker finds no props for stays listed with none, where `extract` leaves it out.
+
 ## 0.13.0
 
 _2026-12-31 · [compare](https://github.com/orin-dx/caliper/compare/npm/caliper-docgen-napi@0.12.0...npm/caliper-docgen-napi@0.13.0)_

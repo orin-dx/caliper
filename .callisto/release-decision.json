@@ -3,7 +3,7 @@
   "entries": [
     {
       "package": "cargo/caliper-docgen",
-      "targetVersion": "0.13.0",
+      "targetVersion": "0.14.0",
       "reasons": [
         {
           "kind": "changeset"
@@ -12,7 +12,7 @@
     },
     {
       "package": "cargo/caliper-docgen-core",
-      "targetVersion": "0.13.0",
+      "targetVersion": "0.14.0",
       "reasons": [
         {
           "kind": "changeset"
@@ -21,7 +21,7 @@
     },
     {
       "package": "cargo/caliper-docgen-napi",
-      "targetVersion": "0.13.0",
+      "targetVersion": "0.14.0",
       "reasons": [
         {
           "kind": "changeset"
@@ -30,16 +30,7 @@
     },
     {
       "package": "cargo/caliper-docgen-semantic",
-      "targetVersion": "0.13.0",
-      "reasons": [
-        {
-          "kind": "changeset"
-        }
-      ]
-    },
-    {
-      "package": "npm/caliper-docgen",
-      "targetVersion": "0.13.0",
+      "targetVersion": "0.14.0",
       "reasons": [
         {
           "kind": "fixedGroup",
@@ -48,8 +39,17 @@
       ]
     },
     {
+      "package": "npm/caliper-docgen",
+      "targetVersion": "0.14.0",
+      "reasons": [
+        {
+          "kind": "changeset"
+        }
+      ]
+    },
+    {
       "package": "npm/caliper-docgen-napi",
-      "targetVersion": "0.13.0",
+      "targetVersion": "0.14.0",
       "reasons": [
         {
           "kind": "changeset"
@@ -58,17 +58,16 @@
     },
     {
       "package": "npm/caliper-docgen-storybook",
-      "targetVersion": "0.13.0",
+      "targetVersion": "0.14.0",
       "reasons": [
         {
-          "kind": "fixedGroup",
-          "groupId": "caliper"
+          "kind": "changeset"
         }
       ]
     },
     {
       "package": "npm/caliper-docgen-vite-plugin",
-      "targetVersion": "0.13.0",
+      "targetVersion": "0.14.0",
       "reasons": [
         {
           "kind": "changeset"
@@ -77,15 +76,17 @@
     }
   ],
   "consumedChangesets": [
-    ".changeset/bound-kept-checker-answers.md",
-    ".changeset/checker-answers-follow-the-revision.md",
-    ".changeset/input-safety-caps.md",
-    ".changeset/one-version-for-every-package.md",
-    ".changeset/session-checker-diagnostics.md",
-    ".changeset/storybook-11-0-8.md",
-    ".changeset/thin-structural-fallback.md",
-    ".changeset/tsrs-7-1-1.md",
-    ".changeset/vite-and-watch-ask-the-checker.md"
+    ".changeset/checker-answers-union-and-generic-props.md",
+    ".changeset/checker-inherited-descriptions.md",
+    ".changeset/checker-layers-without-dependency-loading.md",
+    ".changeset/checker-stops-at-size-budget.md",
+    ".changeset/dependency-loading-removed.md",
+    ".changeset/expose-exclude-prefixes.md",
+    ".changeset/html-element-table-and-dom-types.md",
+    ".changeset/small-parse-stack-warning.md",
+    ".changeset/thin-element-attributes.md",
+    ".changeset/thin-package-props-and-aliases.md",
+    ".changeset/toon-spec-quoting.md"
   ],
-  "digest": "630f74d7a9e0fad4db72641de16acc59e6e7c32b424c8130a30460ba5ece47ad"
+  "digest": "5b72f4df7dc9bec965f483f4c8367218d6853371ed0164bf92b1d703e4678958"
 }
