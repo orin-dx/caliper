@@ -1110,9 +1110,9 @@ fn a_run_that_loads_no_dependency_shows_the_attributes_a_loading_run_shows() {
 /// A run that loads no dependency shows a package prop as a loading run does where the checker's answer alone would
 /// differ. An undocumented redeclaration of an inherited prop takes the base's description, as TypeScript's
 /// `getDocumentationComment` does (MUI's `Popover.onClose` over `ModalProps`, and `TextField.children`, whose only JSDoc
-/// is `@ignore`); one whose base has no JSDoc for it has none (`TablePaginationActions.ref`). An alias reached through
-/// an indexed access keeps its name (`GlobalStyles.styles`), and an interface with only a call signature is named
-/// (`ThemeProvider.storageManager`).
+/// is `@ignore`); one whose base has no JSDoc for it has none (`TablePaginationActions.ref`). A package's interface with
+/// only a call signature is named (`ThemeProvider.storageManager`), and an alias reached through an indexed access is the
+/// union it stands for, as every union is (`GlobalStyles.styles`).
 #[test]
 fn a_run_that_loads_no_dependency_shows_a_packages_inherited_descriptions_and_named_types() {
     let package = "import type * as React from 'react';\n\
