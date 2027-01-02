@@ -110,6 +110,13 @@ fn resolve_named_uncycled(
         None => (name, false),
     };
 
+    if ctx.thin_at(consuming_file) && super::thin::is_open(args, state) {
+        let args = args
+            .iter()
+            .map(|arg| super::collected::resolve_collected_type(arg, consuming_file, ctx, state, depth + 1))
+            .collect();
+        return PropType::Named { name: unmarked(name).into(), args };
+    }
     if ctx.thin_at(consuming_file)
         && let Some(form) = super::thin::reference_form(name, args, consuming_file, !as_declaration, ctx, state)
     {

@@ -158,7 +158,8 @@ fn each_form_outside_the_subset_is_opaque_and_names_it() {
         let degraded = &thin.components["Forms"].props[*prop].degraded_by;
         assert_eq!(degraded, &["needsChecker"], "Forms.{prop}");
     }
-    assert_eq!(type_of(&thin, "List", "item"), needs_checker("T", "typeParameter"));
+    // A type parameter in scope is its name, as TypeScript spells it while it is open (the checker answers the rest).
+    assert_eq!(type_of(&thin, "List", "item"), json!({ "kind": "named", "name": "T", "args": [] }));
     // A generic call signature is as generic as a generic function type.
     assert_eq!(type_of(&thin, "Forms", "k")["reason"], json!({ "type": "needsChecker", "form": "generic" }));
     // An enum declared in a function, as an interface or alias there is.

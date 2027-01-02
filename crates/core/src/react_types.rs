@@ -1084,5 +1084,22 @@ mod tests {
         assert!(!checker_prop_kept(curated, "onClick", true, &visible));
         let wanted = react_props_wanted_for(curated, &entry).expect("curated names what it wants");
         assert!(wanted.contains("title") && wanted.contains("variant") && !wanted.contains("onClick"));
+        // A name use puts forward is a row unless a structural layer already holds it, which relevance placed.
+        let layer = crate::types::output::InheritedLayer {
+            type_name: "HTMLAttributes".to_owned(),
+            file_name: "/p/node_modules/@types/react/index.d.ts".to_owned(),
+            omitted: vec![],
+            html_element: Some("div".to_owned()),
+            total_props: 1,
+            members: vec!["onClick".to_owned()],
+            used: vec![],
+        };
+        let placement = crate::relevance::Placement::reading(&["children", "onClick"]);
+        let read = crate::types::ComponentEntry {
+            inheritance: vec![layer],
+            relevance: Some(std::sync::Arc::new(placement)),
+            ..entry
+        };
+        assert_eq!(visible_rows(&read).into_iter().collect::<Vec<_>>(), ["children", "title", "variant"]);
     }
 }

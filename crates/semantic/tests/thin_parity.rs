@@ -42,6 +42,39 @@ export const Box = forwardRef<HTMLDivElement, BoxProps>(function Box(props, ref)
 
 const SPAN: &str = "import { box } from './factory';\nexport const Span = box('span');\n";
 
+const FOR: &str = r#"
+import type { ReactNode } from 'react';
+export interface ForProps<T> {
+  each: T[];
+  children: (item: Exclude<T, undefined>) => ReactNode;
+}
+export function For<T extends string | undefined>(props: ForProps<T>) {
+  return null;
+}
+"#;
+
+const PANEL: &str = r#"
+const AXES = ['s', 'n', 'e'] as const;
+export interface PanelProps {
+  axes?: (typeof AXES)[number][];
+}
+export function Panel(props: PanelProps) {
+  return null;
+}
+"#;
+
+/// `IconBox` never reads `children`, but most of its call sites pass it.
+const ICON_BOX: &str = r#"
+import { forwardRef } from 'react';
+import type { BoxProps } from './Box';
+export const IconBox = forwardRef<HTMLDivElement, BoxProps>(function IconBox(props, ref) {
+  return <div ref={ref} {...props} />;
+});
+export function Uses() {
+  return <><IconBox>a</IconBox><IconBox>b</IconBox><IconBox>c</IconBox></>;
+}
+"#;
+
 /// The same factory in an installed package, which no structural pass reads (Chakra as a dependency, gate-large).
 const DEP_SPAN: &str = "import { box } from 'dsys';\nexport const DepSpan = box('span');\n";
 
@@ -63,6 +96,9 @@ fn output() -> &'static ExtractionOutput {
             ("node_modules/dsys/package.json", r#"{"name":"dsys","version":"1.0.0","types":"index.d.ts"}"#),
             ("node_modules/dsys/index.d.ts", package_index.as_str()),
             ("src/DepSpan.tsx", DEP_SPAN),
+            ("src/For.tsx", FOR),
+            ("src/Panel.tsx", PANEL),
+            ("src/IconBox.tsx", ICON_BOX),
             ("src/system.ts", system.as_str()),
             ("src/factory.ts", FACTORY),
             ("src/Box.tsx", BOX),
@@ -94,7 +130,7 @@ fn layers(key: &str) -> Vec<(String, Option<String>)> {
 /// as it was with the full resolver (Chakra's `Span`, `Presence`, `CheckboxGroup`, … were dropped).
 #[test]
 fn a_factory_result_the_thin_fallback_declines_is_published_with_the_checkers_props() {
-    assert_eq!(output().components.keys().collect::<Vec<_>>(), ["Box", "DepSpan", "Span"]);
+    assert_eq!(output().components.keys().collect::<Vec<_>>(), ["Box", "DepSpan", "For", "IconBox", "Panel", "Span"]);
     assert_eq!(
         layers("Span"),
         [("ComponentPropsWithoutRef".to_string(), Some("span".to_string())), ("SystemProperties".to_string(), None)]
@@ -120,4 +156,46 @@ fn a_react_attribute_the_body_reads_is_listed_when_only_the_checker_reads_its_la
     assert_eq!(entry.props.keys().collect::<Vec<_>>(), ["children", "className", "ref", "tone"]);
     let element = &entry.inheritance[0];
     assert!(!element.members.iter().any(|name| name == "children" || name == "className"), "{:?}", element.members);
+}
+
+fn type_of(key: &str, prop: &str) -> serde_json::Value {
+    let entry = output().components.get(key).unwrap_or_else(|| panic!("no component {key}"));
+    let prop = entry.props.get(prop).unwrap_or_else(|| panic!("no prop {key}.{prop}"));
+    serde_json::to_value(&prop.prop_type).unwrap()
+}
+
+/// A reference open in a generic component's own type parameter stays the named type TypeScript spells, where the
+/// checker defers it (Chakra's `For.children`, `RecipePropsProvider.value`), read through the props interface
+/// instantiated at the component's own parameter.
+#[test]
+fn a_reference_open_in_the_components_type_parameter_stays_named() {
+    let t = serde_json::json!({ "kind": "named", "name": "T", "args": [] });
+    let expected = serde_json::json!({
+        "kind": "function",
+        "typeParams": [],
+        "params": [{ "name": "item", "type": { "kind": "named", "name": "Exclude", "args": [t, { "kind": "undefined" }] } }],
+        "returnType": { "kind": "named", "name": "ReactNode", "args": [] },
+    });
+    assert_eq!(type_of("For", "children"), expected);
+}
+
+/// An element of a project's `as const` array keeps the order the source writes (Chakra's
+/// `FloatingPanelResizeTriggers.axes`).
+#[test]
+fn an_element_of_a_const_array_keeps_the_written_order() {
+    let literal = |value: &str| serde_json::json!({ "kind": "stringLiteral", "value": value });
+    let union = serde_json::json!({ "kind": "union", "members": [literal("s"), literal("n"), literal("e")] });
+    let axes = type_of("Panel", "axes");
+    assert_eq!(axes["element"], union, "{axes}");
+}
+
+/// A React attribute most call sites pass is listed where only the checker reads its element layer (Chakra's
+/// `IconButton.children`, `DatePickerTable.children`).
+#[test]
+fn a_react_attribute_most_call_sites_pass_is_listed_when_only_the_checker_reads_its_layer() {
+    assert!(
+        output().components["IconBox"].props.contains_key("children"),
+        "{:?}",
+        output().components["IconBox"].props.keys()
+    );
 }

@@ -34,6 +34,7 @@ pub fn resolve_collected_type(
     }
     if ctx.thin_at(consuming_file)
         && let Some(form) = super::thin::form_of(ct)
+        && !super::thin::reads_const_array_element(ct, consuming_file, ctx, state)
     {
         return super::thin::decline(form, ct.to_raw_string(), consuming_file, state);
     }

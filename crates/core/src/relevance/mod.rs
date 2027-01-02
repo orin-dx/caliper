@@ -99,7 +99,7 @@ fn place(
     } else {
         Vec::new()
     };
-    let reads = inputs.body.as_ref().map(|body| body.reads.iter().cloned().collect()).unwrap_or_default();
+    let reads = put_forward(inputs.body.as_ref(), call_sites);
     entry.relevance = Some(std::sync::Arc::new(Placement { left, used, narrows, reads }));
     narrow_with(entry, attributes, false);
 }
@@ -204,9 +204,9 @@ pub struct Placement {
     /// Whether the listing follows the decision ([`Inputs::narrows`]); off in the expanded view and for a `Pick` whose
     /// keys are not proven.
     narrows: bool,
-    /// The props the component's body reads, destructures or passes by name ([`Body::reads`]): what a collapsed source
-    /// the checker alone read keeps typed, as the structural resolver keeps its collapsed source's members the body
-    /// reads ([`Placement::reads`]).
+    /// The props evidence of use puts forward ([`put_forward`]): read, destructured or passed by name in the body,
+    /// forwarded by a spread, or passed at enough call sites. What a source the checker alone read keeps typed, as
+    /// [`decide`] lists the structural answer's members ([`Placement::reads`]).
     reads: BTreeSet<String>,
 }
 
@@ -217,7 +217,7 @@ impl Placement {
         Self { reads: names.iter().map(|name| (*name).to_owned()).collect(), ..Self::default() }
     }
 
-    /// The names of the props the component's body reads, in name order.
+    /// The names of the props evidence of use puts forward, in name order.
     pub(crate) fn reads(&self) -> impl Iterator<Item = &str> {
         self.reads.iter().map(String::as_str)
     }
@@ -531,6 +531,22 @@ pub(crate) fn decide(evidence: &Evidence<'_>) -> Shown {
     ordered_rows.sort_by_key(|(plain, _)| *plain);
     shown.rows = ordered_rows.into_iter().map(|(_, name)| name).collect();
     shown
+}
+
+/// The names evidence of use puts forward whatever source declares them, as [`decide`] lists a member: read or passed by
+/// name in the body, forwarded by a spread, or passed at enough of the call sites.
+fn put_forward(body: Option<&Body>, call_sites: &CallSites) -> BTreeSet<String> {
+    let mut named: BTreeSet<String> = call_sites
+        .passed
+        .iter()
+        .filter(|(_, count)| call_sites.at_floor(*count))
+        .map(|(name, _)| name.clone())
+        .collect();
+    if let Some(body) = body {
+        named.extend(body.reads.iter().cloned());
+        named.extend(body.forwarded().into_iter().map(str::to_owned));
+    }
+    named
 }
 
 /// Whether [`decide`] lists `member` from what its declaration and the props type say alone (rule 1): declared by the

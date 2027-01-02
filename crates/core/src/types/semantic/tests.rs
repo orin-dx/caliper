@@ -1547,3 +1547,39 @@ fn the_keys_of_an_omit_over_the_props_type_leave_out_the_names_the_elements_laye
     assert_eq!(run(&["className", "id"], &["className", "id"]), vec![Vec::<String>::new()]);
     assert_eq!(run(&["className", "asChild"], &[]), vec![list(&["className", "asChild"])]);
 }
+
+#[test]
+fn a_request_that_failed_or_found_no_backend_is_degraded() {
+    assert!(SemanticOutcome::request_failed("timed out").is_degraded());
+    assert!(SemanticOutcome::unavailable("no tsc").is_degraded());
+    assert!(!SemanticOutcome::default().is_degraded());
+}
+
+#[test]
+fn a_session_merge_says_whether_a_structural_opaque_prop_is_left_over() {
+    let policy = MergePolicy::session(crate::types::options::HtmlAttributeMode::Full);
+    let run = |answered: &[&str]| {
+        let mut out = output();
+        let entry = out.components.get_mut("Button").unwrap();
+        let mut opaque = (*entry.props["label"]).clone();
+        opaque.prop_type = unresolved_type("Missing");
+        entry.props.insert("label".to_string(), Arc::new(opaque));
+        let answer = button(answered.iter().map(|name| semantic_prop(name, "", false)).collect());
+        let facts = (None, ResolverFacts::Used);
+        merge_answer(entry, &answer, policy, CollapseContext::OFF, facts, &mut MergeScratch::default()).structural_left
+    };
+    assert!(run(&["size"]), "the checker left the opaque `label` to the structural answer");
+    assert!(!run(&["label", "size"]), "the checker answered `label`");
+}
+
+#[test]
+fn an_added_element_layer_goes_after_the_structural_layers_and_before_the_answers_project_layers() {
+    let project =
+        |type_name: &str| InheritedLayer { file_name: "/p/src/system.ts".to_string(), ..dom_layer(type_name, &["a"]) };
+    let mut entry = output().components["Button"].clone();
+    entry.inheritance = vec![project("Structural"), project("Added")];
+    let react = ReactFacts { layers: vec![react_fact(&[])], names: vec!["id".to_string()] };
+    react_layers(&mut entry, &react, 1);
+    let order: Vec<&str> = entry.inheritance.iter().map(|layer| layer.type_name.as_str()).collect();
+    assert_eq!(order, ["Structural", "DetailedHTMLProps", "Added"]);
+}

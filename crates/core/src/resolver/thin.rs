@@ -59,6 +59,22 @@ pub(super) fn form_of(ct: &CollectedType) -> Option<CheckerForm> {
     }
 }
 
+/// Whether `ct` is `(typeof X)[number]` over a project's `const X = [...] as const`, which the thin fallback reads as the
+/// union of the array's values in the order the source writes them (the checker's order is its own).
+pub(super) fn reads_const_array_element(
+    ct: &CollectedType,
+    file: &Utf8Path,
+    ctx: &ResolutionContext,
+    state: &ResolveState,
+) -> bool {
+    let CollectedType::IndexedAccess { obj, key } = ct else { return false };
+    let (CollectedType::TypeOf(name), CollectedType::Number) = (&**obj, &**key) else {
+        return false;
+    };
+    super::primitives::const_array_values(name, file, state.current_scope(), ctx)
+        .is_some_and(|(_, declared, _)| !crate::types::options::in_node_modules(declared.as_str()))
+}
+
 /// The form the reference `name<args>` in `file` is when the thin fallback declines it, `None` when it reads it: a
 /// React terminal (by its binding, as the full resolver recognizes it, whose arguments hold no declined form), a global
 /// (TypeScript's lib types), or a module-level, non-generic declaration of the project. `shadowed` is whether a type
@@ -72,8 +88,9 @@ pub(super) fn reference_form(
     state: &mut ResolveState,
 ) -> Option<CheckerForm> {
     let bare = name.strip_prefix("React.").unwrap_or(name);
+    // A type parameter in scope is read as its name, as TypeScript spells it while it is open.
     if shadowed && args.is_empty() && state.has_type_param(name) {
-        return Some(CheckerForm::TypeParameter);
+        return None;
     }
     if is_react_terminal(name, bare, file, ctx, state) {
         return args.iter().find_map(|arg| form_of(unwrap_at_file(arg)));
@@ -93,11 +110,15 @@ pub(super) fn reference_form(
                     | CollectedTypeAlias::Partial { .. }
                     | CollectedTypeAlias::Required { .. }
             );
-            declined_declaration(dependency, generic || !args.is_empty(), local, utility)
+            let params = ctx.named_types.lookup_type_alias_params(&declared_file, &matched_key);
+            let instantiated = (generic || !args.is_empty()) && !is_identity(params, args, state);
+            declined_declaration(dependency, instantiated, local, utility)
         }
         Some(Declared::Interface(iface)) => {
-            let generic = ctx.named_types.lookup_interface_type_params_for(iface).is_some_and(|p| !p.is_empty());
-            declined_declaration(dependency, generic || !args.is_empty(), !iface.scope.is_module(), false)
+            let params = ctx.named_types.lookup_interface_type_params_for(iface);
+            let generic = params.is_some_and(|p| !p.is_empty());
+            let instantiated = (generic || !args.is_empty()) && !is_identity(params, args, state);
+            declined_declaration(dependency, instantiated, !iface.scope.is_module(), false)
         }
         // Not an interface or alias: an enum or class declared in a function; else bound to a package the run loads
         // nothing of (its declaration, or a library shortcut, is the checker's), one of TypeScript's utilities, or a
@@ -116,6 +137,25 @@ pub(super) fn reference_form(
             NameBinding::Imported(_) | NameBinding::Local | NameBinding::Unbound => None,
         },
     }
+}
+
+/// Whether `args` instantiate a declaration with `params` at its own parameters, each a type parameter in scope of the
+/// same name (`function For<T>(props: ForProps<T>)`): reading it substitutes nothing, so the thin fallback reads it.
+fn is_identity(params: Option<&Vec<TypeName>>, args: &[CollectedType], state: &mut ResolveState) -> bool {
+    let Some(params) = params else { return false };
+    params.len() == args.len()
+        && params.iter().zip(args).all(|(param, arg)| {
+            matches!(unwrap_at_file(arg), CollectedType::Named { name, args } if args.is_empty()
+                && name.as_str() == param.as_str() && state.has_type_param(name))
+        })
+}
+
+/// Whether `args` name a type parameter in scope (`Exclude<T, undefined>`, `RecipeProps<T>`): the reference is open
+/// until the parameter is known, so the thin fallback spells it as written instead of declining it.
+pub(super) fn is_open(args: &[CollectedType], state: &mut ResolveState) -> bool {
+    args.iter().any(|arg| {
+        matches!(unwrap_at_file(arg), CollectedType::Named { name, args } if args.is_empty() && state.has_type_param(name))
+    })
 }
 
 /// Whether the import binding `name` in `file` leads into the project: a relative path, a tsconfig `paths` alias or a
