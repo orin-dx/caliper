@@ -226,6 +226,7 @@ describe('preset', () => {
     expect(ours?.options).toEqual({
       srcDirs: ['lib'],
       exclude: undefined,
+      excludePrefixes: undefined,
       tsconfigPath: undefined,
       skipHtmlProps: undefined,
       htmlAttributes: undefined,
@@ -248,6 +249,7 @@ describe('preset', () => {
     const options = {
       srcDirs: ['lib'],
       exclude: ['x'],
+      excludePrefixes: ['Internal'],
       tsconfigPath: 'tsconfig.json',
       skipHtmlProps: true,
       htmlAttributes: 'curated',

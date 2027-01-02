@@ -200,6 +200,7 @@ fn build_options_maps_extra_builtins_cli_flag() {
         html_attributes: None,
         config: ConfigSource::Auto,
         extra_builtins: &extra_builtins,
+        exclude_prefixes: &[],
         collapse_inherited_props: None,
     })
     .expect("build_options should succeed with no config file");
@@ -235,12 +236,43 @@ export default {
         html_attributes: None,
         config: ConfigSource::Path(config_path.to_str().unwrap()),
         extra_builtins: &extra_builtins,
+        exclude_prefixes: &[],
         collapse_inherited_props: None,
     })
     .expect("build_options should succeed");
 
     let names: Vec<String> = opts.extra_builtins.iter().map(|s| s.to_string()).collect();
     assert_eq!(names, vec!["FromCli".to_string()]);
+}
+
+#[test]
+fn build_options_maps_the_exclude_prefixes_cli_flag() {
+    let prefixes = vec!["Internal".to_string(), "Private".to_string()];
+    let opts = build_options(BuildOptionsArgs { exclude_prefixes: &prefixes, ..no_flags() })
+        .expect("build_options should succeed with no config file");
+    assert_eq!(opts.exclude_prefixes, vec!["Internal".to_owned(), "Private".to_owned()]);
+    assert_eq!(opts.exclude_patterns, PipelineOptions::default().exclude_patterns, "the patterns are untouched");
+
+    let none = build_options(no_flags()).expect("options");
+    assert_eq!(none.exclude_prefixes, Vec::<String>::new(), "no flag leaves the default");
+}
+
+#[test]
+fn build_options_exclude_prefixes_cli_flag_overrides_config_file() {
+    // The flag replaces the config's list, as `--extra-builtins` does, rather than merging with it. A JSON config keeps
+    // the test off node.
+    let tmp = tempfile::TempDir::new().unwrap();
+    let config_path = tmp.path().join("docgen.config.json");
+    std::fs::write(&config_path, r#"{ "excludePrefixes": ["FromConfig"] }"#).unwrap();
+    let config = ConfigSource::Path(config_path.to_str().unwrap());
+
+    let from_config = build_options(BuildOptionsArgs { config, ..no_flags() }).expect("build_options should succeed");
+    assert_eq!(from_config.exclude_prefixes, vec!["FromConfig".to_owned()], "no flag keeps the config's list");
+
+    let prefixes = vec!["FromCli".to_string()];
+    let opts = build_options(BuildOptionsArgs { config, exclude_prefixes: &prefixes, ..no_flags() })
+        .expect("build_options should succeed");
+    assert_eq!(opts.exclude_prefixes, vec!["FromCli".to_owned()]);
 }
 
 // ── SPEC-CLI-001a AC-018: a --config load failure returns Err from
@@ -258,6 +290,7 @@ fn build_options_propagates_a_config_load_failure_as_err() {
         html_attributes: None,
         config: ConfigSource::Path("/nonexistent-parent-dir-xyz/docgen.config.ts"),
         extra_builtins: &[],
+        exclude_prefixes: &[],
         collapse_inherited_props: None,
     });
     assert!(result.is_err(), "expected build_options to return Err for a failing --config path");
@@ -318,6 +351,7 @@ fn no_flags<'a>() -> BuildOptionsArgs<'a> {
         html_attributes: None,
         config: ConfigSource::Auto,
         extra_builtins: &[],
+        exclude_prefixes: &[],
         collapse_inherited_props: None,
     }
 }
@@ -331,6 +365,7 @@ fn build_options_applies_cli_flags_over_the_defaults() {
         cache_dir: Some("cache"),
         html_attributes: Some("full"),
         extra_builtins: &extra_builtins,
+        exclude_prefixes: &[],
         ..no_flags()
     })
     .unwrap();
@@ -795,6 +830,22 @@ fn symlinked_docgen_config_json_always_parses_as_json_and_never_executes_in_node
     let opts = try_load_config(&json_link).expect("valid JSON behind a .json symlink loads").expect("Some");
     assert_eq!(opts.src_dirs, vec![canonical_dir(&tmp).join("from-shared")]);
     assert!(!opts.checker);
+}
+
+#[test]
+fn exclude_prefixes_flag_takes_a_comma_list_or_repeats() {
+    use clap::Parser;
+
+    let parse = |argv: &[&str]| {
+        let argv = [&["caliper-docgen", "extract"][..], argv].concat();
+        match crate::Cli::try_parse_from(argv).unwrap().command {
+            crate::Command::Extract(args) => args.exclude_prefixes,
+            _ => panic!("not extract"),
+        }
+    };
+    assert_eq!(parse(&[]), Vec::<String>::new());
+    assert_eq!(parse(&["--exclude-prefixes", "Internal,Private"]), ["Internal", "Private"]);
+    assert_eq!(parse(&["--exclude-prefixes", "Internal", "--exclude-prefixes", "Private"]), ["Internal", "Private"]);
 }
 
 #[test]

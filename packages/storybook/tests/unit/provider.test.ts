@@ -404,6 +404,18 @@ describe('createDocgenProvider', () => {
     expect(seen[1]).toMatchObject({ collapseInheritedProps: 'none', htmlAttributes: 'full' })
   })
 
+  it('passes excludePrefixes from the addon options to the binding session', async () => {
+    const seen: unknown[] = []
+    const fake = binding()
+    const init = fake.initializeSessionIndex
+    fake.initializeSessionIndex = async (id: number, options: unknown) => {
+      seen.push(options)
+      return init(id, options as never)
+    }
+    await request(fake, story('Button'), { excludePrefixes: ['Internal'] })
+    expect(seen[0]).toMatchObject({ excludePrefixes: ['Internal'] })
+  })
+
   it('warns once, at a level Storybook shows, when the session cannot start, and starts again on the next request', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {})
     const fake = binding()

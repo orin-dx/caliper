@@ -75,6 +75,7 @@ Sync functions: `createSession`, `sessionDocgenInfo`, `sessionComponentAnswers`,
 | --- | --- | --- |
 | `srcDirs` | (required) | Source directories to scan. |
 | `exclude` | `[]` | Extra gitignore-style glob patterns to exclude, relative to each source directory. |
+| `excludePrefixes` | `[]` | Leave out components whose name starts with any of these prefixes: `['Internal']` skips `InternalPanel` and `InternalCard`. `exclude` skips files; this skips components by name. |
 | `htmlAttributes` | `'full'` | `'full'`, `'curated'`, or `'none'` for inherited `@types/react` HTML attributes. |
 | `tsconfigPath` | nearest `tsconfig.json` | Explicit tsconfig for module resolution. |
 | `extraBuiltins` | `[]` | Additional type names treated as recognized builtins. |

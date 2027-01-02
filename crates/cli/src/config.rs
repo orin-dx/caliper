@@ -313,6 +313,8 @@ pub struct BuildOptionsArgs<'a> {
     pub html_attributes: Option<&'a str>,
     pub config: ConfigSource<'a>,
     pub extra_builtins: &'a [String],
+    /// `--exclude-prefixes`; absent leaves the config's choice.
+    pub exclude_prefixes: &'a [String],
     /// `--collapse-inherited-props`; absent leaves the config's choice.
     pub collapse_inherited_props: Option<CollapseInheritedProps>,
 }
@@ -347,6 +349,9 @@ pub fn build_options(args: BuildOptionsArgs) -> Result<PipelineOptions> {
     }
     if !args.extra_builtins.is_empty() {
         opts.extra_builtins = args.extra_builtins.iter().map(Into::into).collect();
+    }
+    if !args.exclude_prefixes.is_empty() {
+        opts.exclude_prefixes = args.exclude_prefixes.to_vec();
     }
     if let Some(mode) = args.collapse_inherited_props {
         opts.collapse_inherited_props = mode;

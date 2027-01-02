@@ -46,16 +46,20 @@ Options:
   -v, --verbose...
           Verbose output (repeat for more: -v, -vv)
 
-      --include-unexported
-          Keep components their module doesn't export in `--format rdt`, which
-          omits them by default as react-docgen-typescript does. Canonical
-          output always keeps them, marked `exported: false`
+      --exclude-prefixes <EXCLUDE_PREFIXES>
+          Leave out components whose name starts with any of these prefixes
+          (comma-separated), over the config's `excludePrefixes`
 
   -q, --quiet
           Suppress all non-error output
 
       --config <CONFIG>
           Path to docgen.config.ts or docgen.config.json
+
+      --include-unexported
+          Keep components their module doesn't export in `--format rdt`, which
+          omits them by default as react-docgen-typescript does. Canonical
+          output always keeps them, marked `exported: false`
 
   -j, --json
           Machine-readable JSON output: the canonical schema, compact, always to

@@ -1352,6 +1352,22 @@ describe('caliperDocgen', () => {
     })
   })
 
+  describe('excludePrefixes options forwarding', () => {
+    it('forwards excludePrefixes to the NAPI call as given', () => {
+      const p = caliperDocgen({ srcDirs: ['src'], excludePrefixes: ['Internal', 'Private'] })
+      ;(p.configResolved as Function)({ root: '/project' })
+      expect(napi.createSession).toHaveBeenLastCalledWith(
+        expect.objectContaining({ excludePrefixes: ['Internal', 'Private'] }),
+      )
+    })
+
+    it('leaves excludePrefixes unset when not passed', () => {
+      const p = caliperDocgen({ srcDirs: ['src'] })
+      ;(p.configResolved as Function)({ root: '/project' })
+      expect(napi.createSession).toHaveBeenLastCalledWith(expect.objectContaining({ excludePrefixes: undefined }))
+    })
+  })
+
   // ── Windows paths ──────────────────────────────────────────────────────────
 
   describe('Windows paths', () => {

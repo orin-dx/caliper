@@ -2,6 +2,8 @@ export interface CaliperStorybookOptions {
   /** Directories caliper-docgen extracts from, relative to Storybook's working directory. Default: `['src']`. */
   srcDirs?: string[]
   exclude?: string[]
+  /** Leave out components whose name starts with any of these prefixes (`['Internal']` skips `InternalPanel`). */
+  excludePrefixes?: string[]
   tsconfigPath?: string
   /** Leave out the HTML attributes a component inherits from its element. Same as `htmlAttributes: 'none'`. */
   skipHtmlProps?: boolean

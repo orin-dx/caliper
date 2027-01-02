@@ -49,6 +49,7 @@ export function createDocgenProvider(
   const sessionOptions = {
     srcDirs: (options.srcDirs ?? ['src']).map((dir) => canonicalPath(dir, cwd)),
     exclude: options.exclude,
+    excludePrefixes: options.excludePrefixes,
     tsconfigPath: options.tsconfigPath && canonicalPath(options.tsconfigPath, cwd),
     skipHtmlProps: options.skipHtmlProps,
     htmlAttributes: options.htmlAttributes,

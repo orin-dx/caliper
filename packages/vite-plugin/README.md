@@ -31,6 +31,7 @@ const label = docgen.props[docgen.propSets[firstSetId].label]
 | --- | --- | --- |
 | `srcDirs` | (required) | Source directories to scan for React components. |
 | `exclude` | `[]` | Extra gitignore-style glob patterns to skip, relative to each source directory. |
+| `excludePrefixes` | `[]` | Leave out components whose name starts with any of these prefixes: `['Internal']` skips `InternalPanel` and `InternalCard`. `exclude` skips files; this skips components by name. |
 | `htmlAttributes` | `'full'` | Which inherited HTML attributes are known to resolution: `'full'`, `'curated'`, or `'none'`. Wins over `skipHtmlProps`. |
 | `skipHtmlProps` | `false` | Leave out inherited HTML attributes (same as `htmlAttributes: 'none'`). |
 | `collapseInheritedProps` | `'dependencies'` | `'dependencies'` lists own, API, and body/call-site-used props while collapsing unused DOM/ARIA/style-system bulk into named layers; `'all'` also collapses project sources >30 props; `'none'` expands every inherited prop flat. |

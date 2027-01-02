@@ -409,6 +409,19 @@ describe('DocgenSession.fresh', () => {
     expect(seen[1]).toMatchObject({ htmlAttributes: 'full' })
   })
 
+  it('passes exclude and excludePrefixes to the binding as given', async () => {
+    const fake = new FakeBinding({})
+    const seen: unknown[] = []
+    fake.createSession = ((options: unknown) => (seen.push(options), 7)) as never
+    await new DocgenSession(
+      { srcDirs: [src], exclude: ['legacy/'], excludePrefixes: ['Internal', 'Private'] },
+      fake,
+    ).fresh()
+    expect(seen[0]).toMatchObject({ exclude: ['legacy/'], excludePrefixes: ['Internal', 'Private'] })
+    await new DocgenSession({ srcDirs: [src] }, fake).fresh()
+    expect((seen[1] as { excludePrefixes?: string[] }).excludePrefixes).toBeUndefined()
+  })
+
   it('leaves the checker to the binding, which starts it by default, and passes its waits', async () => {
     const fake = new FakeBinding({})
     const seen: unknown[] = []

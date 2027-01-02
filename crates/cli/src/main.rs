@@ -108,6 +108,11 @@ pub struct ExtractArgs {
     #[arg(long, value_delimiter = ',')]
     pub extra_builtins: Vec<String>,
 
+    /// Leave out components whose name starts with any of these prefixes (comma-separated), over the config's
+    /// `excludePrefixes`
+    #[arg(long, value_delimiter = ',')]
+    pub exclude_prefixes: Vec<String>,
+
     /// Keep components their module doesn't export in `--format rdt`, which omits them by default as
     /// react-docgen-typescript does. Canonical output always keeps them, marked `exported: false`.
     #[arg(long)]
