@@ -946,3 +946,114 @@ fn a_run_that_loads_no_dependency_lists_the_props_a_loading_run_lists() {
     assert_eq!(names("Textarea"), ["minRows", "ref"]);
     assert_eq!(names("LegendLike"), ["className", "hideIcon", "onAbort", "onClick", "payload"]);
 }
+
+/// What Storybook's controls show of `key`, once per name: each prop the component lists (with its type and whether it
+/// is required), else as an inheritance layer's member. Layer grouping, names and order are not shown, so they are
+/// left out.
+fn visible(output: &ExtractionOutput, key: &str) -> BTreeSet<(String, String)> {
+    let component = &output.components[key];
+    let mut shown: std::collections::BTreeMap<String, String> = component
+        .props
+        .values()
+        .map(|prop| {
+            let ty = serde_json::to_string(&prop.prop_type).unwrap();
+            (prop.name.clone(), format!("{ty} required={}", prop.required))
+        })
+        .collect();
+    for layer in &component.inheritance {
+        for name in &layer.members {
+            shown.entry(name.clone()).or_insert_with(|| "layer".to_string());
+        }
+    }
+    shown.into_iter().collect()
+}
+
+/// A run that loads no dependency shows what one that loads them shows for a package's element attributes: MUI's
+/// transitions extend `HTMLAttributes<HTMLElement>` (no element of its own: `div`, as the structural resolver reads it),
+/// `StandardProps` omits keys through a distributive conditional, a table cell takes two element layers, and a
+/// component over `ComponentPropsWithRef<'button'>` takes `ref` with the attributes. An element type that names several
+/// elements (`HTMLHeadingElement`) or none (`HTMLElement`) still gives the attributes a layer, and so does each member
+/// of a union props type (MUI's `TextField`).
+#[test]
+fn a_run_that_loads_no_dependency_shows_the_attributes_a_loading_run_shows() {
+    let package = "import type * as React from 'react';\n\
+         export type DistributiveOmit<T, K extends keyof any> = T extends any ? Omit<T, K> : never;\n\
+         export type StandardProps<C, Removals extends keyof C = never> = DistributiveOmit<C, 'classes' | Removals> \
+         & { className?: string; style?: React.CSSProperties };\n\
+         export interface TransitionProps extends React.HTMLAttributes<HTMLElement> { in?: boolean }\n\
+         export interface FadeProps extends Omit<TransitionProps, 'children'> { appear?: boolean }\n\
+         export declare function Fade(props: FadeProps): React.JSX.Element;\n\
+         export interface PaginationProps extends StandardProps<React.HTMLAttributes<HTMLDivElement>, 'children' \
+         | 'onChange'> { count?: number }\n\
+         export declare function Pagination(props: PaginationProps): React.JSX.Element;\n\
+         export type CellBase = React.ThHTMLAttributes<HTMLTableHeaderCellElement> & \
+         React.TdHTMLAttributes<HTMLTableDataCellElement>;\n\
+         export interface CellProps extends StandardProps<CellBase, 'align'> { padding?: 'normal' | 'none' }\n\
+         export declare function Cell(props: CellProps): React.JSX.Element;\n\
+         export type BaseOwn = { disabled?: boolean; centerRipple?: boolean };\n\
+         export type BaseProps = BaseOwn & DistributiveOmit<React.ComponentPropsWithRef<'button'>, keyof BaseOwn>;\n\
+         export declare function Base(props: BaseProps): React.JSX.Element;\n\
+         export type HeadingProps = React.ComponentPropsWithoutRef<'h2'> & { level?: number };\n\
+         export declare function Heading(props: HeadingProps): React.JSX.Element;\n\
+         export type MarkProps = Omit<React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement>, HTMLElement>, 'ref'> \
+         & { tone?: string };\n\
+         export declare function Mark(props: MarkProps): React.JSX.Element;\n\
+         export interface FieldBase extends StandardProps<React.ComponentPropsWithRef<'div'>, 'onChange'> \
+         { label?: string }\n\
+         export interface OutlinedField extends FieldBase { variant?: 'outlined' }\n\
+         export interface FilledField extends FieldBase { variant: 'filled'; hiddenLabel?: boolean }\n\
+         export declare function Field(props: OutlinedField | FilledField): React.JSX.Element;\n";
+    let text = "import type { ComponentProps } from 'react';\n\
+         import { Fade, Pagination, Cell, Base, Heading, Mark, Field } from 'pkg';\n\
+         export function MyFade(props: ComponentProps<typeof Fade>) { return null; }\n\
+         export function MyPagination(props: ComponentProps<typeof Pagination>) { return null; }\n\
+         export function MyCell(props: ComponentProps<typeof Cell>) { return null; }\n\
+         export function MyBase(props: ComponentProps<typeof Base>) { return null; }\n\
+         export function MyHeading(props: ComponentProps<typeof Heading>) { return null; }\n\
+         export function MyMark(props: ComponentProps<typeof Mark>) { return null; }\n\
+         export function MyField(props: ComponentProps<typeof Field>) { return null; }\n"
+        .to_string();
+    let (_dir, _, loaded) = both_lanes(package, &[("Components.tsx", text.clone())]);
+    let (_dir, _, thin) = both_lanes_loading(package, &[("Components.tsx", text)], false);
+    // Each name shown, and the same type wherever both list it; a package's own `className` and `style` over React's
+    // are the package's API, listed with its type where the loading run leaves them to React's layer (ADR 0028 A2).
+    let differ: Vec<_> = ["MyFade", "MyPagination", "MyCell", "MyBase", "MyHeading", "MyMark", "MyField"]
+        .into_iter()
+        .map(|key| {
+            let (thin, loaded) = (visible(&thin, key), visible(&loaded, key));
+            let names = |shown: &BTreeSet<(String, String)>| -> BTreeSet<String> {
+                shown.iter().map(|(name, _)| name.clone()).collect()
+            };
+            let only_loaded: Vec<_> = names(&loaded).difference(&names(&thin)).cloned().collect();
+            let only_thin: Vec<_> = names(&thin).difference(&names(&loaded)).cloned().collect();
+            let retyped: Vec<_> = thin
+                .difference(&loaded)
+                .filter(|(name, shown)| shown != "layer" && loaded.iter().any(|(n, s)| n == name && s != "layer"))
+                .map(|(name, _)| name.clone())
+                .collect();
+            let listed_thin: Vec<_> = thin
+                .difference(&loaded)
+                .filter(|(name, shown)| shown != "layer" && loaded.contains(&(name.clone(), "layer".to_string())))
+                .map(|(name, _)| name.clone())
+                .collect();
+            (key, only_loaded, only_thin, retyped, listed_thin)
+        })
+        .filter(|(.., only_loaded, only_thin, retyped, listed_thin)| {
+            !(only_loaded.is_empty() && only_thin.is_empty() && retyped.is_empty() && listed_thin.is_empty())
+        })
+        .collect();
+    let own = || vec!["className".to_string(), "style".to_string()];
+    assert_eq!(
+        differ,
+        [
+            ("MyPagination", vec![], vec![], vec![], own()),
+            ("MyCell", vec![], vec![], vec![], own()),
+            // The union of the members' `variant` is in the checker's order: the order the package writes needs its
+            // source text, which a run that loads no dependency does not read.
+            ("MyField", vec![], vec![], vec!["variant".to_string()], own()),
+        ],
+        "(component, shown only when loading, only thin, typed otherwise, listed only thin)"
+    );
+    assert!(visible(&thin, "MyBase").contains(&("ref".to_string(), "layer".to_string())));
+    assert!(visible(&thin, "MyFade").contains(&("onClick".to_string(), "layer".to_string())));
+}

@@ -5,8 +5,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use caliper_docgen_core::types::options::{CollapseContext, CollapseInheritedProps};
 use caliper_docgen_core::types::semantic::{
-    KeptProp, PropInterner, ReactFacts, ReactLayerFact, SemanticProp, SourceOmits, unconverted_type,
+    KeptProp, LayerFacts, Layering, PropInterner, ReactFacts, ReactLayerFact, SemanticProp, SourceOmits,
+    unconverted_type,
 };
 use caliper_docgen_core::types::{
     ComponentExport, Diagnostic, DiagnosticCode, DiagnosticSeverity, PropParent, PropType,
@@ -347,8 +349,9 @@ fn no_props(props_type: &TypeInfo, target: &Target) -> Props {
 /// The props of a union props type (`ButtonProps | LinkProps`), as the structural result merges them: every prop of
 /// any member with props, in the order the members first declare them, typed as the union of its distinct types, and
 /// required only when every such member requires it. A member that is not an object type (`undefined`, `string`) has
-/// no props and says nothing about presence. Members are read with no layering, so no prop is left to a layer one
-/// member collapses and another lists, and the union reaches no interface whole.
+/// no props and says nothing about presence. Members are read with a layering that leaves no prop to a layer, so none
+/// is left to a layer one member collapses and another lists, and the union reaches no interface whole. The React
+/// layers are every member's ([`add_react_facts`]).
 fn union_props<'a>(
     rpc: &'a Rpc,
     converter: &'a Converter,
@@ -357,20 +360,47 @@ fn union_props<'a>(
     target: &'a Target,
 ) -> Read<'a> {
     Box::pin(async move {
-        let member_target = Target { layering: None, ..target.clone() };
+        // A run that lays out the React layers from the answer (`CollapseContext::checker_layers`) reads each member's:
+        // a layering that leaves nothing to a layer (no structural layer, no collapse) still says so.
+        let layering =
+            target.layering.as_ref().filter(|layering| layering.cx.checker_layers()).map(|layering| Layering {
+                facts: LayerFacts::default(),
+                cx: CollapseContext { mode: CollapseInheritedProps::None, ..layering.cx },
+            });
+        let member_target = Target { layering, ..target.clone() };
         let mut variants = Vec::new();
+        let mut react = ReactFacts::default();
         for member in converter.members(props_type).await? {
             if member.flags & (flag::OBJECT | flag::INTERSECTION) == 0 {
                 continue;
             }
             match props_of_type(rpc, converter, interner, &member, &member_target).await? {
-                Ok(props) if props.props.is_empty() => {}
-                Ok(props) => variants.push(props),
+                Ok(props) => {
+                    add_react_facts(&mut react, props.react.clone());
+                    if !props.props.is_empty() {
+                        variants.push(props);
+                    }
+                }
                 Err(reason) => return Ok(Err(format!("a member of the props union: {reason}"))),
             }
         }
-        Ok(Ok(merge_variants(interner, variants)))
+        Ok(Ok(Props { react, ..merge_variants(interner, variants) }))
     })
+}
+
+/// `facts` of another member of a union props type added to `into`: each element's layer once, as the first member
+/// with it gives it, and every name any member has, as the structural result lists every member's props.
+fn add_react_facts(into: &mut ReactFacts, facts: ReactFacts) {
+    for layer in facts.layers {
+        if !into.layers.iter().any(|seen| seen.html_element == layer.html_element) {
+            into.layers.push(layer);
+        }
+    }
+    for name in facts.names {
+        if !into.names.contains(&name) {
+            into.names.push(name);
+        }
+    }
 }
 
 /// The props a props type holds, or why the component keeps its structural result, boxed where reading recurses.

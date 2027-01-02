@@ -759,26 +759,32 @@ const WITHOUT_REF: &str = "ComponentPropsWithoutRef";
 /// answer read React's declarations only for the forms it can follow and named a library's alias of the rest. A layer
 /// the entry has for the same element keeps its name (a library's alias of `ComponentPropsWithoutRef` takes that name,
 /// as reading the library's declaration gives it) and file and takes the keys the props type omits; one it has not is
-/// added, named as the checker names the type (`ComponentPropsWithoutRef` under `PropsWithoutRef`). The names the element layer holds are every `@types/react` property
-/// of the props type, in name order (the listing takes out those it lists, [`listed_props_leave_layers`]): that is so
-/// when the props type names one element layer, which alone they can belong to. With several, each keeps the members the
-/// structural answer gave it.
+/// added, named as the checker names the type (`ComponentPropsWithoutRef` under `PropsWithoutRef`).
+///
+/// The names the element layers hold are every `@types/react` property of the props type, in name order (the listing
+/// takes out those it lists, [`listed_props_leave_layers`]). With one element layer they are all its own. With several
+/// (MUI's table cell is `th` and `td` attributes), each keeps the members the structural answer gave it and the first
+/// takes the names none holds, as the structural resolver gives a name to the first layer declaring it.
 fn react_layers(entry: &mut ComponentEntry, react: &ReactFacts) {
     // `key` is no attribute of an element (React declares it on every component, not on the element).
     let mut names: Vec<String> = react.names.iter().filter(|name| *name != "key").cloned().collect();
     names.sort_unstable();
     names.dedup();
     let alone = react.layers.len() == 1;
-    // `ref` is an attribute only of the types that include `ClassAttributes`, as the structural resolver reads them.
+    if !alone {
+        let held: rustc_hash::FxHashSet<&str> =
+            entry.inheritance.iter().flat_map(|layer| layer.members.iter().map(String::as_str)).collect();
+        names.retain(|name| !held.contains(name.as_str()));
+    }
+    // `ref` is an attribute only of the types that include `ClassAttributes` (`DetailedHTMLProps` is
+    // `ClassAttributes & E`), as the structural resolver reads them.
     let held = |type_name: &str| -> Vec<String> {
         let bare = type_name.strip_prefix("React.").unwrap_or(type_name);
-        let takes_ref = matches!(bare, "ComponentProps" | "ComponentPropsWithRef" | "HTMLProps");
-        match alone {
-            true => names.iter().filter(|name| takes_ref || *name != "ref").cloned().collect(),
-            false => Vec::new(),
-        }
+        let takes_ref = matches!(bare, "ComponentProps" | "ComponentPropsWithRef" | "HTMLProps" | "DetailedHTMLProps");
+        names.iter().filter(|name| takes_ref || *name != "ref").cloned().collect()
     };
-    for fact in &react.layers {
+    for (index, fact) in react.layers.iter().enumerate() {
+        let first = index == 0;
         match entry.inheritance.iter_mut().find(|layer| layer.html_element.as_deref() == Some(&*fact.html_element)) {
             Some(layer) => {
                 layer.omitted.clone_from(&fact.omitted);
@@ -787,12 +793,17 @@ fn react_layers(entry: &mut ComponentEntry, react: &ReactFacts) {
                 }
                 if alone {
                     layer.members = held(&layer.type_name);
+                } else if first {
+                    let taken = held(&layer.type_name);
+                    layer.members.extend(taken);
+                }
+                if first {
                     layer.total_props = u32::try_from(layer.members.len()).unwrap_or(u32::MAX);
                 }
             }
             None => {
                 let type_name = if fact.without_ref { WITHOUT_REF.to_string() } else { fact.type_name.clone() };
-                let members = held(&type_name);
+                let members = if first { held(&type_name) } else { Vec::new() };
                 entry.inheritance.push(InheritedLayer {
                     type_name,
                     file_name: fact.file_name.clone(),
