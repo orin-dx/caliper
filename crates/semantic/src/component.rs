@@ -567,4 +567,50 @@ mod tests {
         assert!(!is_react_declared(&property("1.2.#1./p/src/button.tsx")));
         assert!(!is_react_declared(&property("1.2.#1./p/node_modules/@chakra-ui/react/dist/index.d.ts")));
     }
+
+    fn composed(names: Option<&[&str]>, react: Vec<crate::convert::ReactLayer>) -> Composed {
+        Composed {
+            names: names.map(|names| names.iter().map(|name| (*name).to_string()).collect()),
+            whole: Vec::new(),
+            generated: Vec::new(),
+            omits: Vec::new(),
+            react,
+        }
+    }
+
+    #[test]
+    fn only_react_types_that_are_no_element_s_attributes_list_their_names() {
+        let lists = |names: &[&str]| lists_react_names(&composed(Some(names), Vec::new()));
+        let shown: Vec<(&str, bool)> = [
+            "ProviderProps",
+            "HTMLAttributes",
+            "React.AriaAttributes",
+            "HTMLProps",
+            "ComponentPropsWithoutRef",
+            "ComponentProps",
+            "SVGProps",
+            "SVGAttributes",
+        ]
+        .into_iter()
+        .map(|name| (name, lists(&[name])))
+        .collect();
+        assert_eq!(
+            shown,
+            [
+                ("ProviderProps", true),
+                ("HTMLAttributes", false),
+                ("React.AriaAttributes", false),
+                ("HTMLProps", false),
+                ("ComponentPropsWithoutRef", false),
+                ("ComponentProps", false),
+                ("SVGProps", false),
+                ("SVGAttributes", false),
+            ]
+        );
+        assert!(!lists(&["ProviderProps", "HTMLProps"]), "one attribute type is enough");
+        assert!(!lists(&[]), "no React type");
+        assert!(!lists_react_names(&composed(None, Vec::new())), "names unknown");
+        let layer = ("HTMLAttributes".to_string(), "react".to_string(), "div".to_string(), Arc::from([]));
+        assert!(!lists_react_names(&composed(Some(&["ProviderProps"]), vec![layer])), "an element layer holds them");
+    }
 }

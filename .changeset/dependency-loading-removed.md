@@ -16,6 +16,7 @@ npm/caliper-docgen-storybook: minor
 
 - Why it matters: the output is what the checker says a package's types are, and the on-disk dependency index and the background load after a few stories are gone.
 - Limits: where the checker does not answer (`--no-checker`, `checker: false`, over its memory or time bound, a form it declines), a prop typed by a package is a named reference or `opaque`, not expanded.
-- Layers now come from the checker's answer: MUI's `ExtendButtonBase` components name the element of its last overload, a layer typed `HTMLElement` names no tag, and components with no props of their own in the structural pass get layers where they used to list every prop.
+- Layers now come from the checker's answer: MUI's `ExtendButtonBase` components show the `button` attributes of its last overload, not the anchor's (`download`, `target`), and components with no props of their own in the structural pass get layers where they used to list every prop.
+- A union's members in a prop's type are in the checker's order (`null | Element`), not the order the package writes.
 
 **Rust API:** `PipelineOptions::load_dependencies`, `LazyStats::dependency_files` and `WatchSession::wait_for_dependency_load` are removed; `CollapseContext::of` sets `generated_keys` for every run, and `undecided` for every run but the thin fallback.
