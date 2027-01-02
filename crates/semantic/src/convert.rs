@@ -1973,7 +1973,7 @@ impl Converter {
 
         // Which of a signature's parameters are optional is read from the printed type here, and nowhere else.
         let Some(markers) = self.printed_markers(info.id, &calls, &constructs).await? else {
-            return self.unreadable_signatures(info.id).await;
+            return self.unreadable(info, boundary, cx).await;
         };
         let mut signatures = Vec::with_capacity(calls.len() + constructs.len());
         for (kind, group, printed) in
@@ -1983,7 +1983,7 @@ impl Converter {
                 let printed = printed.get(index).map(Vec::as_slice);
                 let Some((type_params, params, return_type)) = self.signature_parts(signature, printed, &inner).await?
                 else {
-                    return self.unreadable_signatures(info.id).await;
+                    return self.unreadable(info, boundary, cx).await;
                 };
                 signatures.push(CallSignature { kind, type_params, params, return_type });
             }
@@ -2378,6 +2378,15 @@ impl Converter {
         }
         let stated = signature_markers(&self.display_expanded(id).await?);
         Ok(stated.filter(|stated| stated.calls.len() == calls.len() && stated.constructs.len() == constructs.len()))
+    }
+
+    /// A callable type whose signatures cannot be read ([`Self::unreadable_signatures`]): a dependency's interface is its
+    /// name, as a non-callable one is (MUI's `StorageManager`, which the checker prints by name, so no marker is read).
+    async fn unreadable(&self, info: &TypeInfo, boundary: Option<&Origin>, cx: &Cx) -> Result<PropType, CallError> {
+        match boundary {
+            Some(origin) => self.named_type(info, origin, cx).await,
+            None => self.unreadable_signatures(info.id).await,
+        }
     }
 
     /// A type whose signatures state parameters that cannot be told optional from required is not given a shape that

@@ -157,6 +157,7 @@ asks! {
     "getSignaturesOfType" => SignaturesOfType { #[serde(rename = "type")] type_id: u64, kind: u8 }
     "getBaseTypes" => BaseTypes { #[serde(rename = "type")] type_id: u64 }
     "getPropertiesOfType" => PropertiesOfType { #[serde(rename = "type")] type_id: u64 }
+    "getPropertyOfType" => PropertyOfType { #[serde(rename = "type")] type_id: u64, name: &'a str }
     "getIndexInfosOfType" => IndexInfosOfType { #[serde(rename = "type")] type_id: u64 }
     "getTypeArguments" => TypeArguments { #[serde(rename = "type")] type_id: u64 }
     /// Printed with `TypeFormatFlags`, or without them as the checker prints by default.
@@ -1323,6 +1324,11 @@ impl Rpc {
         self.scoped(Ask::PropertiesOfType { type_id }).await
     }
 
+    /// The property of a type by its name, when it has one.
+    pub(crate) async fn property(&self, type_id: u64, name: &str) -> Result<Option<SymbolInfo>, CallError> {
+        self.scoped(Ask::PropertyOfType { type_id, name }).await
+    }
+
     /// The members of a union, intersection or template literal, as the text the checker answered (a list of types).
     pub(crate) async fn members_text(&self, type_id: u64) -> Result<Box<RawValue>, CallError> {
         self.scoped_text(Ask::TypesOfType { object_id: type_id }).await
@@ -2204,6 +2210,7 @@ mod tests {
             rpc.parameters(18).await.ok();
             rpc.return_type(19).await.ok();
             rpc.properties(20).await.ok();
+            rpc.property(20, "a").await.ok();
             rpc.members_text(21).await.ok();
             rpc.type_arguments_text(22).await.ok();
             rpc.object_members(23).await.ok();
@@ -2255,6 +2262,7 @@ batchRequests {"requests":[{"method":"getParentOfSymbolForChecker","params":{"pr
 getParametersOfSignature {"project":1,"snapshot":1,"objectId":18}
 getReturnTypeOfSignature {"project":1,"snapshot":1,"objectId":19}
 getPropertiesOfType {"project":1,"snapshot":1,"type":20}
+getPropertyOfType {"project":1,"snapshot":1,"type":20,"name":"a"}
 getTypesOfType {"project":1,"snapshot":1,"objectId":21}
 getTypeArguments {"project":1,"snapshot":1,"type":22}
 batchRequests {"requests":[{"method":"getSignaturesOfType","params":{"project":1,"snapshot":1,"type":23,"kind":0}},{"method":"getSignaturesOfType","params":{"project":1,"snapshot":1,"type":23,"kind":1}},{"method":"getPropertiesOfType","params":{"project":1,"snapshot":1,"type":23}},{"method":"getIndexInfosOfType","params":{"project":1,"snapshot":1,"type":23}}]}
@@ -2340,6 +2348,7 @@ release {"snapshot":1}
         ("getReturnTypeOfSignature", &["snapshot", "project", "objectId"], &[]),
         ("getBaseTypes", &["snapshot", "project", "type"], &[]),
         ("getPropertiesOfType", &["snapshot", "project", "type"], &[]),
+        ("getPropertyOfType", &["snapshot", "project", "type", "name"], &[]),
         ("getIndexInfosOfType", &["snapshot", "project", "type"], &[]),
         ("getTypeArguments", &["snapshot", "project", "type"], &[]),
         ("getSymbolOfDeclarationForChecker", &["snapshot", "project", "location"], &[]),
@@ -2484,6 +2493,7 @@ release {"snapshot":1}
             Ask::SignaturesOfType { .. } => By(&["type", "kind"], Shape::Signature),
             Ask::BaseTypes { .. } => By(&["type"], Shape::Type),
             Ask::PropertiesOfType { .. } => By(&["type"], Shape::Symbol),
+            Ask::PropertyOfType { .. } => By(&["type", "name"], Shape::Symbol),
             Ask::IndexInfosOfType { .. } => By(&["type"], Shape::Index),
             Ask::TypeArguments { .. } => By(&["type"], Shape::Type),
             Ask::TypeToString { .. } => By(&["type", "flags"], Shape::Plain),
@@ -2745,6 +2755,22 @@ release {"snapshot":1}
                         "type",
                         [Ask::PropertiesOfType { type_id: alpha_type }, Ask::PropertiesOfType { type_id: beta_type }],
                         ["[a, ra, base1]", "[b, base2]"],
+                    ),
+                    case(
+                        "type",
+                        [
+                            Ask::PropertyOfType { type_id: alpha_type, name: "a" },
+                            Ask::PropertyOfType { type_id: beta_type, name: "a" },
+                        ],
+                        ["a", "none"],
+                    ),
+                    case(
+                        "name",
+                        [
+                            Ask::PropertyOfType { type_id: alpha_type, name: "a" },
+                            Ask::PropertyOfType { type_id: alpha_type, name: "ra" },
+                        ],
+                        ["a", "ra"],
                     ),
                     case(
                         "type",
