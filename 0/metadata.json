@@ -1,0 +1,182 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MBACFK2FSQF4C6CTD4KGEQE1",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2027-01-02T05:03:21.54085Z",
+  "branch": "refactor/s7e-1-thin-parity",
+  "checkpoints_count": 1,
+  "save_step_count": 6,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "a71c6daf3132",
+  "previous_checkpoint_id": "01MBACAAAYET5EPBG4JMW6VA30",
+  "checkpoint_transcript_start": 23599,
+  "transcript_lines_at_start": 23599,
+  "compact_transcript_start": 1498,
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 8195,
+    "cache_read_tokens": 752196,
+    "output_tokens": 1919,
+    "api_call_count": 6,
+    "subagent_tokens": {
+      "input_tokens": 12,
+      "cache_creation_tokens": 57944,
+      "cache_read_tokens": 364372,
+      "output_tokens": 2756,
+      "api_call_count": 6
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1958,
+    "cache_creation_tokens": 4953072,
+    "cache_read_tokens": 222153580,
+    "output_tokens": 508819,
+    "api_call_count": 965,
+    "subagent_tokens": {
+      "input_tokens": 11407,
+      "cache_creation_tokens": 22357845,
+      "cache_read_tokens": 890880654,
+      "output_tokens": 3558816,
+      "api_call_count": 5662
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1718,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1712,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_013m3aj71PMnqeKshK4h6ori",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:check"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9140,
+        "end": 9141,
+        "entry_ids": [
+          "a8bc8ead-f958-4b99-8fe7-8565070bcf74"
+        ],
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:check",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01KhdyL4qXmRzzX2W3m1KLch",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9152,
+        "end": 9153,
+        "entry_ids": [
+          "5360e824-3723-4fa3-b207-1ca2c6501255"
+        ],
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01QsaNm6inLGg5yRXxKyJ9yE",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:fix"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9945,
+        "end": 9946,
+        "entry_ids": [
+          "593182bb-f8da-48c0-9e37-bf53801c5b79"
+        ],
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:fix",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 186
+  },
+  "summary": {
+    "intent": "Check on a delegated worker's progress on the S7e PR 1 (Storybook prop fidelity work), stop its leftover running scripts, and identify the failing test blocking its push.",
+    "outcome": "Stopped the worker's two leftover scripts, found the single failing test (thin_fallback each_form_outside_the_subset_is_opaque_and_names_it), and sent the worker back to fix it, rerun nextest and the lint gate, and then push. The branch is still unpushed at 7c8d39c.",
+    "learnings": {
+      "repo": [
+        "The worker's local fixes covered the 6 exported `children` props Storybook was missing, and `For.children` and `RecipePropsProvider.value` no longer degrade to `opaque`.",
+        "`FloatingPanelResizeTriggers.axes` must keep its source union order.",
+        "gate-large now shows no differences in what Storybook displays. Chakra still has 5 extra props, 3 of them new: `CheckIcon.boxSize`, `Span.display` and `Span.children`.",
+        "Tests cover 4 of the 5 missed mutants; one is still uncovered.",
+        "Other sessions run cargo and nextest processes on the same machine (including the callisto release test), so processes must not be killed indiscriminately."
+      ],
+      "code": [],
+      "workflow": [
+        "A worker script that pushes unconditionally will push even when its final test run failed, so leftover scripts need to be stopped and checked before they run.",
+        "A worker can run out of tool calls before committing, leaving fixes uncommitted and unpushed; check the branch head against the expected commit.",
+        "When cleaning up, stop only the processes that belong to the worker and leave other sessions' cargo and nextest processes alone."
+      ]
+    },
+    "friction": null,
+    "open_items": null
+  }
+}
