@@ -194,3 +194,38 @@ fn parity_over_sources() {
         }
     }
 }
+
+/// A lazy session answers a package's alias (`export const { Item } = Menu`) that has props and no inheritance layer,
+/// as a batch run publishes it: only an alias with neither has nothing to show.
+#[test]
+fn an_alias_with_props_and_no_layer_is_answered_as_a_batch_run_publishes_it() {
+    let dir = tempfile::Builder::new().prefix("LazyAlias").tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(std::fs::canonicalize(dir.path()).unwrap()).unwrap();
+    let react = std::fs::canonicalize(workspace_root().join("node_modules/@types/react")).unwrap();
+    std::fs::create_dir_all(root.join("node_modules/@types")).unwrap();
+    std::os::unix::fs::symlink(react, root.join("node_modules/@types/react")).unwrap();
+    let menu = "import * as React from 'react';\nexport interface ItemProps { value: string }\n\
+        declare const Item: React.FC<ItemProps>;\nexport interface MenuProps { open?: boolean }\n\
+        declare const Menu: React.FC<MenuProps> & { Item: typeof Item };\nexport default Menu;\n";
+    for (name, text) in [
+        ("node_modules/menupkg/package.json", r#"{"name":"menupkg","version":"1.0.0","types":"index.d.ts"}"#),
+        ("node_modules/menupkg/index.d.ts", menu),
+        ("src/menu-items.tsx", "import Menu from 'menupkg';\nexport const { Item } = Menu;\n"),
+    ] {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let cache = tempfile::TempDir::new().unwrap();
+    let options = PipelineOptions {
+        src_dirs: vec![root.join("src")],
+        cache_dir: Some(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap()),
+        load_dependencies: true,
+        ..Default::default()
+    };
+    let batch = extract(&options);
+    let item = &batch.components["Item"];
+    let props: Vec<&str> = item.props.keys().map(String::as_str).collect();
+    assert_eq!((props, item.inheritance.len()), (vec!["value"], 0));
+    assert_parity(&options, "an alias with props and no layer");
+}
