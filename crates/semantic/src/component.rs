@@ -5,8 +5,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use caliper_docgen_core::types::options::{CollapseContext, CollapseInheritedProps};
 use caliper_docgen_core::types::semantic::{
-    KeptProp, PropInterner, ReactFacts, ReactLayerFact, SemanticProp, SourceOmits, unconverted_type,
+    KeptProp, LayerFacts, Layering, PropInterner, ReactFacts, ReactLayerFact, SemanticProp, SourceOmits,
+    unconverted_type,
 };
 use caliper_docgen_core::types::{
     ComponentExport, Diagnostic, DiagnosticCode, DiagnosticSeverity, PropParent, PropType,
@@ -14,7 +16,7 @@ use caliper_docgen_core::types::{
 use rustc_hash::FxHashMap;
 
 use crate::Target;
-use crate::convert::{Converter, PropKey, declared_in, union_of, without_undefined};
+use crate::convert::{Composed, Converter, PropKey, declared_in, union_of, without_undefined};
 use crate::declared::Asked;
 use crate::instantiate::{self, Instantiation};
 use crate::rpc::{CallError, Rpc, SignatureKind, SymbolInfo, TypeInfo, flag};
@@ -53,6 +55,39 @@ fn is_react_declared(property: &SymbolInfo) -> bool {
     use caliper_docgen_core::origin::{Origin, declaration_origin};
     let files = || property.declarations.iter().map(|declaration| declared_in(declaration));
     files().any(|file| declaration_origin(file) == Origin::React) && files().all(|file| file.contains("/node_modules/"))
+}
+
+/// [`is_react_declared`], unless the run lays out the React layers from the answer (`checker_layers`,
+/// `CollapseContext::checker_layers`): there the structural answer read none of a package's declarations and lists none
+/// of them (`SemanticTarget::react_wanted`), so the property is React's only as a run that reads them would decide it.
+/// It is the component's API when a dependency declares it too (a library's own `onClick` or `ref`: ambient only when
+/// every declaration is, ADR 0028, A2) or when it is required (`ProviderProps.value` of a context provider), as
+/// relevance lists a required member whatever declares it.
+fn is_react_owned(property: &SymbolInfo, checker_layers: bool) -> bool {
+    use caliper_docgen_core::origin::{Origin, declaration_origin};
+    is_react_declared(property)
+        && !(checker_layers
+            && (property.flags & flag::SYMBOL_OPTIONAL == 0
+                || property
+                    .declarations
+                    .iter()
+                    .any(|declaration| declaration_origin(declared_in(declaration)) != Origin::React)))
+}
+
+/// Whether a run that lays out the React layers from the answer lists the props type's React properties, as the
+/// component's API, for want of a layer to hold them: the props type is made of React types that are no element's
+/// attributes, and the checker proves no element layer ([`Composed::react`]), as of a provider's `ProviderProps` (its
+/// `children`). `key` and `ref` stay React's: `Attributes`, `RefAttributes` and `ClassAttributes` declare them.
+fn lists_react_names(composed: &Composed) -> bool {
+    let attributes = |type_name: &String| {
+        let bare = type_name.strip_prefix("React.").unwrap_or(type_name);
+        bare.ends_with("Attributes")
+            || bare.ends_with("HTMLProps")
+            || bare.starts_with("ComponentProps")
+            || bare == "SVGProps"
+    };
+    composed.react.is_empty()
+        && composed.names.as_ref().is_some_and(|names| !names.is_empty() && !names.iter().any(attributes))
 }
 
 fn fallback(reason: &str) -> Result<Answer, CallError> {
@@ -190,32 +225,31 @@ pub(crate) async fn props_of_type(
     }
 
     let properties = rpc.properties(props_type.id).await?;
+    let checker_layers = target.layering.as_ref().is_some_and(|layering| layering.cx.checker_layers());
+    // Only a source the props type reaches whole can be left to a layer the answer adds (`Layering::kept` is asked with
+    // them), so they are read before what is left to a layer.
+    let composed = converter.composes(props_type, checker_layers).await?;
     // Every `@types/react` property, asked for or not: a run that lays out the React layers from the answer holds them
-    // there (`ReactFacts::names`).
-    let react_names: Vec<String> = properties
-        .iter()
-        .filter(|property| is_react_declared(property))
-        .map(|property| property.name.clone())
-        .collect();
+    // there (`ReactFacts::names`), unless no layer can hold it there ([`react_holds`]).
+    let lists_react = checker_layers && lists_react_names(&composed);
+    let react_owned = |property: &SymbolInfo| is_react_owned(property, checker_layers) && !lists_react;
+    let react_names: Vec<String> =
+        properties.iter().filter(|property| react_owned(property)).map(|property| property.name.clone()).collect();
     let own: Vec<SymbolInfo> = properties
         .into_iter()
         .filter(|property| {
-            !is_react_declared(property)
-                || target.react_wanted.as_ref().is_none_or(|wanted| wanted.contains(&property.name))
+            !react_owned(property) || target.react_wanted.as_ref().is_none_or(|wanted| wanted.contains(&property.name))
         })
         .collect();
-    // Only a source the props type reaches whole can be left to a layer the answer adds (`Layering::kept` is asked with
-    // them), so they are read before what is left to a layer.
-    let composed = converter.composes(props_type).await?;
     let (composes, whole, generated) = (composed.names, composed.whole, composed.generated);
     let omits = omits_of(converter, composed.omits).await?;
     let whole = converter.as_parents(whole).await?;
     let generated = converter.as_parents(generated).await?;
-    let react = match target.layering.as_ref().is_some_and(|layering| layering.cx.checker_layers()) {
+    let react = match checker_layers {
         true => react_facts(converter, composed.react, react_names).await?,
         false => ReactFacts::default(),
     };
-    let (own, layered) = leave_to_layers(converter, interner, own, (&whole, &generated), target).await?;
+    let (own, layered) = leave_to_layers(converter, interner, own, (&whole, &generated), target, &react_owned).await?;
     let references: Vec<_> = own.iter().map(|property| &property.reference).collect();
     let types = if references.is_empty() { Vec::new() } else { converter.types_of_symbols(&references).await? };
 
@@ -223,7 +257,7 @@ pub(crate) async fn props_of_type(
     let asked: Vec<Asked<'_>> = own
         .iter()
         .map(|property| {
-            let react_declared = is_react_declared(property);
+            let react_declared = react_owned(property);
             Asked {
                 property,
                 description: !react_declared && !target.described.contains(&property.name),
@@ -261,7 +295,7 @@ pub(crate) async fn props_of_type(
             tags: declared.tags,
             parent: declared.parent,
             declarations: declared.declarations,
-            react_declared: is_react_declared(property),
+            react_declared: react_owned(property),
         });
         converter.keep_prop(key, prop.clone());
         if let Some(slot) = props.get_mut(*index) {
@@ -332,8 +366,9 @@ fn no_props(props_type: &TypeInfo, target: &Target) -> Props {
 /// The props of a union props type (`ButtonProps | LinkProps`), as the structural result merges them: every prop of
 /// any member with props, in the order the members first declare them, typed as the union of its distinct types, and
 /// required only when every such member requires it. A member that is not an object type (`undefined`, `string`) has
-/// no props and says nothing about presence. Members are read with no layering, so no prop is left to a layer one
-/// member collapses and another lists, and the union reaches no interface whole.
+/// no props and says nothing about presence. Members are read with a layering that leaves no prop to a layer, so none
+/// is left to a layer one member collapses and another lists, and the union reaches no interface whole. The React
+/// layers are every member's ([`add_react_facts`]).
 fn union_props<'a>(
     rpc: &'a Rpc,
     converter: &'a Converter,
@@ -342,20 +377,47 @@ fn union_props<'a>(
     target: &'a Target,
 ) -> Read<'a> {
     Box::pin(async move {
-        let member_target = Target { layering: None, ..target.clone() };
+        // A run that lays out the React layers from the answer (`CollapseContext::checker_layers`) reads each member's:
+        // a layering that leaves nothing to a layer (no structural layer, no collapse) still says so.
+        let layering =
+            target.layering.as_ref().filter(|layering| layering.cx.checker_layers()).map(|layering| Layering {
+                facts: LayerFacts::default(),
+                cx: CollapseContext { mode: CollapseInheritedProps::None, ..layering.cx },
+            });
+        let member_target = Target { layering, ..target.clone() };
         let mut variants = Vec::new();
+        let mut react = ReactFacts::default();
         for member in converter.members(props_type).await? {
             if member.flags & (flag::OBJECT | flag::INTERSECTION) == 0 {
                 continue;
             }
             match props_of_type(rpc, converter, interner, &member, &member_target).await? {
-                Ok(props) if props.props.is_empty() => {}
-                Ok(props) => variants.push(props),
+                Ok(props) => {
+                    add_react_facts(&mut react, props.react.clone());
+                    if !props.props.is_empty() {
+                        variants.push(props);
+                    }
+                }
                 Err(reason) => return Ok(Err(format!("a member of the props union: {reason}"))),
             }
         }
-        Ok(Ok(merge_variants(interner, variants)))
+        Ok(Ok(Props { react, ..merge_variants(interner, variants) }))
     })
+}
+
+/// `facts` of another member of a union props type added to `into`: each element's layer once, as the first member
+/// with it gives it, and every name any member has, as the structural result lists every member's props.
+fn add_react_facts(into: &mut ReactFacts, facts: ReactFacts) {
+    for layer in facts.layers {
+        if !into.layers.iter().any(|seen| seen.html_element == layer.html_element) {
+            into.layers.push(layer);
+        }
+    }
+    for name in facts.names {
+        if !into.names.contains(&name) {
+            into.names.push(name);
+        }
+    }
 }
 
 /// The props a props type holds, or why the component keeps its structural result, boxed where reading recurses.
@@ -424,12 +486,12 @@ async fn leave_to_layers(
     own: Vec<SymbolInfo>,
     sources: (&[PropParent], &[PropParent]),
     target: &Target,
+    react_owned: &(dyn Fn(&SymbolInfo) -> bool + Sync),
 ) -> Result<(Vec<SymbolInfo>, Vec<Option<Arc<SemanticProp>>>), CallError> {
     // The merge leaves to a layer only a prop the structural answer does not list: when it lists every prop, where
     // they are declared is not asked first.
     let Some(layering) = target.layering.as_ref().filter(|layering| {
-        layering.may_layer()
-            && own.iter().any(|property| !is_react_declared(property) && !layering.lists(&property.name))
+        layering.may_layer() && own.iter().any(|property| !react_owned(property) && !layering.lists(&property.name))
     }) else {
         let slots = vec![None; own.len()];
         return Ok((own, slots));
@@ -441,12 +503,7 @@ async fn leave_to_layers(
         .iter()
         .zip(&declared)
         .map(|(property, declared)| {
-            (
-                property.name.as_str(),
-                declared.parent.as_ref(),
-                declared.declarations.as_slice(),
-                is_react_declared(property),
-            )
+            (property.name.as_str(), declared.parent.as_ref(), declared.declarations.as_slice(), react_owned(property))
         })
         .collect();
     let kept = layering.kept(&answer, sources);

@@ -159,8 +159,8 @@ pub struct SemanticComponent {
     /// answer adds records them as the structural resolver records them in a layer it makes (`InheritedLayer::omitted`),
     /// which the answer's props cannot say: an omitted key is no prop of it.
     pub omits: Vec<SourceOmits>,
-    /// What the checker says of the React layers of the props type: see [`ReactFacts`]. A run that loads no dependency
-    /// builds them from it (`CollapseContext::checker_layers`).
+    /// What the checker says of the React layers of the props type: see [`ReactFacts`]. The merge builds them
+    /// from it (`CollapseContext::checker_layers`).
     pub react: ReactFacts,
 }
 
@@ -175,8 +175,8 @@ pub struct SourceOmits {
     pub keys: Vec<String>,
 }
 
-/// What the checker says of the React layers of a props type, so that a run that loads no dependency does not need
-/// React's declarations read by the structural resolver to lay them out.
+/// What the checker says of the React layers of a props type, so that the merge does not need React's
+/// declarations read by the structural resolver to lay them out.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReactFacts {
     /// The element attribute types the props type is made of, each with the keys an `Omit` on the way removed, in the
@@ -704,7 +704,8 @@ pub(crate) fn merge_answer(
         }
     };
     // The props of a collapsed source are its layer's, not listed again.
-    let (own, notable) = layer_checker_props(entry, own, (&semantic.whole, &semantic.generated), &semantic.omits, cx);
+    let omits = without_react_names(&semantic.omits, &semantic.react.names);
+    let (own, notable) = layer_checker_props(entry, own, (&semantic.whole, &semantic.generated), &omits, cx);
     let structural_left = opaque.iter().any(|name| !own.iter().any(|answered| answered.name == *name));
     let read_here;
     let local = syntax.is_none();
@@ -728,8 +729,26 @@ pub(crate) fn merge_answer(
         react_layers(entry, &semantic.react);
     }
     listed_props_leave_layers(entry, true);
-    crate::relevance::narrow(entry);
+    match cx.checker_layers() {
+        true => crate::relevance::narrow_by_every_declaration(entry),
+        false => crate::relevance::narrow(entry),
+    }
     MergedAnswer { props, structural_left }
+}
+
+/// `omits` without the `@types/react` property names of the props type. An `Omit` over `keyof Props` removes the keys of
+/// the element's attributes too, and the checker names them all; the structural resolver reads `keyof Props` as the props
+/// it lists, which leave out what the element's layer holds, so a layer made here would say keys the default's does not.
+/// Empty `names` (a run that loads dependencies asks the checker for none) change nothing.
+fn without_react_names(omits: &[SourceOmits], names: &[String]) -> Vec<SourceOmits> {
+    let held: rustc_hash::FxHashSet<&str> = names.iter().map(String::as_str).collect();
+    omits
+        .iter()
+        .map(|omits| SourceOmits {
+            source: omits.source.clone(),
+            keys: omits.keys.iter().filter(|key| !held.contains(key.as_str())).cloned().collect(),
+        })
+        .collect()
 }
 
 /// The name of the type a layer under `PropsWithoutRef` has in a run that loads the dependencies: a library's alias
@@ -740,26 +759,32 @@ const WITHOUT_REF: &str = "ComponentPropsWithoutRef";
 /// answer read React's declarations only for the forms it can follow and named a library's alias of the rest. A layer
 /// the entry has for the same element keeps its name (a library's alias of `ComponentPropsWithoutRef` takes that name,
 /// as reading the library's declaration gives it) and file and takes the keys the props type omits; one it has not is
-/// added, named as the checker names the type (`ComponentPropsWithoutRef` under `PropsWithoutRef`). The names the element layer holds are every `@types/react` property
-/// of the props type, in name order (the listing takes out those it lists, [`listed_props_leave_layers`]): that is so
-/// when the props type names one element layer, which alone they can belong to. With several, each keeps the members the
-/// structural answer gave it.
+/// added, named as the checker names the type (`ComponentPropsWithoutRef` under `PropsWithoutRef`).
+///
+/// The names the element layers hold are every `@types/react` property of the props type, in name order (the listing
+/// takes out those it lists, [`listed_props_leave_layers`]). With one element layer they are all its own. With several
+/// (MUI's table cell is `th` and `td` attributes), each keeps the members the structural answer gave it and the first
+/// takes the names none holds, as the structural resolver gives a name to the first layer declaring it.
 fn react_layers(entry: &mut ComponentEntry, react: &ReactFacts) {
     // `key` is no attribute of an element (React declares it on every component, not on the element).
     let mut names: Vec<String> = react.names.iter().filter(|name| *name != "key").cloned().collect();
     names.sort_unstable();
     names.dedup();
     let alone = react.layers.len() == 1;
-    // `ref` is an attribute only of the types that include `ClassAttributes`, as the structural resolver reads them.
+    if !alone {
+        let held: rustc_hash::FxHashSet<&str> =
+            entry.inheritance.iter().flat_map(|layer| layer.members.iter().map(String::as_str)).collect();
+        names.retain(|name| !held.contains(name.as_str()));
+    }
+    // `ref` is an attribute only of the types that include `ClassAttributes` (`DetailedHTMLProps` is
+    // `ClassAttributes & E`), as the structural resolver reads them.
     let held = |type_name: &str| -> Vec<String> {
         let bare = type_name.strip_prefix("React.").unwrap_or(type_name);
-        let takes_ref = matches!(bare, "ComponentProps" | "ComponentPropsWithRef" | "HTMLProps");
-        match alone {
-            true => names.iter().filter(|name| takes_ref || *name != "ref").cloned().collect(),
-            false => Vec::new(),
-        }
+        let takes_ref = matches!(bare, "ComponentProps" | "ComponentPropsWithRef" | "HTMLProps" | "DetailedHTMLProps");
+        names.iter().filter(|name| takes_ref || *name != "ref").cloned().collect()
     };
-    for fact in &react.layers {
+    for (index, fact) in react.layers.iter().enumerate() {
+        let first = index == 0;
         match entry.inheritance.iter_mut().find(|layer| layer.html_element.as_deref() == Some(&*fact.html_element)) {
             Some(layer) => {
                 layer.omitted.clone_from(&fact.omitted);
@@ -768,12 +793,17 @@ fn react_layers(entry: &mut ComponentEntry, react: &ReactFacts) {
                 }
                 if alone {
                     layer.members = held(&layer.type_name);
+                } else if first {
+                    let taken = held(&layer.type_name);
+                    layer.members.extend(taken);
+                }
+                if first {
                     layer.total_props = u32::try_from(layer.members.len()).unwrap_or(u32::MAX);
                 }
             }
             None => {
                 let type_name = if fact.without_ref { WITHOUT_REF.to_string() } else { fact.type_name.clone() };
-                let members = held(&type_name);
+                let members = if first { held(&type_name) } else { Vec::new() };
                 entry.inheritance.push(InheritedLayer {
                     type_name,
                     file_name: fact.file_name.clone(),

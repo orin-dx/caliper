@@ -130,24 +130,23 @@ fn a_run_keeps_its_aliases_for_the_checker_only_where_it_merges_the_checkers_ans
     };
     // The packages are not read: without the checker the aliases have nothing to show and are not published.
     assert_eq!(aliases(&extract(&options(false, true))), Vec::<String>::new());
-    // Where the caller merges the checker's answer (`extract_with_early_roots`), they wait for it, empty.
+    // Where the caller merges the checker's answer (`extract_with_early_roots`), they wait for it, empty. `Alert` is not
+    // one of them: a component of its name has props, and it is that component.
     let thin = options(false, true);
     assert!(keeps_undecided(&thin));
     let output = extract_with_early_roots(&thin, |_| {});
-    // `Alert` is one of them: the checker is what tells it is the project's own `Alert`, and the merge drops it then.
-    assert_eq!(aliases(&output), ["Alert", "Fast", "Item", "Row"]);
+    assert_eq!(aliases(&output), ["Fast", "Item", "Row"]);
     assert!(output.components["Item"].props.is_empty() && output.components["Item"].inheritance.is_empty());
-    assert_eq!(output.stats.components_extracted, 5);
-    // A session lists its keys before the checker answers and only refines each one, so it cannot drop a key the checker
-    // leaves empty: it publishes the keys `extract` does, which are none of these, as the eager and the lazy session do.
-    let expected: Vec<String> = extract(&thin).components.keys().cloned().collect();
+    assert_eq!(output.stats.components_extracted, 4);
+    // A session lists the same keys and waits for the checker's answer, eager or lazy (the checker's answers are in
+    // `caliper-docgen-semantic`'s `a_session_publishes_a_packages_aliases_as_extract_does`).
+    let expected: Vec<String> = output.components.keys().cloned().collect();
     for lazy in [false, true] {
         let session = match lazy {
             true => caliper_docgen_core::pipeline::WatchSession::lazy(thin.clone()),
             false => caliper_docgen_core::pipeline::WatchSession::new(thin.clone()),
         };
-        let published = session.initialize();
-        assert_eq!(aliases(&published), Vec::<String>::new(), "lazy: {lazy}");
+        drop(session.initialize());
         assert_eq!(session.component_keys(), expected, "lazy: {lazy}");
     }
     // Not when the run has no checker, or is the thin fallback.

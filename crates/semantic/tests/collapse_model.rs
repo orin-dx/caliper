@@ -350,11 +350,9 @@ fn both_lanes(package: &str, project: &[(&str, String)]) -> (tempfile::TempDir, 
         merge_semantic_in(&mut checker, outcome, Default::default(), cx);
         checker
     };
-    let checker = lane(targets_of(&structural));
-    // A checker told the merge's layering leaves unconverted what a layer takes: a prop of another source or a layer's
-    // notable member the merge keeps must still be converted, so the output is the same.
-    let skipping = lane(targets_collapsing(&structural, cx));
-    assert_eq!(skipping.components, checker.components, "a checker skipping layered props gives the same output");
+    // The checker is told the merge's layering, as `extract`, the sessions and the NAPI binding ask it: only then does it
+    // lay out the React layers from its answer (`CollapseContext::checker_layers`).
+    let checker = lane(targets_collapsing(&structural, cx));
     (dir, structural, checker)
 }
 
@@ -723,7 +721,7 @@ fn redteam_each_prop_is_shown_once_and_never_lost() {
         // A dependency's redeclaration of a React name is the dependency's API (ADR 0028, A2: a member is ambient only
         // when every declaration of it is), so it is listed: `DepLegend` declares 4, and `Omit<DepBig, 'onClick'>`
         // reaches with 200, not past `LARGE_API_SOURCE`.
-        if lane == "checker" {
+        if lane != "structural" {
             for (key, react) in [
                 ("CpwrAndDep", &["className", "style", "id", "children"][..]),
                 ("LegendLike", &["className", "onClick", "onAbort"]),
@@ -866,4 +864,170 @@ fn a_source_under_the_threshold_is_still_converted_in_full() {
     assert_eq!(all.components["WithProjectEdge"].props.len(), 201, "200 members and `own`");
     assert_eq!(converting_kept.prop_types, converting_all.prop_types, "every prop's type is asked for");
     assert!(converting_kept.prop_types >= 201, "{converting_kept:?}");
+}
+
+/// A package's props are listed with the package's types and parents, as the checker reads them. React's required
+/// `ProviderProps.value` of a context provider is the component's API, and a package's own `ref` or `onClick` over
+/// React's is the package's (ADR 0028, A2: ambient only when every declaration is), not left to React's element layer.
+#[test]
+fn a_packages_props_are_listed_with_the_packages_types() {
+    let package = "import type * as React from 'react';\n\
+         export interface IconProps { size?: number }\n\
+         export declare const IconPropsProvider: React.Provider<IconProps>;\n\
+         export interface AutosizeProps extends Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'rows'> { \
+         minRows?: number; ref?: React.Ref<Element> }\n\
+         export declare const Autosize: React.ForwardRefExoticComponent<AutosizeProps & React.RefAttributes<Element>>;\n\
+         export declare function Valued(props: React.ProviderProps<string> & React.HTMLAttributes<HTMLDivElement>): \
+         React.JSX.Element;\n\
+         export interface DepLegend { payload?: string[]; className?: string; onClick?: () => void; \
+         onAbort?: () => void }\n";
+    let text = "import type * as React from 'react';\n\
+         import type { ComponentProps } from 'react';\n\
+         import { IconPropsProvider, Autosize, Valued } from 'pkg';\n\
+         import type { DepLegend } from 'pkg';\n\
+         export function Provider(props: ComponentProps<typeof IconPropsProvider>) { return null; }\n\
+         export function Textarea(props: ComponentProps<typeof Autosize>) { return null; }\n\
+         export function MyValued(props: ComponentProps<typeof Valued>) { return null; }\n\
+         export function LegendLike(props: React.ComponentProps<'div'> & { hideIcon?: boolean } & DepLegend) { \
+           return null; }\n"
+        .to_string();
+    let (_dir, _, thin) = both_lanes(package, &[("Components.tsx", text)]);
+    let listed = |output: &ExtractionOutput, key: &str| -> Vec<(String, String, Option<String>)> {
+        output.components[key]
+            .props
+            .values()
+            .map(|prop| {
+                let ty = serde_json::to_string(&prop.prop_type).unwrap();
+                (prop.name.clone(), ty, prop.parent.as_ref().map(|parent| parent.name.clone()))
+            })
+            .collect()
+    };
+    let all: std::collections::BTreeMap<&str, _> =
+        ["Provider", "Textarea", "MyValued", "LegendLike"].into_iter().map(|key| (key, listed(&thin, key))).collect();
+    insta::assert_debug_snapshot!(all);
+    let names = |key: &str| listed(&thin, key).into_iter().map(|(name, ..)| name).collect::<Vec<_>>();
+    assert_eq!(names("Provider"), ["children", "value"]);
+    assert_eq!(names("Textarea"), ["minRows", "ref"]);
+    assert_eq!(names("LegendLike"), ["className", "hideIcon", "onAbort", "onClick", "payload"]);
+    // A required React prop beside an element layer is the component's API, not the layer's.
+    assert_eq!(names("MyValued"), ["value"]);
+}
+
+/// What Storybook's controls show of `key`, once per name: each prop the component lists (with its type and whether it
+/// is required), else as an inheritance layer's member. Layer grouping, names and order are not shown, so they are
+/// left out.
+fn visible(output: &ExtractionOutput, key: &str) -> BTreeSet<(String, String)> {
+    let component = &output.components[key];
+    let mut shown: std::collections::BTreeMap<String, String> = component
+        .props
+        .values()
+        .map(|prop| {
+            let ty = serde_json::to_string(&prop.prop_type).unwrap();
+            (prop.name.clone(), format!("{ty} required={}", prop.required))
+        })
+        .collect();
+    for layer in &component.inheritance {
+        for name in &layer.members {
+            shown.entry(name.clone()).or_insert_with(|| "layer".to_string());
+        }
+    }
+    shown.into_iter().collect()
+}
+
+/// A package component's element attributes are shown, whatever form its props type takes: MUI's
+/// transitions extend `HTMLAttributes<HTMLElement>` (no element of its own: `div`, as the structural resolver reads it),
+/// `StandardProps` omits keys through a distributive conditional, a table cell takes two element layers, and a
+/// component over `ComponentPropsWithRef<'button'>` takes `ref` with the attributes. An element type that names several
+/// elements (`HTMLHeadingElement`) or none (`HTMLElement`) still gives the attributes a layer, and so does each member
+/// of a union props type, and the attributes every member has where an `Omit` applies to a union (MUI's `TextField`).
+/// A provider's `children`, in no element layer, is listed; a forwarded `ref` beside a layer without `ref` is not.
+#[test]
+fn a_packages_element_attributes_are_shown() {
+    let package = "import type * as React from 'react';\n\
+         export type DistributiveOmit<T, K extends keyof any> = T extends any ? Omit<T, K> : never;\n\
+         export type StandardProps<C, Removals extends keyof C = never> = DistributiveOmit<C, 'classes' | Removals> \
+         & { className?: string; style?: React.CSSProperties };\n\
+         export interface TransitionProps extends React.HTMLAttributes<HTMLElement> { in?: boolean }\n\
+         export interface FadeProps extends Omit<TransitionProps, 'children'> { appear?: boolean }\n\
+         export declare function Fade(props: FadeProps): React.JSX.Element;\n\
+         export interface PaginationProps extends StandardProps<React.HTMLAttributes<HTMLDivElement>, 'children' \
+         | 'onChange'> { count?: number }\n\
+         export declare function Pagination(props: PaginationProps): React.JSX.Element;\n\
+         export type CellBase = React.ThHTMLAttributes<HTMLTableHeaderCellElement> & \
+         React.TdHTMLAttributes<HTMLTableDataCellElement>;\n\
+         export interface CellProps extends StandardProps<CellBase, 'align'> { padding?: 'normal' | 'none' }\n\
+         export declare function Cell(props: CellProps): React.JSX.Element;\n\
+         export type BaseOwn = { disabled?: boolean; centerRipple?: boolean };\n\
+         export type BaseProps = BaseOwn & DistributiveOmit<React.ComponentPropsWithRef<'button'>, keyof BaseOwn>;\n\
+         export declare function Base(props: BaseProps): React.JSX.Element;\n\
+         export type HeadingProps = React.ComponentPropsWithoutRef<'h2'> & { level?: number };\n\
+         export declare function Heading(props: HeadingProps): React.JSX.Element;\n\
+         export type MarkProps = Omit<React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement>, HTMLElement>, 'ref'> \
+         & { tone?: string };\n\
+         export declare function Mark(props: MarkProps): React.JSX.Element;\n\
+         export interface FieldBase extends StandardProps<React.ComponentPropsWithRef<'div'>, 'onChange'> \
+         { label?: string }\n\
+         export interface OutlinedField extends FieldBase { variant?: 'outlined' }\n\
+         export interface FilledField extends FieldBase { variant: 'filled'; hiddenLabel?: boolean }\n\
+         export declare function Field(props: OutlinedField | FilledField): React.JSX.Element;\n\
+         export type FieldProps<V extends 'outlined' | 'filled' = 'outlined' | 'filled'> = V extends 'filled' \
+         ? FilledText : OutlinedText;\n\
+         export interface OutlinedText extends Omit<FieldBase, 'lang'> { variant?: 'outlined' }\n\
+         export interface FilledText extends Omit<FieldBase, 'id'> { variant: 'filled' }\n\
+         export declare function TextField<V extends 'outlined' | 'filled'>(props: { variant?: V } \
+         & Omit<FieldProps, 'variant' | 'title'>): React.JSX.Element;\n\
+         export interface IconProps { size?: number }\n\
+         export declare const IconPropsProvider: React.Provider<IconProps>;\n\
+         export type EitherProps = ({ kind: 'button' } & React.ButtonHTMLAttributes<HTMLButtonElement>) \
+         | ({ kind: 'link' } & React.AnchorHTMLAttributes<HTMLAnchorElement>);\n\
+         export declare function Either(props: EitherProps): React.JSX.Element;\n\
+         export interface GroupProps extends React.ComponentPropsWithoutRef<'div'> { max?: number }\n\
+         export declare const Group: React.ForwardRefExoticComponent<GroupProps & React.RefAttributes<HTMLDivElement>>;\n";
+    let text = "import type { ComponentProps } from 'react';\n\
+         import { Fade, Pagination, Cell, Base, Heading, Mark, Field, TextField, IconPropsProvider, Group, \
+         Either } from 'pkg';\n\
+         export function MyFade(props: ComponentProps<typeof Fade>) { return null; }\n\
+         export function MyPagination(props: ComponentProps<typeof Pagination>) { return null; }\n\
+         export function MyCell(props: ComponentProps<typeof Cell>) { return null; }\n\
+         export function MyBase(props: ComponentProps<typeof Base>) { return null; }\n\
+         export function MyHeading(props: ComponentProps<typeof Heading>) { return null; }\n\
+         export function MyMark(props: ComponentProps<typeof Mark>) { return null; }\n\
+         export function MyField(props: ComponentProps<typeof Field>) { return null; }\n\
+         export function MyTextField(props: ComponentProps<typeof TextField>) { return null; }\n\
+         export function MyProvider(props: ComponentProps<typeof IconPropsProvider>) { return null; }\n\
+         export function MyGroup(props: ComponentProps<typeof Group>) { return null; }\n\
+         export function MyEither(props: ComponentProps<typeof Either>) { return null; }\n"
+        .to_string();
+    let (_dir, _, thin) = both_lanes(package, &[("Components.tsx", text)]);
+    // Each name shown, with its type where it is listed. A package's own `className` and `style` over React's are the
+    // package's API and listed with its type (ADR 0028 A2); a union's `variant` is in the checker's member order; no
+    // element layer holds a provider's React `children`, so it is listed.
+    let keys = ["MyFade", "MyPagination", "MyCell", "MyBase", "MyHeading", "MyMark", "MyField", "MyTextField"];
+    let shown: String = [&keys[..], &["MyProvider", "MyGroup", "MyEither"]]
+        .concat()
+        .into_iter()
+        .map(|key| {
+            let (layered, listed): (Vec<_>, Vec<_>) = visible(&thin, key).into_iter().partition(|(_, s)| s == "layer");
+            let listed: Vec<String> = listed.into_iter().map(|(name, shown)| format!("  {name}: {shown}\n")).collect();
+            let layered: Vec<String> = layered.into_iter().map(|(name, _)| name).collect();
+            format!("{key}\n{}  layers ({}): {}\n", listed.concat(), layered.len(), layered.join(", "))
+        })
+        .collect();
+    insta::assert_snapshot!(shown);
+    assert!(visible(&thin, "MyBase").contains(&("ref".to_string(), "layer".to_string())));
+    // An `Omit` of a union keeps what every member keeps: not the key it omits, nor one a member omits.
+    let text_field = visible(&thin, "MyTextField");
+    assert!(text_field.iter().all(|(name, _)| !["id", "lang", "title"].contains(&name.as_str())), "{text_field:?}");
+    assert!(text_field.contains(&("dir".to_string(), "layer".to_string())));
+    let omitted: Vec<_> = thin.components["MyTextField"].inheritance.iter().map(|l| l.omitted.clone()).collect();
+    assert_eq!(omitted.len(), 1, "one element layer: {omitted:?}");
+    assert!(["id", "lang", "onChange", "title"].iter().all(|key| omitted[0].iter().any(|o| o == key)), "{omitted:?}");
+    // Each member's element has its layer: the button's attributes and the anchor's.
+    let layers: Vec<_> = thin.components["MyEither"].inheritance.iter().map(|l| l.html_element.as_deref()).collect();
+    assert_eq!(layers, [Some("button"), Some("a")]);
+    assert!(visible(&thin, "MyEither").is_superset(&BTreeSet::from([
+        ("formAction".to_string(), "layer".to_string()),
+        ("href".to_string(), "layer".to_string()),
+    ])));
+    assert!(visible(&thin, "MyFade").contains(&("onClick".to_string(), "layer".to_string())));
 }

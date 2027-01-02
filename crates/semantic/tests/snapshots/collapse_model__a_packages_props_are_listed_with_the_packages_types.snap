@@ -1,0 +1,82 @@
+---
+source: crates/semantic/tests/collapse_model.rs
+expression: all
+---
+{
+    "LegendLike": [
+        (
+            "className",
+            "{\"kind\":\"string\"}",
+            Some(
+                "HTMLAttributes",
+            ),
+        ),
+        (
+            "hideIcon",
+            "{\"kind\":\"boolean\"}",
+            None,
+        ),
+        (
+            "onAbort",
+            "{\"kind\":\"intersection\",\"members\":[{\"kind\":\"function\",\"typeParams\":[],\"params\":[{\"name\":\"event\",\"type\":{\"kind\":\"named\",\"name\":\"SyntheticEvent\",\"args\":[{\"kind\":\"named\",\"name\":\"HTMLDivElement\",\"args\":[]},{\"kind\":\"named\",\"name\":\"Event\",\"args\":[]}]}}],\"returnType\":{\"kind\":\"void\"}},{\"kind\":\"function\",\"typeParams\":[],\"params\":[],\"returnType\":{\"kind\":\"void\"}}]}",
+            Some(
+                "DOMAttributes",
+            ),
+        ),
+        (
+            "onClick",
+            "{\"kind\":\"intersection\",\"members\":[{\"kind\":\"function\",\"typeParams\":[],\"params\":[{\"name\":\"event\",\"type\":{\"kind\":\"named\",\"name\":\"MouseEvent\",\"args\":[{\"kind\":\"named\",\"name\":\"HTMLDivElement\",\"args\":[]},{\"kind\":\"named\",\"name\":\"MouseEvent\",\"args\":[]}]}}],\"returnType\":{\"kind\":\"void\"}},{\"kind\":\"function\",\"typeParams\":[],\"params\":[],\"returnType\":{\"kind\":\"void\"}}]}",
+            Some(
+                "DOMAttributes",
+            ),
+        ),
+        (
+            "payload",
+            "{\"kind\":\"array\",\"element\":{\"kind\":\"string\"}}",
+            Some(
+                "DepLegend",
+            ),
+        ),
+    ],
+    "MyValued": [
+        (
+            "value",
+            "{\"kind\":\"string\"}",
+            Some(
+                "ProviderProps",
+            ),
+        ),
+    ],
+    "Provider": [
+        (
+            "children",
+            "{\"kind\":\"reactNode\"}",
+            Some(
+                "ProviderProps",
+            ),
+        ),
+        (
+            "value",
+            "{\"kind\":\"named\",\"name\":\"IconProps\",\"args\":[]}",
+            Some(
+                "ProviderProps",
+            ),
+        ),
+    ],
+    "Textarea": [
+        (
+            "minRows",
+            "{\"kind\":\"number\"}",
+            Some(
+                "AutosizeProps",
+            ),
+        ),
+        (
+            "ref",
+            "{\"kind\":\"union\",\"members\":[{\"kind\":\"null\"},{\"kind\":\"named\",\"name\":\"RefObject\",\"args\":[{\"kind\":\"union\",\"members\":[{\"kind\":\"null\"},{\"kind\":\"named\",\"name\":\"Element\",\"args\":[]}]}]},{\"kind\":\"function\",\"typeParams\":[],\"params\":[{\"name\":\"instance\",\"type\":{\"kind\":\"union\",\"members\":[{\"kind\":\"null\"},{\"kind\":\"named\",\"name\":\"Element\",\"args\":[]}]}}],\"returnType\":{\"kind\":\"union\",\"members\":[{\"kind\":\"void\"},{\"kind\":\"function\",\"typeParams\":[],\"params\":[],\"returnType\":{\"kind\":\"union\",\"members\":[{\"kind\":\"void\"},{\"kind\":\"truncated\",\"text\":\"{ [UNDEFINED_VOID_ONLY]: never; }\",\"limit\":{\"type\":\"depth\"}}]}}]}}]}",
+            Some(
+                "AutosizeProps",
+            ),
+        ),
+    ],
+}

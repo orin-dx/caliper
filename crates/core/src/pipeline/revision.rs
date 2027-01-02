@@ -476,7 +476,7 @@ impl Revision {
     pub(crate) fn cold(options: &PipelineOptions, id: u64) -> Revision {
         let mut revision = Revision::resolve_cold(options, id, None);
         revision.tsconfig_files = Arc::new(super::watch::resolved_tsconfig_files(options).into_iter().collect());
-        let (output, keys) = revision.assemble(options, false, |id| {
+        let (output, keys) = revision.assemble(options, super::keeps_undecided(options), |id| {
             revision.resolved.get(id).map(|r| (r.answer(&revision.sites), r.diagnostics.clone()))
         });
         revision.output = Arc::new(output);
@@ -633,7 +633,7 @@ impl Revision {
             keys: FxHashMap::default(),
             lazy: None,
         };
-        let (output, keys) = next.assemble(options, false, |id| {
+        let (output, keys) = next.assemble(options, super::keeps_undecided(options), |id| {
             next.resolved.get(id).map(|r| (r.answer(&next.sites), r.diagnostics.clone()))
         });
         next.output = Arc::new(output);
@@ -723,13 +723,28 @@ impl Revision {
         let mut components = BTreeMap::new();
         let mut keys = FxHashMap::default();
         let mut seen_names: FxHashMap<String, u32> = FxHashMap::default();
-        for (id, _) in component_ids(&self.global, options) {
-            let Some((entry, resolved_diagnostics)) = take(&id) else { continue };
+        let taken: Vec<_> = component_ids(&self.global, options)
+            .into_iter()
+            .filter_map(|(id, _)| take(&id).map(|(entry, diagnostics)| (id, entry, diagnostics)))
+            .collect();
+        // Kept for the checker, an alias with nothing to show is still not published beside a component of its name
+        // that has something to show: it is that component (`export const Alert = InternalAlert`), as the merge decides
+        // (`settle_aliases`).
+        let declared: FxHashSet<String> = match undecided {
+            true => taken
+                .iter()
+                .filter(|(_, entry, _)| !nothing_to_show(entry))
+                .map(|(_, entry, _)| entry.display_name.clone())
+                .collect(),
+            false => FxHashSet::default(),
+        };
+        for (id, entry, resolved_diagnostics) in taken {
             // An alias of an imported component whose package isn't loaded, or a call whose result is no component,
             // has nothing to document.
             // The thin fallback keeps a factory result whose props it declined, naming the callee in `composes`.
             let declined = options.thin_fallback && !entry.composes.is_empty();
-            if nothing_to_show(&entry) && !declined && !undecided {
+            let kept = undecided && !declared.contains(entry.display_name.as_str());
+            if nothing_to_show(&entry) && !declined && !kept {
                 continue;
             }
             let base_name = entry.display_name.clone();

@@ -51,6 +51,9 @@ pub(super) struct Lazy {
     /// The answers resolved so far. An edit carries over the ones it cannot change.
     memo: DashMap<ComponentId, Arc<Resolved>, FxBuildHasher>,
     ctx: Arc<ResolutionContext>,
+    /// Whether the run keeps an alias or factory result with nothing to show for the checker
+    /// ([`crate::pipeline::keeps_undecided`]).
+    keep_undecided: bool,
     /// How many times a component was resolved, for tests.
     #[cfg(test)]
     resolutions: std::sync::atomic::AtomicUsize,
@@ -61,11 +64,13 @@ impl Lazy {
         by_name: FxHashMap<String, Vec<(ComponentId, usize)>>,
         memo: DashMap<ComponentId, Arc<Resolved>, FxBuildHasher>,
         ctx: ResolutionContext,
+        options: &PipelineOptions,
     ) -> Lazy {
         Lazy {
             by_name,
             memo,
             ctx: Arc::new(ctx),
+            keep_undecided: crate::pipeline::keeps_undecided(options),
             #[cfg(test)]
             resolutions: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -131,7 +136,7 @@ impl Revision {
         }
         .into_iter()
         .collect();
-        let lazy = Lazy::new(group_by_name(&global, options), DashMap::default(), ctx);
+        let lazy = Lazy::new(group_by_name(&global, options), DashMap::default(), ctx, options);
         Revision {
             id,
             global,
@@ -249,7 +254,7 @@ impl Revision {
             duration_ms: self.duration_ms,
             output: Arc::new(empty_output()),
             keys: FxHashMap::default(),
-            lazy: Some(Lazy::new(by_name, memo, ctx)),
+            lazy: Some(Lazy::new(by_name, memo, ctx, options)),
         }
         .with_run_wide_output(options);
         let update = self.lazy_delta(&next, &touched, affected_files, start);
@@ -350,18 +355,29 @@ impl Revision {
     /// Only an imported-member alias or a factory result can be left out (when the structural pass has nothing to
     /// show for it), so only those are resolved to decide.
     fn group_positions(&self, name: &str) -> Vec<(String, usize)> {
-        let Some(group) = self.lazy.as_ref().and_then(|lazy| lazy.by_name.get(name)) else { return Vec::new() };
+        let Some(lazy) = self.lazy.as_ref() else { return Vec::new() };
+        let Some(group) = lazy.by_name.get(name) else { return Vec::new() };
+        // Whether each member is an alias or factory result with nothing to show, resolved to decide.
+        let empty: Vec<bool> = group
+            .iter()
+            .map(|(id, index)| {
+                self.global.component_mappings.get(*index).is_some_and(|mapping| {
+                    matches!(mapping.rule, DetectionRule::ImportedMemberAlias | DetectionRule::FactoryResult)
+                        && self.lazy_resolved(id, *index).is_some_and(|resolved| {
+                            resolved.entry.props.is_empty() && resolved.entry.inheritance.is_empty()
+                        })
+                })
+            })
+            .collect();
+        // A run that keeps them for the checker publishes them, as `assemble` does, but not beside a component of their
+        // name that has something to show: they are that component.
+        let keep_empty = lazy.keep_undecided && !empty.contains(&false);
         let mut keyed: Vec<(String, usize)> = Vec::with_capacity(group.len());
         let mut published = 0;
-        for (position, (id, index)) in group.iter().enumerate() {
+        for (position, (_, index)) in group.iter().enumerate() {
             let Some(mapping) = self.global.component_mappings.get(*index) else { continue };
-            if matches!(mapping.rule, DetectionRule::ImportedMemberAlias | DetectionRule::FactoryResult) {
-                let empty = self
-                    .lazy_resolved(id, *index)
-                    .is_some_and(|resolved| resolved.entry.props.is_empty() && resolved.entry.inheritance.is_empty());
-                if empty {
-                    continue;
-                }
+            if empty.get(position).copied().unwrap_or(false) && !keep_empty {
+                continue;
             }
             published += 1;
             // The first occurrence of a name keeps it bare; later ones take their file path, which is unique per file.

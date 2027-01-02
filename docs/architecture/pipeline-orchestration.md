@@ -49,7 +49,6 @@ Each resolution records what it read (`resolver/deps.rs`, a thread-local recorde
 
 **Demand-driven dependencies (removed, ADR 0029).** Until ADR 0029 a resolution that reached a package name the layer lacked grew the layer under a lock and resolved again, with a ledger of unread walks and retries and a background load of every name after three growths. A lazy revision now has one `ResolutionContext` for its life: a request resolves once against it and memoizes the answer (`Revision::lazy_resolved`); two requests that race keep the answer kept first.
 
-
 **Invalidation.** `Revision::next_lazy` applies the change with `apply_change` (shared with `next()`), keeps every memoized `Resolved` for which `id.file != changed && !affected_by(change)` and still exists, and reports the keys of the touched names as `updated_keys`/`removed_keys`; it resolves nothing. `updated_components` is empty: the consumer asks again. `ensure_fresh()` merges the per-file updates; `rebuilt` starts a new lazy revision and reports every memoized name.
 
 **Bounds.** The memo holds at most one `Resolved` per component, and each revision starts a new one from the entries the edit left valid; a context's memos reset with the revision and are bounded by the project's declarations.
@@ -128,6 +127,5 @@ Pipeline-specific findings — fixed vs. still open (see also `docs/edge-cases.m
   - Serving what the readable files gave made each degraded result a second index with its own invariants, and each one it missed was a bug (PR #527, rounds 33–40).
 
 - **A lazy answer depends on every project file's demands, not on a type checker.** A name a component's resolution reads that no project file's `project_demands` mentions (a type used only inside a function body, say) is loaded by a batch run when some other file mentions it, and by a lazy session only if the component's own closure does. `lazy_parity` found two such cases (React's imports, and memos computed before a name loaded) and fixed them; it checks every component of the fixtures and five corpora, in both orders.
-
 
 - **Watch mode does not observe `node_modules`.** A change to a tsconfig, jsconfig, `package.json` or lockfile in or above a source directory (`WatchSession::is_resolution_config`) does reach `update_file`, which rebuilds the session from scratch (`Revision::rebuilt`) and returns the full delta; watchers add those files with `resolution_config_files()`. A package edited in place without a lockfile change still needs `rebuild()`.

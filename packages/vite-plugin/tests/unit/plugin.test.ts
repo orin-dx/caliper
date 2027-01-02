@@ -1329,7 +1329,9 @@ describe('caliperDocgen', () => {
     it('passes no loadDependencies to the NAPI call', () => {
       const p = caliperDocgen({ srcDirs: ['src'] })
       ;(p.configResolved as Function)({ root: '/project' })
-      expect(napi.createSession).toHaveBeenCalledWith(expect.not.objectContaining({ loadDependencies: expect.anything() }))
+      expect(napi.createSession).toHaveBeenCalledWith(
+        expect.not.objectContaining({ loadDependencies: expect.anything() }),
+      )
       expect(Object.keys(vi.mocked(napi.createSession).mock.calls[0]![0])).not.toContain('loadDependencies')
     })
   })

@@ -101,7 +101,7 @@ fn place(
     };
     let reads = inputs.body.as_ref().map(|body| body.reads.iter().cloned().collect()).unwrap_or_default();
     entry.relevance = Some(std::sync::Arc::new(Placement { left, used, narrows, reads }));
-    narrow_with(entry, attributes);
+    narrow_with(entry, attributes, false);
 }
 
 /// React's attributes of a component's HTML element layers under `htmlAttributes: full`, held apart from its listing
@@ -249,20 +249,30 @@ impl Placement {
 /// [`apply`] and at the end of each merge of the checker's props, which may list again what the structural answer
 /// left out.
 pub(crate) fn narrow(entry: &mut ComponentEntry) {
-    narrow_with(entry, &Attributes::default());
+    narrow_with(entry, &Attributes::default(), false);
+}
+
+/// [`narrow`] for the merge of a run whose structural answer read no package (`CollapseContext::checker_layers`): its
+/// placement never saw a package's redeclaration of a React name (a library's own `onClick`), which makes the member
+/// API (ADR 0028, A2: ambient only when every declaration is). A listed prop leaves only when the placement leaves it
+/// from every source that declares it, as the placement of a run that reads the package decides.
+pub(crate) fn narrow_by_every_declaration(entry: &mut ComponentEntry) {
+    narrow_with(entry, &Attributes::default(), true);
 }
 
 /// [`narrow`], with the held `attributes` taken as listed props: each the placement keeps is listed, and each it leaves
 /// out moves to its layer at its place in name order among the listed props left out, as it would had it been listed.
 /// Without a placement every one is listed.
-fn narrow_with(entry: &mut ComponentEntry, attributes: &Attributes) {
+fn narrow_with(entry: &mut ComponentEntry, attributes: &Attributes, every_declaration: bool) {
     let Some(placement) = entry.relevance.clone() else {
         attributes.list_all(entry);
         return;
     };
     let ComponentEntry { props, notable_inherited, inheritance, .. } = entry;
-    let leaves =
-        |name: &str, prop: &ParsedProp| prop.parent.as_ref().is_some_and(|parent| placement.leaves(name, parent));
+    let leaves = |name: &str, prop: &ParsedProp| {
+        prop.parent.as_ref().is_some_and(|parent| placement.leaves(name, parent))
+            && (!every_declaration || prop.declarations.iter().all(|declared| placement.leaves(name, declared)))
+    };
     // The listed props left out, in the order they join their layers: `props` (the held attributes among them, by
     // name), then `notableInherited`.
     let mut left: Vec<(String, Arc<ParsedProp>)> = Vec::new();
@@ -990,6 +1000,46 @@ mod tests {
                 ("DOMAttributes", &strings(&["onBlur", "onClick"]), &Vec::new()),
                 ("HTMLAttributes", &strings(&["title"]), &strings(&["title"])),
             ]
+        );
+    }
+
+    #[test]
+    fn a_run_that_reads_no_package_leaves_a_listed_prop_only_when_every_declaration_is_left() {
+        // A library's own `onClick` over React's: the structural answer, which reads no package, saw React's
+        // declaration alone, so the placement leaves `onClick` of `DOMAttributes`. The package's declaration keeps it
+        // listed there; `onBlur`, which React alone declares, leaves either way.
+        let package = "/p/node_modules/lib/index.d.ts";
+        let declared = |name: &str, declarations: Vec<PropParent>| {
+            let (name, prop) = listed(name, "DOMAttributes", REACT);
+            let mut prop = ParsedProp::clone(&prop);
+            prop.declarations = declarations;
+            (name, Arc::new(prop))
+        };
+        let entry = || {
+            let mut entry = button(vec![
+                declared("onClick", vec![parent("DOMAttributes", REACT), parent("LibProps", package)]),
+                declared("onBlur", vec![parent("DOMAttributes", REACT)]),
+                listed("variant", "ButtonProps", OWN),
+            ]);
+            let left = sources(&entry, &Attributes::default(), ["onBlur", "onClick"].into_iter());
+            entry.relevance = Some(Arc::new(Placement { left, narrows: true, ..Default::default() }));
+            entry
+        };
+        let shown = |entry: &ComponentEntry| {
+            let layers = entry.inheritance.iter().map(|layer| (layer.type_name.clone(), layer.members.clone()));
+            (entry.props.keys().cloned().collect::<Vec<_>>(), layers.collect::<Vec<_>>())
+        };
+        let mut every = entry();
+        narrow_by_every_declaration(&mut every);
+        assert_eq!(
+            shown(&every),
+            (strings(&["onClick", "variant"]), vec![("DOMAttributes".to_owned(), strings(&["onBlur"]))])
+        );
+        let mut any = entry();
+        narrow(&mut any);
+        assert_eq!(
+            shown(&any),
+            (strings(&["variant"]), vec![("DOMAttributes".to_owned(), strings(&["onBlur", "onClick"]))])
         );
     }
 

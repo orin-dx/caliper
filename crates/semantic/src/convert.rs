@@ -266,9 +266,15 @@ pub(crate) struct Composed {
     pub(crate) generated: Vec<(String, String)>,
     /// For each of `whole` with any, the keys the `Omit`s on the way to it remove ([`Converter::with_keys`]).
     pub(crate) omits: Vec<(String, String, Arc<[String]>)>,
-    /// Each element attribute type it keeps every member of, as (name, file, element, omitted keys).
-    pub(crate) react: Vec<(String, String, String, Arc<[String]>)>,
+    /// Each element attribute type it keeps every member of.
+    pub(crate) react: Vec<ReactLayer>,
 }
+
+/// An element attribute type a props type keeps every member of, as (name, file, element, omitted keys).
+pub(crate) type ReactLayer = (String, String, String, Arc<[String]>);
+
+/// A future a recursive walk boxes.
+type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<T, CallError>> + Send + 'a>>;
 
 /// What declares a type: the alias it was written through, else its interface or class.
 #[derive(Debug, Clone)]
@@ -1052,9 +1058,13 @@ impl Converter {
     /// is not looked into: a conditional, a union. What it holds is not proven to reach whole, and the merge does not
     /// collapse it (`SemanticComponent::whole`). The third is the interfaces a mapped type copies as a generated key set
     /// (`SemanticComponent::generated`), found through every edge, whole or not.
-    pub(crate) async fn composes(&self, props_type: &TypeInfo) -> Result<Composed, CallError> {
+    ///
+    /// With `checker_layers` (a run that lays out the React layers from the answer), a union reached whole keeps the
+    /// element layers every member keeps whole ([`Self::common_react_layers`]): the lib's `Omit` of a union (MUI's
+    /// `Omit<TextFieldProps, 'variant'>`) keeps the keys every member has.
+    pub(crate) async fn composes(&self, props_type: &TypeInfo, checker_layers: bool) -> Result<Composed, CallError> {
         let mut names: Vec<String> = Vec::new();
-        let mut react: Vec<(String, String, String, Arc<[String]>)> = Vec::new();
+        let mut react: Vec<ReactLayer> = Vec::new();
         let mut reached: Vec<(String, String)> = Vec::new();
         let mut omits: Vec<(String, String, Arc<[String]>)> = Vec::new();
         let mut generated: Vec<(String, String)> = Vec::new();
@@ -1079,7 +1089,7 @@ impl Converter {
                     // merge lays out, with the keys removed on the way to it.
                     if !below_react
                         && whole
-                        && let Some(PropType::HtmlAttributes { element, .. }) = self.html_family(&info, origin).await?
+                        && let Some(element) = self.layer_element(&info, origin).await?
                         && !react.iter().any(|(_, _, seen, _)| *seen == element)
                     {
                         react.push((origin.name.clone(), origin.file.clone(), element, omitted.clone()));
@@ -1140,6 +1150,15 @@ impl Converter {
                 }
                 continue;
             }
+            if checker_layers && whole && !below_react && info.flags & flag::UNION != 0 {
+                for (name, file, element, inner) in self.common_react_layers(&info).await? {
+                    if !react.iter().any(|(_, _, seen, _)| *seen == element) {
+                        let mut keys = inner.to_vec();
+                        keys.extend(omitted.iter().filter(|outer| !inner.contains(outer)).cloned());
+                        react.push((name, file, element, keys.into()));
+                    }
+                }
+            }
             let parts = if info.flags & flag::INTERSECTION != 0 {
                 self.parts(info.id, Parts::Members).await?
             } else {
@@ -1161,6 +1180,34 @@ impl Converter {
             reached.iter().any(|(reached_name, reached_file)| reached_name == name && reached_file == file)
         });
         Ok(Composed { names: known.then_some(names), whole: reached, generated, omits, react })
+    }
+
+    /// The element attribute layers ([`Composed::react`]) every member of the union `info` that is an object type keeps
+    /// whole, each as the first member has it and with the keys any member removes: the union's keys are the ones every
+    /// member has.
+    fn common_react_layers<'a>(&'a self, info: &'a TypeInfo) -> Boxed<'a, Vec<ReactLayer>> {
+        Box::pin(async move {
+            let mut common: Option<Vec<ReactLayer>> = None;
+            for member in self.members(info).await? {
+                if member.flags & (flag::OBJECT | flag::INTERSECTION) == 0 {
+                    continue;
+                }
+                let layers = self.composes(&member, true).await?.react;
+                common = Some(match common {
+                    None => layers,
+                    Some(seen) => seen
+                        .into_iter()
+                        .filter_map(|(name, file, element, omitted)| {
+                            let (.., other) = layers.iter().find(|(_, _, other, _)| *other == element)?;
+                            let mut keys = omitted.to_vec();
+                            keys.extend(other.iter().filter(|key| !omitted.contains(key)).cloned());
+                            Some((name, file, element, keys.into()))
+                        })
+                        .collect(),
+                });
+            }
+            Ok(common.unwrap_or_default())
+        })
     }
 
     /// The string literals of `keys` (the second argument of an `Omit`, a union of them), each once, then `omitted`,
@@ -2056,6 +2103,31 @@ impl Converter {
             return Ok(Some(self.named_type(info, &origin, cx).await?));
         }
         Ok(None)
+    }
+
+    /// The element of the attribute layer `info` is: [`Self::html_family`]'s, and for an attribute type whose argument
+    /// names no one element (`HTMLAttributes<HTMLElement>`, `HTMLHeadingElement` for `h1` to `h6`), directly or as
+    /// `DetailedHTMLProps`' first argument, the one its name stands for (`div`, [`html_element_for`]), as the structural
+    /// resolver names it. A layer's element only groups its attributes; a prop's type is never named from a guess.
+    async fn layer_element(&self, info: &TypeInfo, origin: &Origin) -> Result<Option<String>, CallError> {
+        if let Some(PropType::HtmlAttributes { element, .. }) = self.html_family(info, origin).await? {
+            return Ok(Some(element));
+        }
+        if !origin.in_react() {
+            return Ok(None);
+        }
+        let attributes = match origin.alias {
+            false => Some(origin.clone()),
+            true if origin.name == "DetailedHTMLProps" && !info.alias_type_arguments.is_empty() => {
+                let arguments = self.alias_arguments(info.id).await?;
+                match arguments.first() {
+                    Some(first) => self.origin(first).await?.filter(|inner| inner.in_react() && !inner.alias),
+                    None => None,
+                }
+            }
+            true => None,
+        };
+        Ok(attributes.and_then(|attributes| html_element_for(&attributes.name)).map(str::to_string))
     }
 
     /// The attributes of a DOM element, when `info` is one of React's attribute types for it: `HTMLAttributes<T>` and
