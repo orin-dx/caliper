@@ -118,7 +118,7 @@ known.rs          — library shortcuts: VariantProps, sx, css, cva, tv, defineR
 react_types.rs    — React builtin recognition + notable HTML attribute table
 import_map.rs     — import binding resolution
 cache.rs          — DTS parse cache (content-hash keys, msgpack, atomic write, discarded when the build changes)
-toon.rs           — TOON token-optimized output
+toon.rs           — TOON token-optimized output, encoded by michi-core
 panic_guard.rs    — contain_panic, the one panic-containment boundary (ADR 0005)
 ```
 

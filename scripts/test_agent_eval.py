@@ -12,20 +12,20 @@ import weekly
 TOON = """docgenComponents[2]:
   component:Button:
     filePath: /r/src/Button.tsx
-    props[4] {name,required,type,default,source,degradedBy,description}:
-      kind,false,'primary'|'secondary',,ButtonProps,,"Visual kind, one of two"
-      size,false,'sm'|'md'|'lg'|...(+3),,ButtonProps,,
-      onClick,false,"(MouseEvent<HTMLButtonElement>, boolean) => void",,DOMAttributes,,
-      theme,true,Theme,,ButtonProps,unexpandedReference,
-    inheritance[2] {typeName,htmlElement,totalProps,members}:
+    props[4]{name,required,type,default,source,degradedBy,description}:
+      kind,false,'primary'|'secondary',"",ButtonProps,"","Visual kind, one of two"
+      size,false,'sm'|'md'|'lg'|...(+3),"",ButtonProps,"",""
+      onClick,false,"(MouseEvent<HTMLButtonElement>, boolean) => void","",DOMAttributes,"",""
+      theme,true,Theme,"",ButtonProps,unexpandedReference,""
+    inheritance[2]{typeName,htmlElement,totalProps,members}:
       React.ButtonHTMLAttributes,button,40,form|name|type
-      React.HTMLAttributes,div,200,
+      React.HTMLAttributes,div,200,""
   component:Card:
-    filePath: /r/src/Card.tsx
-    props[3] {name,required,type,default,source,description}:
-      title,true,string,,CardProps,
-      count,false,number|undefined,,CardProps,
-      tone,false,'a'|'it\\'s',,CardProps,
+    filePath: "/r/src/Card.tsx"
+    props[3]{name,required,type,default,source,description}:
+      title,true,string,"",CardProps,""
+      count,false,number|undefined,"",CardProps,"a\\nb"
+      tone,false,"'a'|'it\\\\'s'","",CardProps,""
 diagnostics[1]:
   [Warning]: Something (src/Card.tsx)
 stats: extracted=2, parsed=2, cacheHits=0, durationMs=3
@@ -45,6 +45,7 @@ class Rows(unittest.TestCase):
     def test_quoted_cells(self):
         self.assertEqual(ev.split_row('a,"b, c",d'), ['a', 'b, c', 'd'])
         self.assertEqual(ev.split_row('a,"say \\"hi\\"",'), ['a', 'say "hi"', ''])
+        self.assertEqual(ev.split_row('"a\\nb","c\\\\d",""'), ['a\nb', 'c\\d', ''])
 
     def test_commas_the_renderer_left_in_the_last_cell(self):
         self.assertEqual(ev.row('x,true,string,,P,one, two', ['name', 'required', 'type', 'default', 'source', 'description']),
