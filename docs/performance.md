@@ -8,7 +8,7 @@ The per-pull-request scorecard that used to enforce these numbers is gone. It ca
 
 What a user gets by default since ADR 0029: the checker, and no dependency declarations loaded by caliper's own pass.
 
-`extract --json --quiet --no-cache --src src`, release builds of origin/main b884b58b and this branch, two runs each, `/usr/bin/time -l`, load average 64 to 79 (shared machine; counts, not wall time): gate-large (938 components) peak RSS 691 and 707 MB to 635 and 634 MB, instructions 60.4 and 61.3 G to 55.0 and 55.0 G; Chakra `packages/react` (629 components on main, 675 here) 1,018 and 1,071 MB to 826 and 831 MB, 86.1 and 94.8 G to 66.0 and 67.4 G. Each side's two outputs were identical. Listed props on gate-large fall from 80,758 to 9,253 and layer members rise from 470,180 to 703,496: 71,500 props moved from the listing into the checker's layers.
+`extract --json --quiet --no-cache --src src`, release builds of origin/main 9efc3830 and this change, two runs each, `/usr/bin/time -l`, load average 6 to 28 (shared machine; counts, not wall time): gate-large (938 components) peak RSS 667 and 669 MB to 606 and 613 MB, instructions 60.6 and 60.1 G to 55.7 and 55.9 G; Chakra `packages/react` (629 components on main, 676 here) 982 and 972 MB to 1,265 and 1,284 MB, 87.0 and 86.7 G to 71.6 and 71.9 G. Each side's two outputs were identical. Chakra's peak RSS rises by 30%: the checker lays out every component's React element layers from its answer, which keeps more of its types alive. Listed props on gate-large fall from 81,027 to 9,773 and layer members rise from 470,180 to 719,236: 71,576 props moved from the listing into the checker's layers.
 
 ## Results with the checker and dependencies, 2026-11-23
 
