@@ -1183,8 +1183,8 @@ mod tests {
 
         let toon = session_component_toon(session_id, "Button".into()).await.expect("slice").expect("a component");
         assert!(toon.starts_with("component:Button:\n"), "{toon}");
-        assert!(toon.contains("  props[2] {name,required,type,default,source,description}:\n"), "{toon}");
-        assert!(toon.contains("\n    size,false,'sm'|'lg',,"), "a literal union is quoted: {toon}");
+        assert!(toon.contains("  props[2]{name,required,type,default,source,description}:\n"), "{toon}");
+        assert!(toon.contains("\n    size,false,'sm'|'lg',\"\","), "a literal union is quoted: {toon}");
         assert!(!toon.contains("docgenComponents"), "one component, not the project's output: {toon}");
         close_session(session_id);
     }

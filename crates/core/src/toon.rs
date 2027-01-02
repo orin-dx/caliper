@@ -1,8 +1,10 @@
 //! TOON (Token-Optimized Object Notation) renderer for Component Extraction metadata.
 //!
-//! Inspired by `michi` (TOON lists and token-optimized agent formatting).
-//! Formats component props and metadata into a compact, low-token text format
-//! ideal for LLM prompts, agent context windows, and terminal summaries.
+//! Formats component props and metadata into a compact, low-token text format for LLM prompts, agent context windows
+//! and terminal summaries. The `props` and `inheritance` tables and the `filePath`, `description` and `discriminant`
+//! lines are written by `michi-core`, so their cells are quoted and escaped as TOON 4.4 requires: a cell is in double
+//! quotes when it is empty or holds a `:`, `,`, `"`, `\`, a bracket or brace, starts with `-` or `#`, or reads as a
+//! number, `true`, `false` or `null`. The `component:`, `diagnostics` and `stats` lines keep their own layout.
 //!
 //! # Lossy by design
 //!
@@ -29,6 +31,9 @@
 
 use std::fmt::Write;
 
+use michi_core::kv::{KvItem, render_kv};
+use michi_core::toon::{ToonOptions, Value, escape_value_quoted, render_toon};
+
 use crate::types::{ComponentEntry, Diagnostic, DiagnosticSeverity, ExtractionOutput, PropType};
 
 /// The most names of a collapsed layer's `members` one `inheritance` row lists.
@@ -48,84 +53,92 @@ const PROP_TAGS: [&str; 3] = ["deprecated", "see", "since"];
 pub fn render_component_toon(entry: &ComponentEntry) -> String {
     let mut out = String::new();
     writeln!(out, "component:{}:", entry.display_name).ok();
-    writeln!(out, "  filePath: {}", entry.file_path).ok();
+    let mut fields = vec![KvItem::new("filePath", entry.file_path.as_str())];
     if !entry.description.trim().is_empty() {
-        writeln!(out, "  description: {}", entry.description.replace('\n', " ")).ok();
+        fields.push(KvItem::new("description", entry.description.replace('\n', " ")));
     }
-
     if let Some(discriminant) = &entry.discriminant_prop {
-        writeln!(out, "  discriminant: {discriminant}").ok();
+        fields.push(KvItem::new("discriminant", discriminant.as_str()));
     }
+    push_indented(&mut out, &render_kv(&fields).unwrap_or_else(|err| render_error("fields", &err)));
 
     if !entry.props.is_empty() {
         // A column exists only when some prop has something to put in it.
         let degraded = entry.props.values().any(|prop| !prop.degraded_by.is_empty());
-        let degraded_header = if degraded { "degradedBy," } else { "" };
         let tagged = entry.props.values().any(|prop| !prop_tags_cell(prop).is_empty());
-        let tags_header = if tagged { "tags," } else { "" };
-        writeln!(
-            out,
-            "  props[{}] {{name,required,type,default,source,{degraded_header}{tags_header}description}}:",
-            entry.props.len()
-        )
-        .ok();
-        for (prop_name, prop) in &entry.props {
-            let req_str = if prop.required { "true" } else { "false" };
-            let type_str = format_type_compact(&prop.prop_type);
-            let default_str = prop.default_value.as_ref().map(|d| d.value.as_str()).unwrap_or("");
-            let source_str = prop.parent.as_ref().map(|parent| parent.name.as_str()).unwrap_or("");
-            let desc_str = prop.description.replace('\n', " ");
-
-            // Format as CSV line: escape strings containing commas or quotes if needed
-            let degraded_cell =
-                if degraded { format!("{},", escape_toon_val(&prop.degraded_by.join("|"))) } else { String::new() };
-            let tags_cell = if tagged { format!("{},", escape_toon_val(&prop_tags_cell(prop))) } else { String::new() };
-            writeln!(
-                out,
-                "    {},{},{},{},{},{}{}{}",
-                escape_toon_val(prop_name),
-                req_str,
-                escape_toon_val(&type_str),
-                escape_toon_val(default_str),
-                escape_toon_val(source_str),
-                degraded_cell,
-                tags_cell,
-                escape_toon_val(&desc_str)
-            )
-            .ok();
-        }
+        let mut columns = vec!["name", "required", "type", "default", "source"];
+        columns.extend(degraded.then_some("degradedBy"));
+        columns.extend(tagged.then_some("tags"));
+        columns.push("description");
+        let rows = entry
+            .props
+            .iter()
+            .map(|(prop_name, prop)| {
+                let mut row = vec![
+                    Value::from(prop_name.as_str()),
+                    Value::Bool(prop.required),
+                    Value::from(format_type_compact(&prop.prop_type)),
+                    Value::from(prop.default_value.as_ref().map_or("", |d| d.value.as_str())),
+                    Value::from(prop.parent.as_ref().map_or("", |parent| parent.name.as_str())),
+                ];
+                if degraded {
+                    row.push(Value::from(prop.degraded_by.join("|")));
+                }
+                if tagged {
+                    row.push(Value::from(prop_tags_cell(prop)));
+                }
+                row.push(Value::from(prop.description.replace('\n', " ")));
+                row
+            })
+            .collect();
+        push_list(&mut out, "props", &columns, rows);
     }
 
     if !entry.inheritance.is_empty() {
         // A collapsed layer lists the names of the props it declares; the column exists only when one does.
         let members = entry.inheritance.iter().any(|layer| !layer.members.is_empty());
-        let members_header = if members { ",members" } else { "" };
-        writeln!(
-            out,
-            "  inheritance[{}] {{typeName,htmlElement,totalProps{members_header}}}:",
-            entry.inheritance.len()
-        )
-        .ok();
-        for layer in &entry.inheritance {
-            let elem_str = layer.html_element.as_deref().unwrap_or("none");
-            let members_cell = if members {
-                format!(",{}", escape_toon_val(&truncate_with_indicator(&layer.members, LAYER_MEMBERS_LIMIT, "|")))
-            } else {
-                String::new()
-            };
-            writeln!(
-                out,
-                "    {},{},{}{}",
-                escape_toon_val(&layer.type_name),
-                escape_toon_val(elem_str),
-                layer.total_props,
-                members_cell
-            )
-            .ok();
-        }
+        let mut columns = vec!["typeName", "htmlElement", "totalProps"];
+        columns.extend(members.then_some("members"));
+        let rows = entry
+            .inheritance
+            .iter()
+            .map(|layer| {
+                let mut row = vec![
+                    Value::from(layer.type_name.as_str()),
+                    Value::from(layer.html_element.as_deref().unwrap_or("none")),
+                    Value::from(layer.total_props),
+                ];
+                if members {
+                    row.push(Value::from(truncate_with_indicator(&layer.members, LAYER_MEMBERS_LIMIT, "|")));
+                }
+                row
+            })
+            .collect();
+        push_list(&mut out, "inheritance", &columns, rows);
     }
 
     out
+}
+
+/// Append `block` one level (two spaces) under the `component:` line, each line ending in a newline.
+fn push_indented(out: &mut String, block: &str) {
+    for line in block.lines() {
+        writeln!(out, "  {line}").ok();
+    }
+}
+
+/// Append the TOON table `name[N]{columns}:` and its rows, one level under the `component:` line. No cell is cut: the
+/// limits above already bound the long ones.
+fn push_list(out: &mut String, name: &str, columns: &[&str], rows: Vec<Vec<Value>>) {
+    let columns = columns.iter().map(|column| (*column).to_owned()).collect();
+    let options = ToonOptions::new(name, columns, rows).max_cell_len(usize::MAX);
+    push_indented(out, &render_toon(&options).unwrap_or_else(|err| render_error(name, &err)));
+}
+
+/// The `name: "reason"` line written in place of a block michi refuses. Unreachable with the fixed, distinct column
+/// names and equal-length rows above, but it says so in the output instead of dropping the block.
+fn render_error(name: &str, err: &dyn std::fmt::Display) -> String {
+    format!("{name}: {}", escape_value_quoted(&format!("not rendered: {err}")))
 }
 
 /// One component as an agent reads it: its [`render_component_toon`] table, then the diagnostics that say its props may
@@ -299,15 +312,6 @@ fn quote_literal(value: &str) -> String {
     format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
-/// Escape a TOON field value if it contains commas, newlines, or quotes.
-fn escape_toon_val(val: &str) -> String {
-    if val.contains(',') || val.contains('\n') || val.contains('"') {
-        format!("\"{}\"", val.replace('"', "\\\"").replace('\n', " "))
-    } else {
-        val.to_string()
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::disallowed_methods, reason = "tests build degraded types directly")]
 mod tests {
@@ -349,12 +353,12 @@ mod tests {
             exports: Vec::new(),
         };
 
-        let toon = render_component_toon(&entry);
-        assert!(toon.contains("component:Button:"));
-        assert!(toon.contains("filePath: src/Button.tsx"));
-        assert!(toon.contains("props[1] {name,required,type,default,source,description}:"));
-        assert!(toon.contains("variant,false,'primary'|'secondary',"));
-        assert!(toon.contains("Visual variant"));
+        assert_eq!(
+            render_component_toon(&entry),
+            "component:Button:\n  filePath: src/Button.tsx\n  description: Standard button component\n  \
+             props[1]{name,required,type,default,source,description}:\n    \
+             variant,false,'primary'|'secondary',\"\\\"primary\\\"\",\"\",Visual variant\n"
+        );
     }
 
     #[test]
@@ -610,9 +614,9 @@ mod tests {
             vec![],
         );
         let toon = render_component_toon(&entry);
-        assert!(toon.contains("props[2] {name,required,type,default,source,description}:\n"), "{toon}");
-        assert!(toon.contains("\n    id,false,string,,,\n"), "no declaring type: an empty source\n{toon}");
-        assert!(toon.contains("\n    size,false,string,,WidgetProps,\n"), "{toon}");
+        assert!(toon.contains("props[2]{name,required,type,default,source,description}:\n"), "{toon}");
+        assert!(toon.contains("\n    id,false,string,\"\",\"\",\"\"\n"), "no declaring type: an empty source\n{toon}");
+        assert!(toon.contains("\n    size,false,string,\"\",WidgetProps,\"\"\n"), "{toon}");
     }
 
     #[test]
@@ -628,10 +632,13 @@ mod tests {
             vec![],
         );
         let toon = render_component_toon(&entry);
-        assert!(toon.contains("props[3] {name,required,type,default,source,degradedBy,description}:\n"), "{toon}");
-        assert!(toon.contains("\n    status,false,opaque(keyof Foo),,P,mappedType,\n"), "{toon}");
-        assert!(toon.contains("\n    either,false,string|opaque(keyof Foo),,P,mappedType,\n"), "{toon}");
-        assert!(toon.contains("\n    size,false,string,,P,,\n"), "a prop without one has an empty cell\n{toon}");
+        assert!(toon.contains("props[3]{name,required,type,default,source,degradedBy,description}:\n"), "{toon}");
+        assert!(toon.contains("\n    status,false,opaque(keyof Foo),\"\",P,mappedType,\"\"\n"), "{toon}");
+        assert!(toon.contains("\n    either,false,string|opaque(keyof Foo),\"\",P,mappedType,\"\"\n"), "{toon}");
+        assert!(
+            toon.contains("\n    size,false,string,\"\",P,\"\",\"\"\n"),
+            "a prop without one has an empty cell\n{toon}"
+        );
     }
 
     #[test]
@@ -675,11 +682,11 @@ mod tests {
             ],
         );
         let toon = render_component_toon(&entry);
-        assert!(toon.contains("inheritance[3] {typeName,htmlElement,totalProps,members}:\n"), "{toon}");
+        assert!(toon.contains("inheritance[3]{typeName,htmlElement,totalProps,members}:\n"), "{toon}");
         let first = (0..24).map(|n| format!("p{n}")).collect::<Vec<_>>().join("|");
         assert!(toon.contains(&format!("\n    HTMLAttributes,none,30,{first}|...(+6)\n")), "{toon}");
         assert!(toon.contains("\n    Small,none,2,a|b\n"), "{toon}");
-        assert!(toon.contains("\n    Expanded,none,0,\n"), "an expanded layer has an empty cell\n{toon}");
+        assert!(toon.contains("\n    Expanded,none,0,\"\"\n"), "an expanded layer has an empty cell\n{toon}");
     }
 
     #[test]
@@ -694,7 +701,7 @@ mod tests {
             used: Vec::new(),
         };
         let toon = render_component_toon(&entry_with(vec![], vec![layer]));
-        assert!(toon.contains("inheritance[1] {typeName,htmlElement,totalProps}:\n    Base,div,3\n"), "{toon}");
+        assert!(toon.contains("inheritance[1]{typeName,htmlElement,totalProps}:\n    Base,div,3\n"), "{toon}");
     }
 
     fn diagnostic(severity: crate::types::DiagnosticSeverity, message: &str, help: Option<&str>) -> Diagnostic {
@@ -767,12 +774,14 @@ mod tests {
         let toon =
             render_component_toon(&entry_with(vec![prop("variant", variant, None), prop("size", size, None)], vec![]));
         assert!(
-            toon.contains("\n    size,false,'default'|'xs'|'sm'|'lg'|'icon'|'icon-xs'|'icon-sm'|'icon-lg'|null,,,\n"),
+            toon.contains(
+                "\n    size,false,'default'|'xs'|'sm'|'lg'|'icon'|'icon-xs'|'icon-sm'|'icon-lg'|null,\"\",\"\",\"\"\n"
+            ),
             "{toon}"
         );
         assert!(
             toon.contains(
-                "\n    variant,false,'default'|'destructive'|'outline'|'secondary'|'ghost'|'link'|'success'|'warning',,,\n"
+                "\n    variant,false,'default'|'destructive'|'outline'|'secondary'|'ghost'|'link'|'success'|'warning',\"\",\"\",\"\"\n"
             ),
             "{toon}"
         );
@@ -795,7 +804,7 @@ mod tests {
         };
         let toon = render_component_toon(&entry_with(vec![prop("onChange", on_change, None)], vec![]));
         assert!(
-            toon.contains("\n    onChange,false,\"(value: string, index?: number, boolean) => void\",,,\n"),
+            toon.contains("\n    onChange,false,\"(value: string, index?: number, boolean) => void\",\"\",\"\",\"\"\n"),
             "{toon}"
         );
     }
@@ -810,16 +819,56 @@ mod tests {
         let bare_deprecated = tagged_prop("older", PropType::String, &[("deprecated", "")]);
         let plain = prop("plain", PropType::String, None);
         let toon = render_component_toon(&entry_with(vec![tagged, bare_deprecated, plain], vec![]));
-        assert!(toon.contains("props[3] {name,required,type,default,source,tags,description}:\n"), "{toon}");
+        assert!(toon.contains("props[3]{name,required,type,default,source,tags,description}:\n"), "{toon}");
         assert!(
-            toon.contains("\n    old,false,string,,,\"deprecated=use `next`;see=https://x.dev/a,b;since=2.1\",Doc\n"),
+            toon.contains(
+                "\n    old,false,string,\"\",\"\",\"deprecated=use `next`;see=https://x.dev/a,b;since=2.1\",Doc\n"
+            ),
             "{toon}"
         );
-        assert!(toon.contains("\n    older,false,string,,,deprecated,Doc\n"), "{toon}");
-        assert!(toon.contains("\n    plain,false,string,,,,\n"), "{toon}");
+        assert!(toon.contains("\n    older,false,string,\"\",\"\",deprecated,Doc\n"), "{toon}");
+        assert!(toon.contains("\n    plain,false,string,\"\",\"\",\"\",\"\"\n"), "{toon}");
 
         let untagged = render_component_toon(&entry_with(vec![prop("plain", PropType::String, None)], vec![]));
-        assert!(untagged.contains("props[1] {name,required,type,default,source,description}:\n"), "{untagged}");
+        assert!(untagged.contains("props[1]{name,required,type,default,source,description}:\n"), "{untagged}");
+    }
+
+    #[test]
+    fn cells_and_lines_are_quoted_and_escaped_as_toon_requires() {
+        let with_default = |name: &str, prop_type: PropType, default: &str, description: &str| {
+            std::sync::Arc::new(ParsedProp::new(
+                name.into(),
+                prop_type,
+                false,
+                Some(crate::types::DefaultValue { value: default.into(), computed: false }),
+                description.into(),
+                Default::default(),
+                None,
+                vec![],
+            ))
+        };
+        let mut entry = entry_with(
+            vec![
+                with_default("count", PropType::Number, "1", "Step: how far"),
+                with_default("on", PropType::Boolean, "true", "a\nb"),
+                with_default("offset", PropType::Number, "-1", "back\\slash"),
+                with_default("items", PropType::Array(Box::new(PropType::String)), "[]", "#1 pick"),
+                with_default("label", PropType::String, "`a\nb`", "null"),
+            ],
+            vec![],
+        );
+        entry.file_path = "app/[id]/Widget.tsx".into();
+        entry.description = "Use it: twice".into();
+        assert_eq!(
+            render_component_toon(&entry),
+            "component:Widget:\n  filePath: \"app/[id]/Widget.tsx\"\n  description: \"Use it: twice\"\n  \
+             props[5]{name,required,type,default,source,description}:\n    \
+             count,false,number,\"1\",\"\",\"Step: how far\"\n    \
+             items,false,Array<string>,\"[]\",\"\",\"#1 pick\"\n    \
+             label,false,string,\"`a\\nb`\",\"\",\"null\"\n    \
+             offset,false,number,\"-1\",\"\",\"back\\\\slash\"\n    \
+             on,false,boolean,\"true\",\"\",a b\n"
+        );
     }
 
     #[test]
@@ -838,7 +887,7 @@ mod tests {
         );
         entry.discriminant_prop = Some("mode".into());
         let toon = render_component_toon(&entry);
-        assert!(toon.contains("\n  discriminant: mode\n  props[3] "), "{toon}");
+        assert!(toon.contains("\n  discriminant: mode\n  props[3]{"), "{toon}");
         let plain = render_component_toon(&entry_with(vec![], vec![]));
         assert!(!plain.contains("discriminant"), "{plain}");
     }

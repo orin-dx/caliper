@@ -44,14 +44,17 @@ ABSTAIN = None
 # ─── The slice a reader sees ─────────────────────────────────────────────────
 
 
+ESCAPES = {'n': '\n', 'r': '\r', 't': '\t'}
+
+
 def split_row(line):
-    """One TOON row as its cells: a cell with a comma, quote or newline is in double quotes, a quote inside it escaped."""
+    """One TOON row as its cells: a quoted cell is in double quotes with JSON-style escapes (TOON 4.4 §7.1)."""
     cells, cell, quoted, i = [], [], False, 0
     while i < len(line):
         ch = line[i]
         if quoted:
             if ch == '\\' and i + 1 < len(line):
-                cell.append(line[i + 1])
+                cell.append(ESCAPES.get(line[i + 1], line[i + 1]))
                 i += 1
             elif ch == '"':
                 quoted = False
@@ -104,7 +107,7 @@ def parse_toon(text):
         elif current is None:
             continue
         elif line.startswith('    filePath: '):
-            current.file = line[len('    filePath: '):].strip()
+            current.file = split_row(line[len('    filePath: '):].strip())[0]
             found[(current.file, current.name)] = current
         elif line.startswith('    props['):
             section, columns = 'props', columns_of(line)
