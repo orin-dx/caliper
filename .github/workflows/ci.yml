@@ -284,7 +284,7 @@ jobs:
         with:
           auto-install: true
           cache: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@f52905b688b3fc29e4751d8dd026107d6fccb56e # callisto@0.24.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@89d4678c31b6f7767520b06220595f9e59157f6d # callisto@0.25.1
       - run: callisto status --check --strict
       - name: Preview the versioned release plan
         shell: bash

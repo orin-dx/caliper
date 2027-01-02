@@ -52,7 +52,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@f52905b688b3fc29e4751d8dd026107d6fccb56e # callisto@0.24.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@89d4678c31b6f7767520b06220595f9e59157f6d # callisto@0.25.1
       - id: candidate
         shell: bash
         env:
@@ -142,7 +142,7 @@ jobs:
         with:
           auto-install: true
           cache: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@f52905b688b3fc29e4751d8dd026107d6fccb56e # callisto@0.24.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@89d4678c31b6f7767520b06220595f9e59157f6d # callisto@0.25.1
       # Every planned version and changelog edit, for whoever reviews the release PR.
       - name: Summarize the planned edits
         env:
@@ -157,7 +157,7 @@ jobs:
             echo '~~~~'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Compose, version, and open the release PR
-        uses: orin-dx/callisto/.github/actions/callisto-action@f52905b688b3fc29e4751d8dd026107d6fccb56e # callisto@0.24.0
+        uses: orin-dx/callisto/.github/actions/callisto-action@89d4678c31b6f7767520b06220595f9e59157f6d # callisto@0.25.1
         with:
           setup_callisto: 'false'
           branch: main
@@ -203,7 +203,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@f52905b688b3fc29e4751d8dd026107d6fccb56e # callisto@0.24.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@89d4678c31b6f7767520b06220595f9e59157f6d # callisto@0.25.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-candidate.outputs.release_source_sha }}
@@ -280,7 +280,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@f52905b688b3fc29e4751d8dd026107d6fccb56e # callisto@0.24.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@89d4678c31b6f7767520b06220595f9e59157f6d # callisto@0.25.1
       # The Callisto actions install no Rust, and the runner's may be older than the workspace `rust-version`.
       - name: Install Rust
         run: |
@@ -317,7 +317,7 @@ jobs:
       matrix:
         # `target` and `asset` must match `targets` and `asset-name` under `[release]` in callisto.toml.
         # One macOS runner builds both Apple targets so macOS capacity is halved and host proc macros compile once. Intel
-        # pool, as Callisto 0.24's generated workflow uses: the arm64 queue cancels release builds.
+        # pool, as Callisto 0.25's generated workflow uses: the arm64 queue cancels release builds.
         include:
           - id: macos
             host: macos-15-intel
@@ -550,7 +550,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@f52905b688b3fc29e4751d8dd026107d6fccb56e # callisto@0.24.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@89d4678c31b6f7767520b06220595f9e59157f6d # callisto@0.25.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-candidate.outputs.release_source_sha }}
@@ -630,7 +630,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@f52905b688b3fc29e4751d8dd026107d6fccb56e # callisto@0.24.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@89d4678c31b6f7767520b06220595f9e59157f6d # callisto@0.25.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-intent
@@ -705,7 +705,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@f52905b688b3fc29e4751d8dd026107d6fccb56e # callisto@0.24.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@89d4678c31b6f7767520b06220595f9e59157f6d # callisto@0.25.1
       # The Callisto actions install no Rust, and the runner's may be older than the workspace `rust-version`.
       - name: Install Rust
         run: |
@@ -824,7 +824,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: orin-dx/callisto/.github/actions/setup-callisto@f52905b688b3fc29e4751d8dd026107d6fccb56e # callisto@0.24.0
+      - uses: orin-dx/callisto/.github/actions/setup-callisto@89d4678c31b6f7767520b06220595f9e59157f6d # callisto@0.25.1
       - name: Dispatch the oldest unfinished release
         id: pending
         env:
