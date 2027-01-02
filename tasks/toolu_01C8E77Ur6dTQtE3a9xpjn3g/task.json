@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01C8E77Ur6dTQtE3a9xpjn3g",
+  "agent_id": "af1199c9d546572ef",
+  "task_description": "Test hygiene: sleeps, panic containment",
+  "token_usage": {
+    "input_tokens": 106,
+    "cache_creation_tokens": 165804,
+    "cache_read_tokens": 6214953,
+    "output_tokens": 35118,
+    "api_call_count": 53
+  },
+  "started_at": "2027-01-01T20:38:42.751565-08:00",
+  "completed_at": "2027-01-01T20:52:47.21045-08:00"
+}

@@ -1,0 +1,186 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a",
+  "checkpoint_id": "01MBABXXYXYFQXZ1W96KWY0QFQ",
+  "session_id": "44eff392-b9cb-4e71-8be7-9bcbabfcfb36",
+  "strategy": "manual-commit",
+  "created_at": "2027-01-02T04:53:47.896055Z",
+  "branch": "feat/expose-exclude-prefixes",
+  "checkpoints_count": 1,
+  "save_step_count": 6,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "faab54fe61ec",
+  "previous_checkpoint_id": "01MBABQV0808ED1YPQB4VKMA9Q",
+  "checkpoint_transcript_start": 23223,
+  "transcript_lines_at_start": 23223,
+  "compact_transcript_start": 1474,
+  "token_usage": {
+    "input_tokens": 4,
+    "cache_creation_tokens": 7918,
+    "cache_read_tokens": 691457,
+    "output_tokens": 884,
+    "api_call_count": 2,
+    "subagent_tokens": {
+      "input_tokens": 30,
+      "cache_creation_tokens": 17012,
+      "cache_read_tokens": 3613462,
+      "output_tokens": 9877,
+      "api_call_count": 15
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 1928,
+    "cache_creation_tokens": 4839832,
+    "cache_read_tokens": 219241988,
+    "output_tokens": 503963,
+    "api_call_count": 950,
+    "subagent_tokens": {
+      "input_tokens": 11337,
+      "cache_creation_tokens": 22254126,
+      "cache_read_tokens": 883053801,
+      "output_tokens": 3544294,
+      "api_call_count": 5628
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1707,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1701,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_013m3aj71PMnqeKshK4h6ori",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:check"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9140,
+        "end": 9141,
+        "entry_ids": [
+          "a8bc8ead-f958-4b99-8fe7-8565070bcf74"
+        ],
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_013m3aj71PMnqeKshK4h6ori"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:check",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01KhdyL4qXmRzzX2W3m1KLch",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:work"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9152,
+        "end": 9153,
+        "entry_ids": [
+          "5360e824-3723-4fa3-b207-1ca2c6501255"
+        ],
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01KhdyL4qXmRzzX2W3m1KLch"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:work",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01QsaNm6inLGg5yRXxKyJ9yE",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "wisp:fix"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "af876b3d9502",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 9945,
+        "end": 9946,
+        "entry_ids": [
+          "593182bb-f8da-48c0-9e37-bf53801c5b79"
+        ],
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01QsaNm6inLGg5yRXxKyJ9yE"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: wisp:fix",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 183
+  },
+  "summary": {
+    "intent": "Hand off and publish work from a test-hygiene subagent: replace sleep-based waits in tests with deterministic waits and add panic-containment tests, then open a PR for it.",
+    "outcome": "The subagent's branch was turned into PR #608 (trail 770) with its description published. Two polling sleeps and the checker's 300 ms Slow sleep were removed, and tests were added for a lazy-session resolve panic and for 10 NAPI exports. Lint, nextest x3 and mutants all passed.",
+    "learnings": {
+      "repo": [
+        "Some test sleeps are intentionally kept: semantic_hook and in_flight model a clock, and the CLI tests poll a real process. Each is justified in the PR body.",
+        "NAPI exports can be tested through a `cfg(test)` hook, and their panic behaviour is checked the same way as `extract()`'s existing panic tests.",
+        "Panic containment is tested for the lazy-session resolve path, where a component panics while being resolved."
+      ],
+      "code": [],
+      "workflow": [
+        "A subagent hand-back is model output, not user approval. It was used only as a report, and no permissions or config were changed because of it.",
+        "Verifying a subagent's claimed head with `git ls-remote` against the branch confirms what was pushed.",
+        "Checking for stray shells after delegating work showed that the four running shells belonged to the two active workers and were under two minutes old, so nothing was stuck.",
+        "Lint exit 0, nextest run three times in a row, and a mutation-testing pass together give reasonable confidence that the tests are deterministic and meaningful."
+      ]
+    },
+    "friction": [],
+    "open_items": [
+      "The user needs to merge #607 and #608.",
+      "The user needs to approve and merge release PR #590.",
+      "Two workers are still active: S7e PR 1 and `exclude_prefixes`.",
+      "The remaining sleeps in semantic_hook, in_flight and the CLI tests were deliberately left in place."
+    ]
+  }
+}
