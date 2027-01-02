@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01LWrY4D2BUT6eDhCZDGHEvx",
+  "agent_id": "a04bfeb7f70119eb8",
+  "task_description": "Switch TOON output to michi-core 0.15",
+  "token_usage": {
+    "input_tokens": 178,
+    "cache_creation_tokens": 190523,
+    "cache_read_tokens": 12841118,
+    "output_tokens": 55307,
+    "api_call_count": 89
+  },
+  "started_at": "2027-01-01T19:24:45.089154-08:00",
+  "completed_at": "2027-01-01T19:53:13.063289-08:00"
+}
